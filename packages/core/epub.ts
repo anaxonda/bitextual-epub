@@ -3,32 +3,25 @@ import { DOMParser, MIME_TYPE } from "@xmldom/xmldom";
 import { compile as compileHtmlConvert } from "html-to-text";
 import JSZip, { type JSZipObject } from "jszip";
 
-export { epubToText };
+export { epubToText, epubSections };
 
-export type { EpubContent };
+export type { EpubContent, EpubSectionContent };
 
 type EpubContent = {
 	title: string;
 	text: string;
 };
 
-async function epubToText(epubBytes: ArrayBuffer): Promise<EpubContent> {
-	const htmlToText = compileHtmlConvert({
-		selectors: [
-			// don't include links in text
-			{ selector: "a", options: { ignoreHref: true } },
-			// don't include images in text
-			{ selector: "img", format: "skip" },
-		],
-		wordwrap: false,
-	});
+type EpubSectionContent = {
+	id: string;
+	title: string;
+	text: string;
+};
 
+async function epubToText(epubBytes: ArrayBuffer): Promise<EpubContent> {
 	const epub = await Epub.fromEpubBytes(epubBytes);
-	let epubText = "";
-	const htmls = epub.htmls();
-	for await (const html of htmls) {
-		epubText += `${htmlToText(html)}\n`;
-	}
+	const sections = await epub.sections();
+	const epubText = sections.map((section) => section.text).join("\n");
 	const title = epub.title();
 	const normalizedText = epubText.replace(/\r\n/g, "\n");
 	const trimmedText = normalizedText.replace(/\n+/g, "\n").trim();
@@ -40,6 +33,21 @@ async function epubToText(epubBytes: ArrayBuffer): Promise<EpubContent> {
 		text: trimmedText,
 	};
 }
+
+async function epubSections(epubBytes: ArrayBuffer): Promise<EpubSectionContent[]> {
+	const epub = await Epub.fromEpubBytes(epubBytes);
+	return epub.sections();
+}
+
+const htmlToText = compileHtmlConvert({
+	selectors: [
+		// don't include links in text
+		{ selector: "a", options: { ignoreHref: true } },
+		// don't include images in text
+		{ selector: "img", format: "skip" },
+	],
+	wordwrap: false,
+});
 
 class Epub {
 	#files: { [p: string]: JSZip.JSZipObject };
@@ -72,7 +80,31 @@ class Epub {
 		return t ?? "epub";
 	}
 
+	async sections(): Promise<EpubSectionContent[]> {
+		const sections: EpubSectionContent[] = [];
+		let sectionIndex = 1;
+		for await (const [path, html] of this.spineDocuments()) {
+			const text = normalizeSectionText(htmlToText(html));
+			if (!isMeaningfulSectionText(text)) {
+				continue;
+			}
+			sections.push({
+				id: sectionIdFromPath(path, sectionIndex),
+				title: titleFromHtml(path, html, text, sectionIndex),
+				text,
+			});
+			sectionIndex += 1;
+		}
+		return sections;
+	}
+
 	async *htmls(): AsyncGenerator<string> {
+		for await (const [, html] of this.spineDocuments()) {
+			yield html;
+		}
+	}
+
+	async *spineDocuments(): AsyncGenerator<[string, string]> {
 		const manifest = this.#opfDom.getElementsByTagName("manifest")[0];
 		if (manifest === undefined) {
 			throw new Error(`manifest not found in DOM: ${this.#opfDom.toString()}`);
@@ -85,8 +117,8 @@ class Epub {
 			manifestMap,
 			this.#rootDir,
 		);
-		for await (const [_, html] of spineHtmls) {
-			yield html;
+		for await (const [path, html] of spineHtmls) {
+			yield [path, html];
 		}
 	}
 }
@@ -212,4 +244,65 @@ function mkManifestMap(manifest: Element): Map<string, string> {
 		.filter((item): item is [string, string] => item !== null);
 	const itemMap = new Map(itemPairs);
 	return itemMap;
+}
+
+function normalizeSectionText(text: string): string {
+	return text.replace(/\r\n/g, "\n").replace(/\n+/g, "\n").trim();
+}
+
+function isMeaningfulSectionText(text: string): boolean {
+	return /[\p{L}\p{N}]/u.test(text);
+}
+
+function titleFromHtml(
+	path: string,
+	html: string,
+	text: string,
+	sectionIndex: number,
+): string {
+	const rawTitle =
+		html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/^#ncx#/, "") ??
+		"";
+	const title = rawTitle.trim();
+	const fallbackBase = path.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? "";
+	if (/^chap\d+$/i.test(fallbackBase)) {
+		const chapterNumber = Number.parseInt(fallbackBase.replace(/\D+/g, ""), 10);
+		if (!Number.isNaN(chapterNumber)) {
+			return `Chapter ${chapterNumber}`;
+		}
+	}
+	if (/^tit\d+$/i.test(fallbackBase)) {
+		return "Title Page";
+	}
+	if (/^bio\d+$/i.test(fallbackBase)) {
+		return "About the Author";
+	}
+	if (/^epi\d+$/i.test(fallbackBase)) {
+		return "Epigraph";
+	}
+	if (isSpecificSectionTitle(title)) {
+		return title;
+	}
+	const firstLine = text
+		.split("\n")
+		.map((line) => line.trim())
+		.find((line) => /[\p{L}\p{N}]/u.test(line));
+	if (firstLine !== undefined && firstLine.length <= 120) {
+		return firstLine;
+	}
+	return `Section ${sectionIndex}`;
+}
+
+function sectionIdFromPath(path: string, sectionIndex: number): string {
+	const basename = path.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? "";
+	const normalized = basename.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+	return normalized.length > 0 ? normalized : `section-${sectionIndex}`;
+}
+
+function isSpecificSectionTitle(title: string): boolean {
+	return (
+		title.length > 0 &&
+		title !== " " &&
+		!/^the project gutenberg ebook of /i.test(title)
+	);
 }

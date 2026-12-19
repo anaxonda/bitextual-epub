@@ -1,7 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { type AlignmentConfig, alignTexts } from "@bitextual/core/align.ts";
-import { epubToText } from "@bitextual/core/epub.ts";
+import {
+	type AlignmentConfig,
+	alignTextParagraphs,
+	alignTexts,
+} from "@bitextual/core/align.ts";
+import { createBilingualEpub } from "@bitextual/core/bilingual-epub.ts";
+import { epubSections, epubToText } from "@bitextual/core/epub.ts";
+import { createAlignmentSidecar } from "@bitextual/core/sidecar.ts";
 import { franc } from "franc-min";
 import pkg from "./package.json" with { type: "json" };
 
@@ -17,26 +23,75 @@ async function go(args: string[]): Promise<Uint8Array> {
 		throw new Error(`Invalid number of arguments: ${args.length}`);
 	}
 
-	// we used to support epub output, but it didn't work great
-	// and was a maintenance burden
 	const [outFormat, sourcePath, targetPath] = args as [string, string, string];
 	if (outFormat === "--html") {
 		const html = await goHtml(sourcePath, targetPath);
 		return new TextEncoder().encode(html);
 	}
+	if (outFormat === "--epub") {
+		return goEpub(sourcePath, targetPath);
+	}
+	if (outFormat === "--sidecar") {
+		const sidecar = await goSidecar(sourcePath, targetPath);
+		return new TextEncoder().encode(sidecar);
+	}
 	throw new Error(`Invalid output format: ${outFormat}`);
 }
 
 async function goHtml(sourcePath: string, targetPath: string) {
+	const ctx = await alignmentContext(sourcePath, targetPath);
+	return alignTexts(
+		ctx.sourceText.title,
+		ctx.sourceText.text,
+		ctx.targetText.text,
+		ctx.alignConfig,
+	);
+}
+
+async function goEpub(sourcePath: string, targetPath: string) {
+	const ctx = await alignmentContext(sourcePath, targetPath);
+	const alignedParagraphs = await alignTextParagraphs(
+		ctx.sourceText.text,
+		ctx.targetText.text,
+		ctx.alignConfig,
+	);
+	return createBilingualEpub(
+		ctx.sourceText.title,
+		ctx.alignConfig.sourceLang,
+		ctx.alignConfig.targetLang,
+		alignedParagraphs,
+		ctx.sourceSections,
+		ctx.alignConfig.meta,
+	);
+}
+
+async function goSidecar(sourcePath: string, targetPath: string) {
+	const ctx = await alignmentContext(sourcePath, targetPath);
+	const alignedParagraphs = await alignTextParagraphs(
+		ctx.sourceText.text,
+		ctx.targetText.text,
+		ctx.alignConfig,
+	);
+	return createAlignmentSidecar(
+		ctx.sourceText.title,
+		ctx.alignConfig.sourceLang,
+		ctx.alignConfig.targetLang,
+		alignedParagraphs,
+		ctx.sourceSections,
+	);
+}
+
+async function alignmentContext(sourcePath: string, targetPath: string) {
 	const [sourceEpub, targetEpub] = await Promise.all([
 		readFile(sourcePath),
 		readFile(targetPath),
 	]);
 	const sourceArr = Uint8Array.from(sourceEpub).buffer;
 	const targetArr = Uint8Array.from(targetEpub).buffer;
-	const [sourceText, targetText] = await Promise.all([
+	const [sourceText, targetText, sourceSections] = await Promise.all([
 		epubToText(sourceArr),
 		epubToText(targetArr),
+		epubSections(sourceArr),
 	]);
 
 	const sourceLang = franc(sourceText.text);
@@ -66,13 +121,7 @@ async function goHtml(sourcePath: string, targetPath: string) {
 		hunalignDictData,
 		meta,
 	};
-
-	return alignTexts(
-		sourceText.title,
-		sourceText.text,
-		targetText.text,
-		alignConfig,
-	);
+	return { sourceText, targetText, sourceSections, alignConfig };
 }
 
 const currentFile = fileURLToPath(import.meta.url);
