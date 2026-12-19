@@ -1,35 +1,37 @@
-# Bitextual
+# bitextual-epub
 
-Bitextual takes two translated EPUBs, aligns them at paragraph/chunk level, and
-can emit:
+bitextual-epub takes an EPUB and its translation, aligns them paragraph by
+paragraph, and writes:
 
-- bilingual HTML
-- a KOReader-oriented sidecar JSON file
-- a bilingual footnote EPUB
+- a **bilingual footnote EPUB**: the original book, unchanged, with a ↔ link
+  after each passage that opens its translation as a footnote (on KOReader and
+  Kobo, as a popup)
+- an inline bilingual EPUB, with each translation right after its passage
+- a KOReader sidecar JSON file, for the KOReader plugin in this repo
+- bilingual HTML, side by side
 
-This is useful for translated literature and for intermediate-to-advanced
-language learning.
+It is meant for reading translated literature in the original language.
 
-![Madame Bovary in French and English, aligned by bitextual](docs/html-output.png)
+![Madame Bovary in French and English, aligned by bitextual-epub](docs/html-output.png)
 
-> **This is a fork** of [wydengyre/bitextual](https://github.com/wydengyre/bitextual).
-> It adds the bilingual footnote EPUB and KOReader sidecar
-> outputs, better alignment for long novels, and a KOReader plugin. The web version at
-> bitextual.net is the original project's.
+> **This is a fork** of [bitextual](https://github.com/wydengyre/bitextual) by
+> wydengyre, which powers [bitextual.net](https://bitextual.net). It builds on
+> that project's alignment and HTML output, and adds the EPUB and KOReader
+> outputs, chapter-aware alignment for long novels, EPUB chapter repair, and a
+> KOReader plugin. The website code is left out here; use the original for that.
 
-Footnote EPUBs made by this fork work with
+Footnote EPUBs made with it work with
 [koreader-vocabanki](https://github.com/anaxonda/koreader-vocabanki), which turns
 KOReader dictionary lookups into Anki cards that use the published translation.
 
-You can use Bitextual on the web at [bitextual.net](https://bitextual.net), or
-run it locally with Node.js from this repo.
+Run it with Node.js (see `.node-version`) after `npm install`.
 
 ## CLI
 
 HTML output:
 
 ```sh
-node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/bovary.english.epub > packages/web/dist/bovary.aligned/index.html
+node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/bovary.english.epub > bovary.html
 ```
 
 KOReader sidecar output:
@@ -97,6 +99,11 @@ EPUB2/EPUB3 navigation entries when an exact target chapter marker is aligned
 to a non-empty source paragraph. Ambiguous boundaries are left unchanged.
 
 ## EPUB modes
+
+<img alt="A footnote EPUB of Madame Bovary in KOReader, with translations shown at the foot of the page" src="docs/koreader-footnotes.png" width="400">
+
+*A footnote EPUB in KOReader with in-page footnotes on. With them off, tapping ↔
+opens the translation as a popup.*
 
 The default `--epub` mode preserves the original EPUB package and injects
 translation noterefs without splitting chapters. Translation bodies are stored
