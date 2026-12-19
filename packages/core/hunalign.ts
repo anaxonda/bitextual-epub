@@ -52,6 +52,11 @@ function applyLadder(
 	source: string[],
 	target: string[],
 ): [string[], string[]][] {
+	if (ladder.length === 0) {
+		// hunalign refused the pair (e.g. "Sizes differing too much"): keep
+		// the source paragraphs, without translations.
+		return source.map((paragraph) => [[paragraph], []]);
+	}
 	const ladderPairs = Array.from(pairwise(ladder));
 	const out: [string[], string[]][] = ladderPairs.map(([hole1, hole2]) => [
 		source.slice(hole1[0], hole2[0]),

@@ -10,6 +10,7 @@ import {
 	alignTexts,
 	mergeTargetChapterRangesForSource,
 	splitSectionsAtChapterHeadings,
+	withoutGutenbergLicense,
 } from "@bitextual/core/align.ts";
 import {
 	type BilingualEpubMode,
@@ -211,8 +212,12 @@ async function alignmentContext(sourcePath: string, targetPath: string) {
 		hunalignDictData,
 		meta,
 	};
-	const splitSourceSections = splitSectionsAtChapterHeadings(sourceSections);
-	const splitTargetSections = splitSectionsAtChapterHeadings(targetSections);
+	const splitSourceSections = splitSectionsAtChapterHeadings(
+		withoutGutenbergLicense(sourceSections),
+	);
+	const splitTargetSections = splitSectionsAtChapterHeadings(
+		withoutGutenbergLicense(targetSections),
+	);
 	return {
 		sourceEpubBytes: sourceArr,
 		sourceText,

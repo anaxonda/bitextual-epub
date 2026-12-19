@@ -19,6 +19,7 @@ export {
 	mergeTargetChapterRangesForSource,
 	paragraphs,
 	splitSectionsAtChapterHeadings,
+	withoutGutenbergLicense,
 };
 
 type AlignedParagraphPair = [string[], string[]];
@@ -195,7 +196,182 @@ async function alignParas(
 	conf: AlignmentConfig,
 ): Promise<AlignedParagraphPair[]> {
 	const hunalign = await Hunalign.create();
-	return hunalign.align(conf.hunalignDictData, sourceParas, targetParas);
+	const pairs = hunalign.align(conf.hunalignDictData, sourceParas, targetParas);
+	// hunalign refuses pairs whose paragraph counts differ a lot ("Sizes
+	// differing too much"), e.g. an edition that runs a dialogue together in
+	// one paragraph against one that gives each speech its own.
+	const refused =
+		sourceParas.length > 0 &&
+		targetParas.length > 0 &&
+		pairs.every(([, target]) => target.length === 0);
+	if (!refused) {
+		return pairs;
+	}
+	return (
+		alignBySentences(hunalign, conf, sourceParas, targetParas) ??
+		alignByLength(sourceParas, targetParas)
+	);
+}
+
+const SENTENCE_END = /(?<=[.!?…])["»”’)\]]*\s+(?=[«"“¿¡—–\-\p{Lu}\p{N}])/u;
+
+function sentencesOf(paragraph: string): string[] {
+	return paragraph
+		.split(SENTENCE_END)
+		.map((sentence) => sentence.trim())
+		.filter((sentence) => sentence.length > 0);
+}
+
+/**
+ * Aligns sentences with hunalign, then gives each target paragraph to the
+ * source paragraph its sentences were matched with (keeping the order).
+ * Undefined when hunalign refuses the sentences too.
+ */
+function alignBySentences(
+	hunalign: Hunalign,
+	conf: AlignmentConfig,
+	sourceParas: string[],
+	targetParas: string[],
+): AlignedParagraphPair[] | undefined {
+	const source = sourceParas.flatMap((paragraph, index) =>
+		sentencesOf(paragraph).map((text) => ({ text, paragraph: index })),
+	);
+	const target = targetParas.flatMap((paragraph, index) =>
+		sentencesOf(paragraph).map((text) => ({ text, paragraph: index })),
+	);
+	const pairs = hunalign.align(
+		conf.hunalignDictData,
+		source.map((sentence) => sentence.text),
+		target.map((sentence) => sentence.text),
+	);
+	if (pairs.every(([, t]) => t.length === 0)) {
+		return undefined;
+	}
+	// The pairs cover the sentences in order: walk them to recover indexes.
+	const votes = targetParas.map(() => new Map<number, number>());
+	let sourceAt = 0;
+	let targetAt = 0;
+	for (const [sourceGroup, targetGroup] of pairs) {
+		const sourceParagraphs = source
+			.slice(sourceAt, sourceAt + sourceGroup.length)
+			.map((sentence) => sentence.paragraph);
+		for (const sentence of target.slice(
+			targetAt,
+			targetAt + targetGroup.length,
+		)) {
+			for (const paragraph of sourceParagraphs) {
+				const tally = votes[sentence.paragraph] as Map<number, number>;
+				tally.set(
+					paragraph,
+					(tally.get(paragraph) ?? 0) + sentence.text.length,
+				);
+			}
+		}
+		sourceAt += sourceGroup.length;
+		targetAt += targetGroup.length;
+	}
+	const owner: number[] = [];
+	let last = 0;
+	for (const tally of votes) {
+		let best: number | undefined;
+		for (const [paragraph, weight] of tally) {
+			if (
+				paragraph >= last &&
+				(best == null || weight > (tally.get(best) ?? 0))
+			) {
+				best = paragraph;
+			}
+		}
+		last = best ?? last;
+		owner.push(last);
+	}
+	return sourceParas.map((paragraph, index) => [
+		[paragraph],
+		targetParas.filter((_target, targetIndex) => owner[targetIndex] === index),
+	]);
+}
+
+/**
+ * Gale–Church-style alignment by length: each source paragraph gets a
+ * consecutive run of target paragraphs (or, when the target has fewer, a
+ * run of source paragraphs shares one), choosing the split where lengths
+ * best match the section's overall ratio.
+ */
+function alignByLength(
+	source: string[],
+	target: string[],
+): AlignedParagraphPair[] {
+	if (target.length < source.length) {
+		return alignByLength(target, source).map(([t, s]) => [s, t]);
+	}
+	const ratio =
+		target.reduce((sum, p) => sum + p.length, 0) /
+		Math.max(
+			1,
+			source.reduce((sum, p) => sum + p.length, 0),
+		);
+	const prefix = [0];
+	for (const paragraph of target) {
+		prefix.push((prefix.at(-1) ?? 0) + paragraph.length);
+	}
+	const S = source.length;
+	const T = target.length;
+	// cost[i][j]: best cost of giving source[0..i) the targets [0..j)
+	const cost: number[][] = Array.from({ length: S + 1 }, () =>
+		new Array<number>(T + 1).fill(Number.POSITIVE_INFINITY),
+	);
+	const back: number[][] = Array.from({ length: S + 1 }, () =>
+		new Array<number>(T + 1).fill(0),
+	);
+	(cost[0] as number[])[0] = 0;
+	for (let i = 1; i <= S; i++) {
+		const expected = Math.max(1, (source[i - 1]?.length ?? 0) * ratio);
+		// every later source paragraph needs at least one target
+		for (let j = i; j <= T - (S - i); j++) {
+			for (let k = i - 1; k < j; k++) {
+				const before = cost[i - 1]?.[k] ?? Number.POSITIVE_INFINITY;
+				if (before === Number.POSITIVE_INFINITY) {
+					continue;
+				}
+				const actual = Math.max(1, (prefix[j] ?? 0) - (prefix[k] ?? 0));
+				const deviation = Math.log(actual / expected);
+				const total = before + expected * deviation * deviation;
+				if (total < (cost[i]?.[j] ?? Number.POSITIVE_INFINITY)) {
+					(cost[i] as number[])[j] = total;
+					(back[i] as number[])[j] = k;
+				}
+			}
+		}
+	}
+	const pairs: AlignedParagraphPair[] = [];
+	let j = T;
+	for (let i = S; i > 0; i--) {
+		const k = back[i]?.[j] ?? 0;
+		pairs.unshift([[source[i - 1] as string], target.slice(k, j)]);
+		j = k;
+	}
+	return pairs;
+}
+
+/** Drops a Project Gutenberg licence: text from its END marker onwards. */
+function withoutGutenbergLicense(
+	sections: EpubSectionContent[],
+): EpubSectionContent[] {
+	const marker = /\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG/iu;
+	const out: EpubSectionContent[] = [];
+	for (const section of sections) {
+		const lines = section.text.split("\n");
+		const end = lines.findIndex((line) => marker.test(line));
+		if (end < 0) {
+			out.push(section);
+			continue;
+		}
+		if (end > 0) {
+			out.push({ ...section, text: lines.slice(0, end).join("\n") });
+		}
+		break;
+	}
+	return out;
 }
 
 function paragraphs(plaintext: string): string[] {
@@ -265,8 +441,15 @@ function chapterHeadingKey(line: string): string | undefined {
 	) {
 		return undefined;
 	}
-	return chapterKeyFromLine(normalized);
+	const key = chapterKeyFromLine(normalized);
+	// A large numeral on a line of its own is a year ("MDCCCXXIX"), not a
+	// chapter; taking it for one would merge everything after it.
+	return key != null && Number(key.split(":")[1]) <= MAX_CHAPTER
+		? key
+		: undefined;
 }
+
+const MAX_CHAPTER = 200;
 
 function mergeTargetChapterRangesForSource(
 	sourceSections: EpubSectionContent[],
@@ -507,11 +690,15 @@ function isPlausibleSectionPair(
 	sourceSection: EpubSectionContent,
 	targetSection: EpubSectionContent,
 ): boolean {
+	// Editions split dialogue very differently (one paragraph per speech, or
+	// a whole exchange in one), so the amount of text is the better guard;
+	// a translation stays within a small factor of the original's length.
 	return (
 		paragraphRatio(
 			paragraphs(sourceSection.text).length,
 			paragraphs(targetSection.text).length,
-		) <= 8
+		) <= 8 ||
+		paragraphRatio(sourceSection.text.length, targetSection.text.length) <= 3
 	);
 }
 
@@ -772,11 +959,35 @@ function isPartHeading(line: string): boolean {
 	);
 }
 
+// "Chapter", in the languages books are most often aligned between.
+const CHAPTER_WORD =
+	"(?:chapter|chap\\.?|cap[ií]tulo|chapitre|kapitel|capitolo|hoofdstuk|kapitola|rozdzia[łl]|глава|luku)";
+const CHAPTER_WITH_NUMBER = new RegExp(
+	`^${CHAPTER_WORD}\\s+(\\d{1,3}|[ivxlcdm]{1,12}|premier|première|primero|primo|erstes|one)\\b`,
+	"iu",
+);
+// A bare numeral followed by punctuation and a title: "XXIII. The visit…".
+const NUMERAL_THEN_TITLE = /^(\d{1,3}|[ivxlcdm]{1,12})[.:\-–—]\s+\S/iu;
+
 function chapterKeyFromLine(line: string): string | undefined {
 	const normalized = line
 		.normalize("NFKC")
 		.replace(/[.:\-–—]+$/u, "")
 		.trim();
+	// "CHAPITRE VII. Comment une vieille…", "Kapitel 3: Die Reise"
+	const titled =
+		CHAPTER_WITH_NUMBER.exec(normalized)?.[1] ??
+		NUMERAL_THEN_TITLE.exec(normalized)?.[1];
+	if (titled != null) {
+		const value = /^\d+$/u.test(titled)
+			? Number(titled)
+			: /^(premier|première|primero|primo|erstes|one)$/iu.test(titled)
+				? 1
+				: romanToInt(titled);
+		if (value > 0) {
+			return `chapter:${value}`;
+		}
+	}
 	const arabic = normalized.match(
 		/^(?:chapter|chap\.?|cap[ií]tulo)?\s*(\d{1,3})$/iu,
 	);

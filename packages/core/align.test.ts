@@ -5,6 +5,7 @@ import {
 	alignTextSectionsWithReport,
 	mergeTargetChapterRangesForSource,
 	splitSectionsAtChapterHeadings,
+	withoutGutenbergLicense,
 } from "./align.ts";
 import type { EpubSectionContent } from "./epub.ts";
 
@@ -140,3 +141,105 @@ test("merges target chapters when source chapter headings have gaps", () => {
 function section(id: string, title: string, text: string): EpubSectionContent {
 	return { id, title, text };
 }
+
+test("chapter headings in other languages, with the title on the same line", async () => {
+	const sourceSections: EpubSectionContent[] = [
+		section(
+			"s1",
+			"",
+			"CHAPITRE PREMIER. Comment tout commença.\nLe premier paragraphe.",
+		),
+		section("s2", "", "CHAPITRE II\nCe qui suivit.\nLe deuxième paragraphe."),
+		section("s3", "", "Kapitel 3: Die Reise\nDer dritte Absatz."),
+	];
+	const targetSections: EpubSectionContent[] = [
+		section("t1", "", "I\nThe first paragraph."),
+		section("t2", "", "II. What followed\nThe second paragraph."),
+		section("t3", "", "Chapter 3\nThe third paragraph."),
+	];
+	const { report } = await alignTextSectionsWithReport(
+		"",
+		"",
+		sourceSections,
+		targetSections,
+		conf,
+	);
+	assert.deepEqual(
+		report.sections.map((item) => [item.method, item.target_index]),
+		[
+			["chapter-key", 0],
+			["chapter-key", 1],
+			["chapter-key", 2],
+		],
+	);
+});
+
+test("a year on a line of its own is not a chapter heading", () => {
+	const sections = splitSectionsAtChapterHeadings([
+		section("title", "", "OEUVRES\nMDCCCXXIX\nCANDIDE"),
+		section("c1", "", "CHAPITRE I.\nTexte."),
+		section("c2", "", "CHAPITRE II.\nTexte."),
+	]);
+	assert.deepEqual(
+		sections.map((item) => item.id),
+		["title", "c1", "c2"],
+	);
+});
+
+test("editions that paragraph differently still pair up", async () => {
+	// Two long French paragraphs against one English paragraph per sentence:
+	// hunalign refuses such pairs ("Sizes differing too much"), and the
+	// fallback must still give each paragraph its own sentences.
+	const lengths = Array.from({ length: 40 }, (_, i) => 3 + ((i * 7) % 11));
+	const sentence = (word: string, n: number) =>
+		`${word}${" mot".repeat(n)}.`.replace(/^./, (c) => c.toUpperCase());
+	const fr = lengths.map((n, i) => sentence(`phrase${i}`, n));
+	const en = lengths.map((n, i) =>
+		sentence(`sentence${i}`, n).replaceAll("mot", "word"),
+	);
+	const french = [
+		"CHAPITRE I",
+		fr.slice(0, 20).join(" "),
+		fr.slice(20).join(" "),
+	].join("\n");
+	const english = ["I", ...en].join("\n");
+	const { alignedParagraphs } = await alignTextSectionsWithReport(
+		french,
+		english,
+		[section("s", "", french)],
+		[section("t", "", english)],
+		conf,
+	);
+	const forParagraph = (start: string) =>
+		alignedParagraphs.find(([source]) => source[0]?.startsWith(start))?.[1] ??
+		[];
+	const first = forParagraph("Phrase0 ");
+	const second = forParagraph("Phrase20 ");
+	assert.ok(
+		first.length >= 17 && first.length <= 23,
+		`first got ${first.length}`,
+	);
+	assert.ok(
+		second.length >= 17 && second.length <= 23,
+		`second got ${second.length}`,
+	);
+	assert.equal(first.length + second.length, 40);
+	assert.ok(first[0]?.startsWith("Sentence0 "));
+	assert.ok(second.at(-1)?.startsWith("Sentence39 "));
+});
+
+test("the Project Gutenberg licence is dropped before aligning", () => {
+	const sections = withoutGutenbergLicense([
+		section("a", "", "Chapter text."),
+		section(
+			"b",
+			"",
+			"Last chapter.\n*** END OF THE PROJECT GUTENBERG EBOOK X ***\nLicence.",
+		),
+		section("c", "", "More licence."),
+	]);
+	assert.deepEqual(
+		sections.map((item) => item.text),
+		["Chapter text.", "Last chapter."],
+	);
+});
