@@ -13,17 +13,24 @@ local InfoMessage = require("ui/widget/infomessage")
 local JSON = require("json")
 local ButtonTable = require("ui/widget/buttontable")
 local CenterContainer = require("ui/widget/container/centercontainer")
+local Font = require("ui/font")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local LeftContainer = require("ui/widget/container/leftcontainer")
 local MovableContainer = require("ui/widget/container/movablecontainer")
+local RightContainer = require("ui/widget/container/rightcontainer")
 local ScrollHtmlWidget = require("ui/widget/scrollhtmlwidget")
 local Size = require("ui/size")
 local TextViewer = require("ui/widget/textviewer")
+local TextBoxWidget = require("ui/widget/textboxwidget")
 local TitleBar = require("ui/widget/titlebar")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local ffiUtil = require("ffi/util")
 local lfs = require("libs/libkoreader-lfs")
@@ -43,12 +50,14 @@ local truncateText
 local emphasizeText
 local emphasizeHtml
 local chooseTargetHighlight
-local buildPopupHtml
+local buildPaneHtml
 local buildDefinitionSnippet
 
 local BitextualHtmlPopup = InputContainer:extend{
     title = nil,
-    html = nil,
+    snippet_text = nil,
+    left_html = nil,
+    right_html = nil,
     css = nil,
 }
 
@@ -81,7 +90,7 @@ function BitextualHtmlPopup:init()
     }
 
     self.button_table = ButtonTable:new{
-        width = self.width - 2 * Size.padding.default,
+        width = self.width - 2 * Size.padding.small,
         buttons = {{
             {
                 text = _("Close"),
@@ -92,22 +101,89 @@ function BitextualHtmlPopup:init()
         show_parent = self,
     }
 
-    local html_height = self.height - self.titlebar:getHeight() - self.button_table:getSize().h
-    self.scroll_html_w = ScrollHtmlWidget:new{
-        html_body = self.html,
+    local content_width = self.width - 2 * Size.padding.small
+    local snippet_height = 0
+    self.snippet_frame = nil
+    if self.snippet_text and self.snippet_text ~= "" then
+        local snippet_widget = TextBoxWidget:new{
+            text = self.snippet_text,
+            face = Font:getFace("xx_smallinfofont"),
+            width = content_width - 2 * Size.padding.small,
+            alignment = "left",
+        }
+        snippet_height = snippet_widget:getSize().h
+        self.snippet_frame = FrameContainer:new{
+            background = Blitbuffer.COLOR_LIGHT_GRAY,
+            padding = Size.padding.small,
+            margin = 0,
+            bordersize = 1,
+            snippet_widget,
+        }
+    end
+
+    local panes_gap = Size.padding.small
+    local pane_width = math.floor((content_width - panes_gap) / 2)
+    local pane_height = self.height - self.titlebar:getHeight() - self.button_table:getSize().h - 2 * Size.padding.small
+    if self.snippet_frame then
+        pane_height = pane_height - snippet_height - Size.padding.small
+    end
+    if pane_height < Device.screen:scaleBySize(120) then
+        pane_height = Device.screen:scaleBySize(120)
+    end
+
+    self.left_pane = ScrollHtmlWidget:new{
+        html_body = self.left_html,
         is_xhtml = true,
         css = self.css,
-        width = self.width - 2 * Size.padding.large,
-        height = html_height - 2 * Size.padding.large,
+        width = pane_width,
+        height = pane_height,
+        dialog = self,
+        highlight_text_selection = true,
+    }
+    self.right_pane = ScrollHtmlWidget:new{
+        html_body = self.right_html,
+        is_xhtml = true,
+        css = self.css,
+        width = pane_width,
+        height = pane_height,
         dialog = self,
         highlight_text_selection = true,
     }
 
+    self.panes_group = HorizontalGroup:new{
+        dimen = Geom:new{
+            w = content_width,
+            h = pane_height,
+        },
+        LeftContainer:new{
+            dimen = Geom:new{
+                w = pane_width,
+                h = pane_height,
+            },
+            self.left_pane,
+        },
+        HorizontalSpan:new{ width = panes_gap },
+        RightContainer:new{
+            dimen = Geom:new{
+                w = pane_width,
+                h = pane_height,
+            },
+            self.right_pane,
+        },
+    }
+
+    local content_children = {}
+    if self.snippet_frame then
+        table.insert(content_children, self.snippet_frame)
+        table.insert(content_children, VerticalSpan:new{ width = Size.padding.small })
+    end
+    table.insert(content_children, self.panes_group)
+
     self.content = FrameContainer:new{
-        padding = Size.padding.large,
+        padding = Size.padding.small,
         margin = Size.margin.small,
         bordersize = 0,
-        self.scroll_html_w,
+        VerticalGroup:new(content_children),
     }
 
     self.frame = FrameContainer:new{
@@ -172,13 +248,15 @@ function BitextualHtmlPopup:onTapClose(_, ges)
 end
 
 function BitextualHtmlPopup:onSwipe(arg, ges)
-    if ges.pos:intersectWith(self.content.dimen) then
+    if self.panes_group and ges.pos:intersectWith(self.panes_group.dimen) then
         local direction = ges.direction
         if direction == "west" or direction == "north" then
-            self.scroll_html_w:scrollText(1)
+            self.left_pane:scrollText(1)
+            self.right_pane:scrollText(1)
             return true
         elseif direction == "east" or direction == "south" then
-            self.scroll_html_w:scrollText(-1)
+            self.left_pane:scrollText(-1)
+            self.right_pane:scrollText(-1)
             return true
         end
     end
@@ -434,23 +512,37 @@ function BitextualPopup:showMatchViewer(context)
     local popup_ok = pcall(function()
         local popup = BitextualHtmlPopup:new{
             title = T(_("Translation context: %1"), context.word),
-            html = buildPopupHtml(context),
+            snippet_text = context.definition ~= "" and T(_("Dictionary: %1: %2"), context.word, context.definition) or nil,
+            left_html = buildPaneHtml(_("Source"), emphasizeHtml(paragraph.source or "", context.word)),
+            right_html = buildPaneHtml(
+                _("Translation"),
+                emphasizeHtml(
+                    paragraph.target or "",
+                    chooseTargetHighlight(paragraph.target or "", context.word, context.definition)
+                )
+            ),
             css = [[
-                .bitextual-meta { margin-bottom: 0.8em; color: #444; }
-                .bitextual-label { font-weight: bold; margin: 0 0 0.2em 0; }
-                .bitextual-snippet {
-                    background-color: #f1f1f1;
-                    border: 1px solid #bbbbbb;
-                    padding: 0.5em 0.7em;
-                    margin: 0 0 0.9em 0;
+                body {
+                    margin: 0;
+                    padding: 0;
                 }
-                .bitextual-block { margin: 0 0 0.9em 0; }
+                .bitextual-pane {
+                    margin: 0;
+                    padding: 0;
+                }
+                .bitextual-block {
+                    margin: 0;
+                    padding: 0;
+                }
                 .bitextual-block h3 {
-                    margin: 0 0 0.25em 0;
-                    font-size: 1em;
+                    margin: 0 0 0.1em 0;
+                    font-size: 0.9em;
                     font-weight: bold;
                 }
-                .bitextual-block p { margin: 0; }
+                .bitextual-block p {
+                    margin: 0;
+                    line-height: 1.25;
+                }
                 .bitextual-hit {
                     background-color: #fff2a8;
                     font-weight: bold;
@@ -575,7 +667,11 @@ buildDefinitionSnippet = function(definition)
     end
     local plain = stripMarkup(definition)
     plain = plain:gsub("^[_%s]+", "")
-    return truncateText(plain, 220)
+    return truncateText(plain, 120)
+end
+
+escapeAndBreaks = function(text)
+    return htmlEscape(text or ""):gsub("\n", "<br/>")
 end
 
 emphasizeText = function(text, needle)
@@ -603,21 +699,19 @@ emphasizeHtml = function(text, needle)
     local raw_text = text or ""
     local raw_needle = util.cleanupSelectedText(needle or "")
     if raw_text == "" or raw_needle == "" then
-        return htmlEscape(raw_text)
+        return escapeAndBreaks(raw_text)
     end
 
     local start_idx, end_idx = raw_text:lower():find(raw_needle:lower(), 1, true)
     if not start_idx then
-        return htmlEscape(raw_text)
+        return escapeAndBreaks(raw_text)
     end
 
-    return table.concat({
-        htmlEscape(raw_text:sub(1, start_idx - 1)),
+    return escapeAndBreaks(raw_text:sub(1, start_idx - 1)) .. table.concat({
         "<span class=\"bitextual-hit\">",
         htmlEscape(raw_text:sub(start_idx, end_idx)),
         "</span>",
-        htmlEscape(raw_text:sub(end_idx + 1)),
-    })
+    }) .. escapeAndBreaks(raw_text:sub(end_idx + 1))
 end
 
 chooseTargetHighlight = function(target_text, source_word, definition_snippet)
@@ -648,37 +742,12 @@ chooseTargetHighlight = function(target_text, source_word, definition_snippet)
     return nil
 end
 
-buildPopupHtml = function(context)
-    local paragraph = context.match.paragraph
-    local source_html = emphasizeHtml(paragraph.source or "", context.word)
-    local target_word = chooseTargetHighlight(paragraph.target or "", context.word, context.definition)
-    local target_html = emphasizeHtml(paragraph.target or "", target_word)
-    local snippet_html = ""
-
-    if context.definition ~= "" then
-        snippet_html = table.concat({
-            "<div class=\"bitextual-snippet\">",
-            "<div class=\"bitextual-label\">", htmlEscape(_("Dictionary")), "</div>",
-            "<p><span class=\"bitextual-hit\">", htmlEscape(context.word), "</span>: ",
-            htmlEscape(context.definition),
-            "</p></div>",
-        })
-    end
-
+buildPaneHtml = function(label, content_html)
     return table.concat({
-        "<div class=\"bitextual\">",
-        "<div class=\"bitextual-meta\">",
-        "<div><strong>", htmlEscape(context.title or _("Current book")), "</strong></div>",
-        "<div>", htmlEscape(context.match.section_title or _("Unknown")), "</div>",
-        "</div>",
-        snippet_html,
+        "<div class=\"bitextual-pane\">",
         "<div class=\"bitextual-block\">",
-        "<h3>", htmlEscape(_("Source")), "</h3>",
-        "<p>", source_html, "</p>",
-        "</div>",
-        "<div class=\"bitextual-block\">",
-        "<h3>", htmlEscape(_("Translation")), "</h3>",
-        "<p>", target_html, "</p>",
+        "<h3>", htmlEscape(label), "</h3>",
+        "<p>", content_html, "</p>",
         "</div>",
         "</div>",
     })
