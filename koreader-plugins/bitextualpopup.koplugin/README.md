@@ -1,6 +1,6 @@
 # Bitextual Popup
 
-Prototype KOReader plugin for Bitextual sidecar files.
+Experimental KOReader plugin for bitextual-epub sidecar files. For everyday reading, the footnote EPUB (`--epub`) is recommended; see the main README.
 
 ## What it does
 

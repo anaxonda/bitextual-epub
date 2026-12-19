@@ -7,10 +7,14 @@ paragraph, and writes:
   after each passage that opens its translation as a footnote (on KOReader and
   Kobo, as a popup)
 - an inline bilingual EPUB, with each translation right after its passage
-- a KOReader sidecar JSON file, for the KOReader plugin in this repo
 - bilingual HTML, side by side
+- a KOReader sidecar JSON file, for the experimental KOReader plugin in this repo
 
 It is meant for reading translated literature in the original language.
+
+**Start with the footnote EPUB.** It needs nothing installed, works in KOReader and
+in Kobo's own reader, and each translation is tied to its passage, so it is always
+the right one.
 
 ## Ways to read
 
@@ -22,7 +26,7 @@ Marx-Aveling's English translation; both public domain), made from the books in
 |---|---|
 | <img alt="Tapping the ↔ after a paragraph opens its translation in a popup" src="docs/koreader-popup.png" width="300"> | <img alt="The translations of the page's paragraphs printed at the foot of the page" src="docs/koreader-inpage.png" width="300"> |
 | Tap ↔ after a passage: just that translation opens in a popup at the bottom of the screen. Works on Kobo's own reader too. | KOReader's in-page footnotes (on by default) print all of a page's translations at its foot. |
-| **Inline EPUB** | **Sidecar file and plugin** |
+| **Inline EPUB** | **Sidecar file and plugin (experimental)** |
 | <img alt="Each paragraph followed by its translation in smaller italic grey text" src="docs/koreader-inline.png" width="300"> | <img alt="A popup with the selected passage beside its translation" src="docs/koreader-sidecar.png" width="300"> |
 | Each passage followed by its translation, smaller, italic and grey. | Keep the original EPUB; select text and tap *Bitextual* to see the passage beside its translation. |
 
@@ -33,9 +37,10 @@ Marx-Aveling's English translation; both public domain), made from the books in
   *Settings → Links → Show footnotes in popup*.
 - **Inline EPUB** (`--inline-epub`): for reading both languages side by side,
   passage by passage.
-- **Sidecar** (`--sidecar`): a JSON file next to the original EPUB, for the
-  KOReader plugin in `koreader-plugins/bitextualpopup.koplugin`. Nothing in the
-  book changes.
+- **Sidecar** (`--sidecar`), **experimental**: a JSON file next to the original
+  EPUB, for the KOReader plugin in `koreader-plugins/bitextualpopup.koplugin`.
+  Nothing in the book changes. See [KOReader plugin](#koreader-plugin-experimental)
+  for its limits.
 - **HTML** (`--html`): the two texts in columns, for a browser.
 
 > **This is a fork** of [bitextual](https://github.com/wydengyre/bitextual) by
@@ -133,15 +138,18 @@ BITEXTUAL_ENABLE_EPUB_SPLIT=1 node packages/cli/main.ts --epub "source.epub" "tr
 Use the split mode only for testing stability with large books. The default
 remains non-split.
 
-## KOReader plugin
+## KOReader plugin (experimental)
 
-The KOReader plugin source lives in:
+The plugin in `koreader-plugins/bitextualpopup.koplugin` reads a sidecar file
+(`--sidecar`) next to the book and adds a *Bitextual* button to the text selection
+and dictionary popups, which shows the selected passage beside its translation.
 
-```text
-koreader-plugins/bitextualpopup.koplugin
-```
+It is an experiment, and the footnote EPUB is the recommended way to read:
 
-It uses the sidecar JSON path, not the footnote EPUB path.
+- it finds the passage by comparing text across the whole book, so with a short
+  selection it can show the wrong one;
+- it reads the whole sidecar file on every tap, which may be slow for long books
+  on e-readers.
 
 ## Notes
 
@@ -150,7 +158,6 @@ It uses the sidecar JSON path, not the footnote EPUB path.
   drift.
 - The footnote EPUB path preserves original assets much better than the older
   text-only rebuild approach.
-- The plugin path remains the richer UX for dense bilingual lookup.
 
 This project relies on a WebAssembly fork of
 [hunalign](https://github.com/wydengyre/hunalign) for text alignment.
