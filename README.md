@@ -12,7 +12,31 @@ paragraph, and writes:
 
 It is meant for reading translated literature in the original language.
 
-![Madame Bovary in French and English, aligned by bitextual-epub](docs/html-output.png)
+## Ways to read
+
+All screenshots are KOReader showing *Madame Bovary* (French, with Eleanor
+Marx-Aveling's English translation; both public domain), made from the books in
+`packages/test`.
+
+| Footnote EPUB, popup | Footnote EPUB, in-page footnotes |
+|---|---|
+| <img alt="Tapping the ↔ after a paragraph opens its translation in a popup" src="docs/koreader-popup.png" width="300"> | <img alt="The translations of the page's paragraphs printed at the foot of the page" src="docs/koreader-inpage.png" width="300"> |
+| Tap ↔ after a passage: just that translation opens in a popup at the bottom of the screen. Works on Kobo's own reader too. | KOReader's in-page footnotes (on by default) print all of a page's translations at its foot. |
+| **Inline EPUB** | **Sidecar file and plugin** |
+| <img alt="Each paragraph followed by its translation in smaller italic grey text" src="docs/koreader-inline.png" width="300"> | <img alt="A popup with the selected passage beside its translation" src="docs/koreader-sidecar.png" width="300"> |
+| Each passage followed by its translation, smaller, italic and grey. | Keep the original EPUB; select text and tap *Bitextual* to see the passage beside its translation. |
+
+- **Footnote EPUB** (`--epub`): the original book, unchanged, plus a ↔ link after
+  each passage. The translations live in separate files outside the reading
+  order, so they appear only when asked for. For the popup in KOReader, turn off
+  *Style tweaks → In-page footnotes* (it is on by default) and turn on
+  *Settings → Links → Show footnotes in popup*.
+- **Inline EPUB** (`--inline-epub`): for reading both languages side by side,
+  passage by passage.
+- **Sidecar** (`--sidecar`): a JSON file next to the original EPUB, for the
+  KOReader plugin in `koreader-plugins/bitextualpopup.koplugin`. Nothing in the
+  book changes.
+- **HTML** (`--html`): the two texts in columns, for a browser.
 
 > **This is a fork** of [bitextual](https://github.com/wydengyre/bitextual) by
 > wydengyre, which powers [bitextual.net](https://bitextual.net). It builds on
@@ -28,45 +52,40 @@ Run it with Node.js (see `.node-version`) after `npm install`.
 
 ## CLI
 
-HTML output:
-
-```sh
-node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/bovary.english.epub > bovary.html
-```
-
-KOReader sidecar output:
-
-```sh
-node packages/cli/main.ts --sidecar "source.epub" "translation.epub" > "book.bitextual.json"
-```
-
-Footnote EPUB output:
+Footnote EPUB:
 
 ```sh
 node packages/cli/main.ts --epub "source.epub" "translation.epub" > "book-footnotes.epub"
 ```
 
-Inline translation:
+Inline EPUB. Like the footnote EPUB it keeps the original package, but puts
+each translation right after its passage, smaller (0.9em), italic, muted and
+slightly indented:
 
 ```sh
 node packages/cli/main.ts --inline-epub "source.epub" "translation.epub" > "book-inline.epub"
 ```
 
-Repair missing source chapter headings and navigation using the translation as
-a structural reference:
+KOReader sidecar, named after the book so the plugin finds it:
+
+```sh
+node packages/cli/main.ts --sidecar "book.epub" "translation.epub" > "book.bitextual.json"
+```
+
+HTML:
+
+```sh
+node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/bovary.english.epub > bovary.html
+```
+
+![Madame Bovary in French and English in the HTML output](docs/html-output.png)
+
+Repair missing chapter headings and navigation in the source EPUB, using the
+translation as a structural reference:
 
 ```sh
 node packages/cli/main.ts --repair-epub "source.epub" "translation.epub" > "source-fixed.epub"
 ```
-
-It preserves the original EPUB package like the other EPUB path, but instead of
-footnotes it injects inline translation blocks directly after matched source
-blocks. The inserted translation is styled smaller and visually distinct:
-
-- font-size: 0.9em
-- italic
-- muted color
-- slight indent
 
 ## Alignment planning
 
@@ -98,12 +117,7 @@ EPUB output modes automatically restore missing visible chapter headings and
 EPUB2/EPUB3 navigation entries when an exact target chapter marker is aligned
 to a non-empty source paragraph. Ambiguous boundaries are left unchanged.
 
-## EPUB modes
-
-<img alt="A footnote EPUB of Madame Bovary in KOReader, with translations shown at the foot of the page" src="docs/koreader-footnotes.png" width="400">
-
-*A footnote EPUB in KOReader with in-page footnotes on. With them off, tapping ↔
-opens the translation as a popup.*
+## Footnote EPUB details
 
 The default `--epub` mode preserves the original EPUB package and injects
 translation noterefs without splitting chapters. Translation bodies are stored
