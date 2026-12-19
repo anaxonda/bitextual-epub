@@ -1,0 +1,164 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import {
+	type BatchRequest,
+	type BatchResult,
+	FatalLlmError,
+	languageCode,
+	parseGlossary,
+	type Translator,
+	translatePassages,
+} from "./translate.ts";
+
+function echoTranslator(log: BatchRequest[] = []): Translator {
+	return async (request) => {
+		log.push(request);
+		return {
+			translations: request.items.map(({ id, text }) => ({
+				id,
+				text: `EN ${text}`,
+			})),
+			storySoFar: `summary up to ${request.items.at(-1)?.id}`,
+			newTerms: [{ source: `term${request.items[0]?.id}`, target: "t" }],
+		};
+	};
+}
+
+test("translates every passage in order, in batches, carrying context", async () => {
+	const passages = ["Uno.", "Dos.", "Tres.", "Cuatro.", "Cinco."];
+	const log: BatchRequest[] = [];
+	const pairs = await translatePassages(passages, {
+		targetLanguage: "English",
+		translator: echoTranslator(log),
+		maxItems: 2,
+	});
+	assert.deepEqual(
+		pairs.map(([, target]) => target[0]),
+		passages.map((passage) => `EN ${passage}`),
+	);
+	assert.equal(log.length, 3);
+	// the second batch sees the first batch's summary, terms and passages
+	assert.equal(log[1]?.storySoFar, "summary up to 1");
+	assert.deepEqual(log[1]?.terms, [{ source: "term0", target: "t" }]);
+	assert.deepEqual(
+		log[1]?.previous.map((item) => item.source),
+		["Uno.", "Dos."],
+	);
+});
+
+test("leaves numbers and ornaments alone, and stops at the limit", async () => {
+	const passages = ["XIV", "* * *", "Hola.", "CIVIL", "Más."];
+	const pairs = await translatePassages(passages, {
+		targetLanguage: "English",
+		translator: echoTranslator(),
+		limit: 4,
+	});
+	assert.deepEqual(
+		pairs.map(([, target]) => target),
+		[[], [], ["EN Hola."], ["EN CIVIL"], []],
+	);
+	assert.deepEqual(
+		pairs.map(([source]) => source[0]),
+		passages,
+	);
+});
+
+test("a batch with a missing passage is split and retried", async () => {
+	let calls = 0;
+	const translator: Translator = async (request) => {
+		calls++;
+		const items =
+			request.items.length > 1 ? request.items.slice(1) : request.items;
+		return {
+			translations: items.map(({ id, text }) => ({ id, text: `EN ${text}` })),
+			storySoFar: "",
+			newTerms: [],
+		};
+	};
+	const pairs = await translatePassages(["Ana.", "Bea.", "Eva."], {
+		targetLanguage: "English",
+		translator,
+	});
+	assert.deepEqual(
+		pairs.map(([, target]) => target[0]),
+		["EN Ana.", "EN Bea.", "EN Eva."],
+	);
+	assert.ok(calls > 1);
+});
+
+test("a passage that never comes back stops the run", async () => {
+	const translator: Translator = async () => ({
+		translations: [],
+		storySoFar: "",
+		newTerms: [],
+	});
+	await assert.rejects(
+		translatePassages(["A."], { targetLanguage: "English", translator }),
+		/could not translate passage 0/,
+	);
+});
+
+test("an exhausted account stops at once, without splitting", async () => {
+	let calls = 0;
+	const translator: Translator = async () => {
+		calls++;
+		throw new FatalLlmError("out of credit");
+	};
+	await assert.rejects(
+		translatePassages(["A.", "B.", "C."], {
+			targetLanguage: "English",
+			translator,
+		}),
+		/out of credit/,
+	);
+	assert.equal(calls, 1);
+});
+
+test("a second run reuses finished batches", async () => {
+	const cache = new Map<string, BatchResult>();
+	const log: BatchRequest[] = [];
+	const options = {
+		targetLanguage: "English",
+		cache,
+		maxItems: 1,
+		modelId: "m",
+	};
+	await translatePassages(["A.", "B."], {
+		...options,
+		translator: echoTranslator(log),
+	});
+	assert.equal(log.length, 2);
+	const again = await translatePassages(["A.", "B."], {
+		...options,
+		translator: echoTranslator(log),
+	});
+	assert.equal(log.length, 2);
+	assert.equal(again[1]?.[1][0], "EN B.");
+	// another model does not reuse them
+	await translatePassages(["A.", "B."], {
+		...options,
+		modelId: "other",
+		translator: echoTranslator(log),
+	});
+	assert.equal(log.length, 4);
+});
+
+test("glossary terms are always sent, ahead of learned ones", async () => {
+	const log: BatchRequest[] = [];
+	await translatePassages(["A.", "B."], {
+		targetLanguage: "English",
+		translator: echoTranslator(log),
+		glossary: parseGlossary("# names\nMme Bovary = Madame Bovary\nbad line\n"),
+		maxItems: 1,
+	});
+	assert.deepEqual(log[0]?.terms, [
+		{ source: "Mme Bovary", target: "Madame Bovary" },
+	]);
+	assert.deepEqual(log[1]?.terms.at(-1), { source: "term0", target: "t" });
+});
+
+test("language names become language tags", () => {
+	assert.equal(languageCode("English"), "en");
+	assert.equal(languageCode("pt-BR"), "pt-br");
+	assert.equal(languageCode("Klingon"), "und");
+});

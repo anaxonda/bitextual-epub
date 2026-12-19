@@ -1,0 +1,532 @@
+// Machine translation of a whole book, passage by passage, for books with no
+// published translation. The result has the same shape as an alignment
+// (one [source], [translation] pair per passage), so every output format
+// works with it unchanged.
+//
+// Consistency across the book comes from a running context: each request
+// carries a short summary of the story so far, the names and terms already
+// settled, and the last passages with their translations. The model returns
+// an updated summary and any new terms along with the translations.
+
+import { createHash } from "node:crypto";
+import { appendFile, readFile } from "node:fs/promises";
+import type { AlignedParagraphPair } from "./align.ts";
+
+export {
+	createLlmTranslator,
+	languageCode,
+	loadCache,
+	parseGlossary,
+	translatePassages,
+};
+export type {
+	BatchRequest,
+	BatchResult,
+	GlossaryTerm,
+	LlmConfig,
+	TranslateOptions,
+	Translator,
+};
+
+type GlossaryTerm = { source: string; target: string };
+
+type BatchRequest = {
+	targetLanguage: string;
+	storySoFar: string;
+	terms: GlossaryTerm[];
+	previous: Array<{ source: string; translation: string }>;
+	items: Array<{ id: string; text: string }>;
+};
+
+type BatchResult = {
+	translations: Array<{ id: string; text: string }>;
+	storySoFar: string;
+	newTerms: GlossaryTerm[];
+	cost?: number;
+};
+
+type Translator = (request: BatchRequest) => Promise<BatchResult>;
+
+type TranslateOptions = {
+	targetLanguage: string;
+	translator: Translator;
+	/** Terms the translation must use, from a glossary file. */
+	glossary?: GlossaryTerm[];
+	/** Translate only the first N passages (for trying out a model or prompt). */
+	limit?: number;
+	/** Previous results, keyed by batch; new results are added to it. */
+	cache?: Map<string, BatchResult>;
+	/** Called with each new result, to persist the cache. */
+	onResult?: (key: string, result: BatchResult) => Promise<void>;
+	onProgress?: (done: number, total: number, cost: number) => void;
+	maxItems?: number;
+	maxChars?: number;
+	/** Identifies the model, so a cache from another model is not reused. */
+	modelId?: string;
+};
+
+const MAX_ITEMS = 30;
+const MAX_CHARS = 5000;
+const PREVIOUS_PASSAGES = 2;
+const MAX_TERMS = 200;
+const ATTEMPTS = 3;
+
+/**
+ * Translates each passage of the book in order. Returns one pair per passage;
+ * passages that need no translation (numbers, ornaments) or lie beyond
+ * `limit` get an empty translation, which the EPUB writer leaves alone.
+ */
+async function translatePassages(
+	passages: string[],
+	options: TranslateOptions,
+): Promise<AlignedParagraphPair[]> {
+	const maxItems = options.maxItems ?? MAX_ITEMS;
+	const maxChars = options.maxChars ?? MAX_CHARS;
+	const limit = Math.min(options.limit ?? passages.length, passages.length);
+	const pinned = options.glossary ?? [];
+	const learned = new Map<string, string>();
+	const translations: string[] = passages.map(() => "");
+	let storySoFar = "";
+	let cost = 0;
+
+	const toTranslate = passages
+		.slice(0, limit)
+		.map((text, index) => ({ index, text: text.trim() }))
+		.filter(({ text }) => needsTranslation(text));
+
+	const batches: Array<typeof toTranslate> = [];
+	let current: typeof toTranslate = [];
+	let chars = 0;
+	for (const passage of toTranslate) {
+		if (
+			current.length > 0 &&
+			(current.length >= maxItems || chars + passage.text.length > maxChars)
+		) {
+			batches.push(current);
+			current = [];
+			chars = 0;
+		}
+		current.push(passage);
+		chars += passage.text.length;
+	}
+	if (current.length > 0) {
+		batches.push(current);
+	}
+
+	let done = 0;
+	for (const batch of batches) {
+		const previous = previousPassages(batch[0]?.index ?? 0);
+		const terms = [
+			...pinned,
+			...[...learned.entries()]
+				.filter(([source]) => !pinned.some((term) => term.source === source))
+				.map(([source, target]) => ({ source, target })),
+		].slice(0, MAX_TERMS);
+		const result = await translateBatch(
+			batch.map(({ index, text }) => ({ id: String(index), text })),
+			{ storySoFar, terms, previous },
+		);
+		for (const { id, text } of result.translations) {
+			translations[Number(id)] = text;
+		}
+		storySoFar = result.storySoFar || storySoFar;
+		for (const term of result.newTerms) {
+			if (term.source && term.target && !learned.has(term.source)) {
+				learned.set(term.source, term.target);
+			}
+		}
+		done += batch.length;
+		options.onProgress?.(done, toTranslate.length, cost);
+	}
+
+	return passages.map((passage, index) => [
+		[passage],
+		translations[index] ? [translations[index]] : [],
+	]);
+
+	function previousPassages(firstIndex: number) {
+		const found: Array<{ source: string; translation: string }> = [];
+		for (
+			let index = firstIndex - 1;
+			index >= 0 && found.length < PREVIOUS_PASSAGES;
+			index--
+		) {
+			const translation = translations[index];
+			const source = passages[index];
+			if (translation && source) {
+				found.unshift({ source: source.trim(), translation });
+			}
+		}
+		return found;
+	}
+
+	// Translates a batch, checking that every passage came back. A batch with
+	// gaps is split in half and each half tried again, down to single
+	// passages; a passage that still fails stops the run (the cache keeps
+	// everything done so far, so the next run resumes there).
+	async function translateBatch(
+		items: Array<{ id: string; text: string }>,
+		context: Omit<BatchRequest, "items" | "targetLanguage">,
+	): Promise<BatchResult> {
+		const key = cacheKey(options.modelId ?? "", options.targetLanguage, items);
+		const cached = options.cache?.get(key);
+		if (cached && complete(cached, items)) {
+			return cached;
+		}
+		let lastError: unknown;
+		for (
+			let attempt = 0;
+			attempt < (items.length > 1 ? 1 : ATTEMPTS);
+			attempt++
+		) {
+			try {
+				const result = await options.translator({
+					targetLanguage: options.targetLanguage,
+					...context,
+					items,
+				});
+				cost += result.cost ?? 0;
+				if (complete(result, items)) {
+					const clean = {
+						...result,
+						translations: items.map(({ id }) => ({
+							id,
+							text: (
+								result.translations.find((item) => item.id === id)?.text ?? ""
+							).trim(),
+						})),
+					};
+					options.cache?.set(key, clean);
+					await options.onResult?.(key, clean);
+					return clean;
+				}
+				lastError = new Error("the model left out some passages");
+			} catch (error) {
+				lastError = error;
+				if (error instanceof FatalLlmError) {
+					throw error;
+				}
+			}
+		}
+		if (items.length === 1) {
+			throw new Error(
+				`could not translate passage ${items[0]?.id}: ${String(lastError)}`,
+			);
+		}
+		const half = Math.ceil(items.length / 2);
+		const first = await translateBatch(items.slice(0, half), context);
+		const second = await translateBatch(items.slice(half), {
+			...context,
+			storySoFar: first.storySoFar || context.storySoFar,
+		});
+		return {
+			translations: [...first.translations, ...second.translations],
+			storySoFar: second.storySoFar || first.storySoFar,
+			newTerms: [...first.newTerms, ...second.newTerms],
+		};
+	}
+}
+
+function complete(
+	result: BatchResult,
+	items: Array<{ id: string; text: string }>,
+): boolean {
+	return items.every(({ id }) =>
+		result.translations.some(
+			(item) => item.id === id && item.text.trim().length > 0,
+		),
+	);
+}
+
+// Passages with no letters (chapter numbers, "* * *") are left as they are.
+function needsTranslation(text: string): boolean {
+	if (!/\p{L}/u.test(text)) {
+		return false;
+	}
+	// a chapter number on its own, written as a well-formed Roman numeral
+	const roman = text
+		.replace(/^(chapter|chapitre|cap[ií]tulo|kapitel)\s+/i, "")
+		.replace(/[\s.]/g, "");
+	return !(
+		roman.length > 0 &&
+		roman.length <= 9 &&
+		/^M{0,4}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(roman)
+	);
+}
+
+function cacheKey(
+	model: string,
+	targetLanguage: string,
+	items: Array<{ id: string; text: string }>,
+): string {
+	const hash = createHash("sha256");
+	hash.update(JSON.stringify([model, targetLanguage, items]));
+	return hash.digest("hex");
+}
+
+/** Reads a cache file of JSON lines ({key, result}); a missing file is empty. */
+async function loadCache(path: string): Promise<Map<string, BatchResult>> {
+	const cache = new Map<string, BatchResult>();
+	let text = "";
+	try {
+		text = await readFile(path, "utf8");
+	} catch {
+		return cache;
+	}
+	for (const line of text.split("\n")) {
+		if (!line.trim()) {
+			continue;
+		}
+		try {
+			const { key, result } = JSON.parse(line) as {
+				key: string;
+				result: BatchResult;
+			};
+			cache.set(key, result);
+		} catch {
+			// a line cut short by an interrupted run
+		}
+	}
+	return cache;
+}
+
+function cacheWriter(path: string) {
+	return async (key: string, result: BatchResult) => {
+		await appendFile(path, `${JSON.stringify({ key, result })}\n`, "utf8");
+	};
+}
+export { cacheWriter };
+
+/** Reads `source = target` lines; `#` starts a comment. */
+function parseGlossary(text: string): GlossaryTerm[] {
+	return text
+		.split("\n")
+		.map((line) => line.replace(/#.*/, "").trim())
+		.filter((line) => line.includes("="))
+		.map((line) => {
+			const at = line.indexOf("=");
+			return {
+				source: line.slice(0, at).trim(),
+				target: line.slice(at + 1).trim(),
+			};
+		})
+		.filter((term) => term.source && term.target);
+}
+
+const LANGUAGE_CODES: Record<string, string> = {
+	english: "en",
+	spanish: "es",
+	french: "fr",
+	german: "de",
+	italian: "it",
+	portuguese: "pt",
+	dutch: "nl",
+	russian: "ru",
+	polish: "pl",
+	swedish: "sv",
+	danish: "da",
+	norwegian: "no",
+	finnish: "fi",
+	greek: "el",
+	turkish: "tr",
+	japanese: "ja",
+	chinese: "zh",
+	korean: "ko",
+	arabic: "ar",
+	hebrew: "he",
+	catalan: "ca",
+	czech: "cs",
+	hungarian: "hu",
+	romanian: "ro",
+	ukrainian: "uk",
+};
+
+/** The language tag for a language name ("English" → "en"); tags pass through. */
+function languageCode(language: string): string {
+	const name = language.trim().toLowerCase();
+	return (
+		LANGUAGE_CODES[name] ??
+		(/^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(name) ? name : "und")
+	);
+}
+
+// ---------------------------------------------------------------- LLM client
+
+type LlmConfig = {
+	/** Full URL of an OpenAI-compatible chat completions endpoint. */
+	url: string;
+	apiKey: string;
+	model: string;
+	/** OpenRouter: ask for the cost of each request. */
+	reportCost?: boolean;
+	timeoutMs?: number;
+	minIntervalMs?: number;
+};
+
+class FatalLlmError extends Error {}
+export { FatalLlmError };
+
+const SYSTEM_PROMPT = `You translate a book, passage by passage, for a reader who reads the original and opens your translation when they need help.
+
+Translate each item faithfully and completely into the target language: every sentence, in order, nothing summarised, nothing added, no notes. Keep the author's tone, register and rhythm; keep dialogue punctuation natural for the target language. Keep names as they are unless the terms list gives a translation.
+
+You also get:
+- story_so_far: a summary of the book up to here, for context.
+- terms: names and expressions already translated; use the same translations.
+- previous: the passages just before these, with their translations, for continuity.
+
+Return:
+- translations: one entry per item, with the same id.
+- story_so_far: the summary updated with these passages, at most 120 words, in the target language: who is who, where we are, what is happening, how characters address each other.
+- new_terms: names, places, recurring expressions and forms of address you translated in a way the rest of the book should follow (at most 10, none already in terms; empty if none).`;
+
+const RESPONSE_SCHEMA = {
+	type: "object",
+	additionalProperties: false,
+	required: ["translations", "story_so_far", "new_terms"],
+	properties: {
+		translations: {
+			type: "array",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				required: ["id", "text"],
+				properties: { id: { type: "string" }, text: { type: "string" } },
+			},
+		},
+		story_so_far: { type: "string" },
+		new_terms: {
+			type: "array",
+			items: {
+				type: "object",
+				additionalProperties: false,
+				required: ["source", "target"],
+				properties: {
+					source: { type: "string" },
+					target: { type: "string" },
+				},
+			},
+		},
+	},
+};
+
+function createLlmTranslator(config: LlmConfig): Translator {
+	let nextAt = 0;
+	return async (request) => {
+		const body = {
+			model: config.model,
+			messages: [
+				{ role: "system", content: SYSTEM_PROMPT },
+				{
+					role: "user",
+					content: JSON.stringify({
+						target_language: request.targetLanguage,
+						story_so_far: request.storySoFar,
+						terms: request.terms,
+						previous: request.previous,
+						items: request.items,
+					}),
+				},
+			],
+			response_format: {
+				type: "json_schema",
+				json_schema: {
+					name: "translations",
+					strict: true,
+					schema: RESPONSE_SCHEMA,
+				},
+			},
+			...(config.reportCost ? { usage: { include: true } } : {}),
+		};
+		for (let attempt = 0; ; attempt++) {
+			const wait = nextAt - Date.now();
+			if (wait > 0) {
+				await sleep(wait);
+			}
+			nextAt = Date.now() + (config.minIntervalMs ?? 200);
+			let response: Response;
+			try {
+				response = await fetch(config.url, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						Authorization: `Bearer ${config.apiKey}`,
+						"User-Agent": "bitextual-epub",
+					},
+					body: JSON.stringify(body),
+					signal: AbortSignal.timeout(config.timeoutMs ?? 300_000),
+				});
+			} catch (error) {
+				if (attempt < 4) {
+					await sleep(2000 * 2 ** attempt);
+					continue;
+				}
+				throw error;
+			}
+			const text = await response.text();
+			if (response.status === 401 || response.status === 403) {
+				throw new FatalLlmError(
+					`the API key was refused (HTTP ${response.status})`,
+				);
+			}
+			if (
+				response.status === 402 ||
+				(/insufficient|credit/i.test(text) && response.status === 429)
+			) {
+				throw new FatalLlmError(
+					"the account is out of credit or over its spending limit",
+				);
+			}
+			if (response.status === 429 || response.status >= 500) {
+				if (attempt < 5) {
+					const retryAfter = Number(response.headers.get("retry-after"));
+					await sleep(
+						Number.isFinite(retryAfter) && retryAfter > 0
+							? retryAfter * 1000
+							: 2000 * 2 ** attempt,
+					);
+					continue;
+				}
+			}
+			if (!response.ok) {
+				throw new Error(`HTTP ${response.status}: ${text.slice(0, 300)}`);
+			}
+			const data = JSON.parse(text) as {
+				choices?: Array<{ message?: { content?: string } }>;
+				usage?: { cost?: number };
+			};
+			const content = data.choices?.[0]?.message?.content ?? "";
+			const parsed = JSON.parse(stripFence(content)) as {
+				translations?: Array<{ id: unknown; text: unknown }>;
+				story_so_far?: unknown;
+				new_terms?: Array<{ source: unknown; target: unknown }>;
+			};
+			const result: BatchResult = {
+				translations: (parsed.translations ?? []).map((item) => ({
+					id: String(item.id),
+					text: String(item.text ?? ""),
+				})),
+				storySoFar: String(parsed.story_so_far ?? ""),
+				newTerms: (parsed.new_terms ?? []).map((term) => ({
+					source: String(term.source ?? ""),
+					target: String(term.target ?? ""),
+				})),
+			};
+			if (typeof data.usage?.cost === "number") {
+				result.cost = data.usage.cost;
+			}
+			return result;
+		}
+	};
+}
+
+function stripFence(text: string): string {
+	return text
+		.trim()
+		.replace(/^```(?:json)?\s*/, "")
+		.replace(/\s*```$/, "");
+}
+
+function sleep(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}

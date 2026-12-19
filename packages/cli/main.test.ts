@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { fixturePath } from "@bitextual/test/util.ts";
 import beautify from "js-beautify";
 import JSZip from "jszip";
-import { go } from "./main.ts";
+import { go, goTranslate } from "./main.ts";
 
 test("main", { timeout: 120_000 }, async (t) => {
 	await t.test("html", { timeout: 60_000 }, testMainHtml);
@@ -135,3 +135,33 @@ async function testMainInlineEpub() {
 	assert.match(patchedHtml ?? "", /bitextual-inline-content/);
 	assert.match(patchedHtml ?? "", /font-size:\s*0\.9em/);
 }
+
+test("--translate writes machine-translated footnotes", async () => {
+	const { mkdtemp } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const cache = join(await mkdtemp(join(tmpdir(), "bt-")), "cache.jsonl");
+	const epub = await goTranslate(
+		[fixturePath("bovary.french.epub"), "--limit", "6", "--cache", cache],
+		async (request) => ({
+			translations: request.items.map(({ id }) => ({
+				id,
+				text: `Machine passage ${id}`,
+			})),
+			storySoFar: "",
+			newTerms: [],
+		}),
+	);
+	const zip = await JSZip.loadAsync(epub);
+	const texts = await Promise.all(
+		Object.values(zip.files)
+			.filter((file) => file.name.endsWith("html"))
+			.map((file) => file.async("text")),
+	);
+	const all = texts.join("\n");
+	const notes = all.match(/bitextual-machine-translation/g) ?? [];
+	assert.ok(notes.length > 0 && notes.length <= 6, `${notes.length} notes`);
+	assert.match(all, /Machine passage \d+/);
+	assert.match(all, /bitextual-note-ref/);
+	// the cache now holds the finished batch
+	assert.ok((await readFile(cache, "utf8")).includes("Machine passage"));
+});

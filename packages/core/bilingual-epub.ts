@@ -72,6 +72,7 @@ async function createBilingualEpub(
 	alignedParagraphs: AlignedParagraphPair[],
 	sourceSpineDocuments: EpubSpineDocument[],
 	mode: BilingualEpubMode = "footnotes",
+	options: { machineTranslation?: boolean } = {},
 ): Promise<Uint8Array> {
 	const zip = await JSZip.loadAsync(sourceEpubBytes);
 	const rootPath = await getRootPathFromZip(zip);
@@ -104,6 +105,7 @@ async function createBilingualEpub(
 				partPairs[index] ?? [],
 				targetLang,
 				mode,
+				options.machineTranslation === true,
 			);
 			if (mode === "footnotes") {
 				const externalized = externalizeFootnotes(
@@ -596,6 +598,7 @@ function injectSectionFootnotes(
 	pairs: AlignedParagraphPair[],
 	targetLang: string,
 	mode: BilingualEpubMode,
+	machineTranslation = false,
 ): string {
 	const parser = new DOMParser();
 	const document = parser.parseFromString(part.html, MIME_TYPE.XML_APPLICATION);
@@ -659,7 +662,14 @@ function injectSectionFootnotes(
 					sourceIndex + 1,
 				);
 				footnoteSection?.appendChild(
-					buildNoteAside(document, noteId, refId, targetLang, translation),
+					buildNoteAside(
+						document,
+						noteId,
+						refId,
+						targetLang,
+						translation,
+						machineTranslation,
+					),
 				);
 			} else {
 				insertInlineTranslation(
@@ -667,6 +677,7 @@ function injectSectionFootnotes(
 					candidate.element,
 					targetLang,
 					translation,
+					machineTranslation,
 				);
 			}
 			injectedCount += 1;
@@ -862,6 +873,11 @@ function findCandidateIndex(
 		return undefined;
 	}
 
+	// Passages come in book order, so the match is normally just ahead. Look
+	// near the cursor first; jumping far ahead on a short or partial match
+	// (a title that recurs, a passage that sits in no paragraph element) would
+	// strand every passage after it.
+	const nearEnd = Math.min(candidates.length, startIndex + MATCH_WINDOW);
 	let fallbackIndex: number | undefined;
 	for (let index = startIndex; index < candidates.length; index += 1) {
 		const candidate = candidates[index];
@@ -869,11 +885,18 @@ function findCandidateIndex(
 			continue;
 		}
 		const candidateText = comparableText(candidate.text);
-		if (candidateText === target) {
+		const near = index < nearEnd;
+		if (
+			candidateText === target &&
+			(near || target.length >= FAR_MATCH_MIN_CHARS)
+		) {
 			return index;
 		}
 		if (
+			near &&
 			fallbackIndex === undefined &&
+			Math.min(candidateText.length, target.length) >=
+				PARTIAL_MATCH_MIN_CHARS &&
 			(candidateText.includes(target) || target.includes(candidateText))
 		) {
 			fallbackIndex = index;
@@ -881,6 +904,10 @@ function findCandidateIndex(
 	}
 	return fallbackIndex;
 }
+
+const MATCH_WINDOW = 60;
+const FAR_MATCH_MIN_CHARS = 40;
+const PARTIAL_MATCH_MIN_CHARS = 20;
 
 function appendNoteReference(
 	document: XmlDocument,
@@ -908,6 +935,7 @@ function insertInlineTranslation(
 	sourceElement: XmlElement,
 	targetLang: string,
 	translation: string,
+	machineTranslation = false,
 ): void {
 	const parent = sourceElement.parentNode;
 	if (parent == null) {
@@ -919,6 +947,12 @@ function insertInlineTranslation(
 		targetLang,
 		translation,
 	);
+	if (machineTranslation) {
+		translationElement.setAttribute(
+			"class",
+			"bitextual-inline-translation bitextual-machine-translation",
+		);
+	}
 	if (sourceElement.nextSibling != null) {
 		parent.insertBefore(translationElement, sourceElement.nextSibling);
 	} else {
@@ -959,12 +993,18 @@ function buildNoteAside(
 	refId: string,
 	targetLang: string,
 	translation: string,
+	machineTranslation = false,
 ): XmlElement {
 	const aside = document.createElementNS(XHTML_NS, "aside");
 	aside.setAttribute("id", noteId);
 	aside.setAttribute("epub:type", "footnote");
 	aside.setAttribute("role", "doc-footnote");
-	aside.setAttribute("class", "bitextual-translation-note");
+	aside.setAttribute(
+		"class",
+		machineTranslation
+			? "bitextual-translation-note bitextual-machine-translation"
+			: "bitextual-translation-note",
+	);
 
 	const paragraph = document.createElementNS(XHTML_NS, "p");
 	paragraph.setAttribute("lang", targetLang);

@@ -10,7 +10,9 @@ paragraph, and writes:
 - bilingual HTML, side by side
 - a KOReader sidecar JSON file, for the experimental KOReader plugin in this repo
 
-It is meant for reading translated literature in the original language.
+It is meant for reading translated literature in the original language. For a book
+with no published translation, it can also make the footnote EPUB from a **machine
+translation** by a language model (see [Machine translation](#machine-translation)).
 
 **Start with the footnote EPUB.** It needs nothing installed, works in KOReader and
 in Kobo's own reader, and each translation is tied to its passage, so it is always
@@ -91,6 +93,48 @@ translation as a structural reference:
 ```sh
 node packages/cli/main.ts --repair-epub "source.epub" "translation.epub" > "source-fixed.epub"
 ```
+
+## Machine translation
+
+For a book with no published translation, `--translate` has a language model
+translate it passage by passage and writes the same footnote EPUB (or an inline one
+with `--inline`):
+
+```sh
+node packages/cli/main.ts --translate "book.epub" --to English \
+  --env-file ~/.config/bitextual-epub/env > "book-translated.epub"
+```
+
+- **Providers:** OpenRouter (default, key `OPENROUTER_API_KEY`), OpenAI
+  (`--provider openai`, `OPENAI_API_KEY`), or any OpenAI-compatible server such as a
+  local Ollama (`--provider compatible --base-url http://localhost:11434/v1 --model …`).
+  Keys come from the environment or from `--env-file`. The default model is
+  `openai/gpt-6-luna`; `--model` picks another.
+- **Consistency across the book:** each request carries a short summary of the story
+  so far, the names and terms already settled, and the passages just before, with
+  their translations. The model updates the summary and terms as it goes, so names,
+  forms of address and tone stay the same from chapter to chapter.
+- **A glossary**, `--glossary names.txt` with `source = target` lines, fixes how
+  names or terms are translated.
+- **Nothing is left out:** every passage must come back translated. A request that
+  drops one is split and retried; a passage that still fails stops the run instead
+  of leaving a gap.
+- **Resuming:** finished requests are kept in a cache
+  (`~/.cache/bitextual-epub/`, or `--cache PATH`), so an interrupted run picks up
+  where it stopped and a second run costs nothing.
+- **Trying it out:** `--limit 40` translates only the first 40 passages.
+- **Marked as machine-made:** every note carries the class
+  `bitextual-machine-translation`. [koreader-vocabanki](https://github.com/anaxonda/koreader-vocabanki)
+  labels cards from such books "machine translation", and tells the model the
+  translation is only a guide.
+
+**Cost and speed:** the first 40 passages of *Madame Bovary* (38 needing
+translation) took 15 seconds and $0.0013 with `openai/gpt-6-luna` through OpenRouter
+(December 2026). Those were mostly short lines; scaled by length, the whole novel
+(about 3,150 passages, 700,000 characters) comes to roughly $0.20–0.30 including
+the running summaries, and about 15–20 minutes. Literary translation is where
+models are weakest (tone, dialect, wordplay): treat it as a reading aid, and prefer a
+published translation when there is one.
 
 ## Alignment planning
 
