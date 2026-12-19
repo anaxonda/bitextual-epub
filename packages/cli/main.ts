@@ -25,8 +25,13 @@ import {
 } from "@bitextual/core/epub.ts";
 import { createAlignmentSidecar } from "@bitextual/core/sidecar.ts";
 import {
+	type BatchResult,
 	cacheWriter,
+	createDeeplGlossary,
+	createDeeplTranslator,
 	createLlmTranslator,
+	deeplTargetLanguage,
+	deleteDeeplGlossary,
 	languageCode,
 	loadCache,
 	parseGlossary,
@@ -230,10 +235,14 @@ marked as machine translation.
 
 Options:
   --to LANGUAGE        language to translate into (default: English)
-  --provider NAME      openrouter (default), openai, or compatible
-  --model MODEL        default: openai/gpt-6-luna (openrouter), gpt-6-luna (openai)
+  --provider NAME      openrouter (default), openai, compatible, or deepl
+  --model MODEL        any model the provider offers; default openai/gpt-6-luna
+                       (openrouter), gpt-6-luna (openai). For deepl, the model
+                       type: quality_optimized or latency_optimized
+  --from LANGUAGE      the book's language (detected if not given)
   --base-url URL       for "compatible": the server's /v1 URL, e.g. a local Ollama
-  --env-file PATH      file with OPENROUTER_API_KEY=, OPENAI_API_KEY= or LLM_API_KEY= lines
+  --env-file PATH      file with OPENROUTER_API_KEY=, OPENAI_API_KEY=, LLM_API_KEY=
+                       or DEEPL_API_KEY= lines
   --glossary PATH      "source = target" lines the translation must follow
   --limit N            translate only the first N passages, to try a model or prompt
   --skip REGEX         leave out paragraphs matching this (e.g. licence text);
@@ -253,6 +262,7 @@ async function goTranslate(
 		options: {
 			to: { type: "string", default: "English" },
 			provider: { type: "string", default: "openrouter" },
+			from: { type: "string" },
 			model: { type: "string" },
 			"base-url": { type: "string" },
 			"env-file": { type: "string" },
@@ -277,8 +287,47 @@ async function goTranslate(
 	// attach to; text outside any paragraph has nowhere to go.
 	const units = gutenbergBody(translationUnits(spine));
 	const passages = units.map((unit) => unit.text);
-	const translator =
-		translatorOverride ?? createLlmTranslator(await llmConfig(values));
+	const glossary = values.glossary
+		? parseGlossary(await readFile(values.glossary, "utf8"))
+		: [];
+	let billedCharacters = 0;
+	let deeplGlossary: { apiKey: string; id: string } | undefined;
+	let translator: Translator;
+	if (translatorOverride) {
+		translator = translatorOverride;
+	} else if (values.provider === "deepl") {
+		const env = await loadEnv(values["env-file"]);
+		const apiKey = requireKey(env, "DEEPL_API_KEY", "DEEPL_AUTH_KEY");
+		const targetLang = deeplTargetLanguage(values.to);
+		const sourceLang = values.from
+			? deeplTargetLanguage(values.from).split("-")[0]
+			: deeplSourceLanguage(book.text);
+		if (glossary.length > 0) {
+			if (!sourceLang) {
+				throw new Error(
+					"a DeepL glossary needs the book's language: give it with --from",
+				);
+			}
+			deeplGlossary = {
+				apiKey,
+				id: await createDeeplGlossary(apiKey, sourceLang, targetLang, glossary),
+			};
+		}
+		const deepl = createDeeplTranslator({
+			apiKey,
+			targetLang,
+			...(sourceLang && deeplGlossary ? { sourceLang } : {}),
+			...(deeplGlossary ? { glossaryId: deeplGlossary.id } : {}),
+			...(values.model ? { modelType: values.model } : {}),
+		});
+		translator = async (request) => {
+			const result: BatchResult = await deepl(request);
+			billedCharacters += result.billedCharacters ?? 0;
+			return result;
+		};
+	} else {
+		translator = createLlmTranslator(await llmConfig(values));
+	}
 	const modelId = `${values.provider}:${values.model ?? ""}:${values["base-url"] ?? ""}`;
 	const cachePath =
 		values.cache ??
@@ -296,9 +345,6 @@ async function goTranslate(
 			`--limit must be a positive whole number, not ${values.limit}`,
 		);
 	}
-	const glossary = values.glossary
-		? parseGlossary(await readFile(values.glossary, "utf8"))
-		: [];
 	const skipPattern = values.skip ? new RegExp(values.skip, "iu") : undefined;
 	const started = Date.now();
 	const pairs = await translatePassages(passages, {
@@ -312,12 +358,20 @@ async function goTranslate(
 		onResult: cacheWriter(cachePath),
 		modelId,
 		onProgress: (done, total, cost) => {
-			const costText = cost > 0 ? `, $${cost.toFixed(4)}` : "";
+			const costText =
+				cost > 0
+					? `, $${cost.toFixed(4)}`
+					: billedCharacters > 0
+						? `, ${billedCharacters} characters billed`
+						: "";
 			console.error(
 				`translated ${done}/${total} passages (${Math.round((Date.now() - started) / 1000)} s${costText})`,
 			);
 		},
 	});
+	if (deeplGlossary) {
+		await deleteDeeplGlossary(deeplGlossary.apiKey, deeplGlossary.id);
+	}
 	return createTranslatedEpub(
 		bookBytes,
 		spine,
@@ -335,17 +389,7 @@ async function llmConfig(values: {
 	"base-url"?: string | undefined;
 	"env-file"?: string | undefined;
 }) {
-	const env: Record<string, string | undefined> = { ...process.env };
-	if (values["env-file"]) {
-		for (const line of (await readFile(values["env-file"], "utf8")).split(
-			"\n",
-		)) {
-			const match = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
-			if (match?.[1] && env[match[1]] === undefined) {
-				env[match[1]] = match[2]?.replace(/^["']|["']$/g, "");
-			}
-		}
-	}
+	const env = await loadEnv(values["env-file"]);
 	const provider = values.provider;
 	if (provider === "openrouter") {
 		return {
@@ -373,8 +417,59 @@ async function llmConfig(values: {
 		};
 	}
 	throw new Error(
-		`unknown --provider ${provider}: use openrouter, openai or compatible`,
+		`unknown --provider ${provider}: use openrouter, openai, compatible or deepl`,
 	);
+}
+
+async function loadEnv(envFile: string | undefined) {
+	const env: Record<string, string | undefined> = { ...process.env };
+	if (envFile) {
+		for (const line of (await readFile(envFile, "utf8")).split("\n")) {
+			const match = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*?)\s*$/.exec(line);
+			if (match?.[1] && env[match[1]] === undefined) {
+				env[match[1]] = match[2]?.replace(/^["']|["']$/g, "");
+			}
+		}
+	}
+	return env;
+}
+
+// The book's language as a DeepL source code, from franc's detection.
+const FRANC_TO_DEEPL: Record<string, string> = {
+	eng: "EN",
+	fra: "FR",
+	spa: "ES",
+	deu: "DE",
+	ita: "IT",
+	por: "PT",
+	nld: "NL",
+	rus: "RU",
+	pol: "PL",
+	jpn: "JA",
+	cmn: "ZH",
+	kor: "KO",
+	swe: "SV",
+	dan: "DA",
+	fin: "FI",
+	ces: "CS",
+	ell: "EL",
+	tur: "TR",
+	ukr: "UK",
+	hun: "HU",
+	ron: "RO",
+	bul: "BG",
+	slk: "SK",
+	slv: "SL",
+	lit: "LT",
+	lav: "LV",
+	est: "ET",
+	ind: "ID",
+	nob: "NB",
+	arb: "AR",
+};
+
+function deeplSourceLanguage(text: string): string | undefined {
+	return FRANC_TO_DEEPL[franc(text.slice(0, 20000))];
 }
 
 // Project Gutenberg books carry a licence before "*** START OF THE PROJECT

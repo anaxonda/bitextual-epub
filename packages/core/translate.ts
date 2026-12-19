@@ -13,7 +13,11 @@ import { appendFile, readFile } from "node:fs/promises";
 import type { AlignedParagraphPair } from "./align.ts";
 
 export {
+	createDeeplGlossary,
+	createDeeplTranslator,
 	createLlmTranslator,
+	deeplTargetLanguage,
+	deleteDeeplGlossary,
 	languageCode,
 	loadCache,
 	parseGlossary,
@@ -21,6 +25,7 @@ export {
 };
 export type {
 	BatchRequest,
+	DeeplConfig,
 	BatchResult,
 	GlossaryTerm,
 	LlmConfig,
@@ -43,6 +48,8 @@ type BatchResult = {
 	storySoFar: string;
 	newTerms: GlossaryTerm[];
 	cost?: number;
+	/** Characters billed, for services that charge by character (DeepL). */
+	billedCharacters?: number;
 };
 
 type Translator = (request: BatchRequest) => Promise<BatchResult>;
@@ -685,4 +692,207 @@ function stripFence(text: string): string {
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ------------------------------------------------------------- DeepL client
+//
+// DeepL translates sentence by sentence: it gets no story summary and learns
+// no terms. Each request carries the passages before it as `context` (which
+// DeepL does not bill), and a glossary file becomes a DeepL glossary.
+
+type DeeplConfig = {
+	apiKey: string;
+	/** A DeepL target code, e.g. "EN-US" (see deeplTargetLanguage). */
+	targetLang: string;
+	/** Needed with a glossary; otherwise DeepL detects it. */
+	sourceLang?: string;
+	glossaryId?: string;
+	/** quality_optimized, prefer_quality_optimized or latency_optimized. */
+	modelType?: string;
+	fetchImpl?: typeof fetch;
+	retryDelayMs?: number;
+};
+
+const DEEPL_TARGETS: Record<string, string> = {
+	english: "EN-US",
+	"british english": "EN-GB",
+	"american english": "EN-US",
+	portuguese: "PT-PT",
+	"brazilian portuguese": "PT-BR",
+	chinese: "ZH-HANS",
+	norwegian: "NB",
+};
+
+/** "English" → "EN-US"; a DeepL code ("EN-GB") passes through. */
+function deeplTargetLanguage(language: string): string {
+	const name = language.trim().toLowerCase();
+	if (DEEPL_TARGETS[name]) {
+		return DEEPL_TARGETS[name];
+	}
+	if (/^[a-z]{2}(-[a-z]+)?$/i.test(language.trim())) {
+		return language.trim().toUpperCase();
+	}
+	const code = languageCode(language);
+	if (code === "und") {
+		throw new Error(`DeepL does not know the language "${language}"`);
+	}
+	return code.toUpperCase();
+}
+
+function deeplHost(apiKey: string): string {
+	return apiKey.endsWith(":fx")
+		? "https://api-free.deepl.com"
+		: "https://api.deepl.com";
+}
+
+function escapeHtml(text: string): string {
+	return text
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;");
+}
+
+function unescapeHtml(text: string): string {
+	return text
+		.replaceAll(/<br\s*\/?>/gi, "\n")
+		.replaceAll("&lt;", "<")
+		.replaceAll("&gt;", ">")
+		.replaceAll("&quot;", '"')
+		.replaceAll("&#39;", "'")
+		.replaceAll("&amp;", "&");
+}
+
+function createDeeplTranslator(config: DeeplConfig): Translator {
+	const fetchImpl = config.fetchImpl ?? fetch;
+	const url = `${deeplHost(config.apiKey)}/v2/translate`;
+	return async (request) => {
+		const context = request.previous
+			.map((item) => item.source)
+			.join("\n")
+			.slice(-2000);
+		const body = {
+			// Line breaks (a poem's lines) travel as <br/>, which DeepL keeps
+			// with HTML handling; plain newlines would split sentences.
+			text: request.items.map((item) =>
+				escapeHtml(item.text).replaceAll("\n", "<br/>"),
+			),
+			target_lang: config.targetLang,
+			tag_handling: "html",
+			preserve_formatting: true,
+			show_billed_characters: true,
+			...(context ? { context } : {}),
+			...(config.sourceLang ? { source_lang: config.sourceLang } : {}),
+			...(config.glossaryId ? { glossary_id: config.glossaryId } : {}),
+			...(config.modelType ? { model_type: config.modelType } : {}),
+		};
+		for (let attempt = 0; ; attempt++) {
+			const response = await fetchImpl(url, {
+				method: "POST",
+				headers: {
+					Authorization: `DeepL-Auth-Key ${config.apiKey}`,
+					"Content-Type": "application/json",
+					"User-Agent": "bitextual-epub",
+				},
+				body: JSON.stringify(body),
+				signal: AbortSignal.timeout(120_000),
+			});
+			const text = await response.text();
+			if (response.status === 403) {
+				throw new FatalLlmError("DeepL refused the API key (HTTP 403)");
+			}
+			if (response.status === 456) {
+				throw new FatalLlmError(
+					"the DeepL character quota is used up for this period",
+				);
+			}
+			if (
+				(response.status === 429 ||
+					response.status === 529 ||
+					response.status >= 500) &&
+				attempt < 5
+			) {
+				const retryAfter = Number(response.headers.get("retry-after"));
+				await sleep(
+					Number.isFinite(retryAfter) && retryAfter > 0
+						? retryAfter * 1000
+						: (config.retryDelayMs ?? 2000) * 2 ** attempt,
+				);
+				continue;
+			}
+			if (!response.ok) {
+				throw new Error(`DeepL HTTP ${response.status}: ${text.slice(0, 300)}`);
+			}
+			const data = JSON.parse(text) as {
+				translations?: Array<{ text?: string; billed_characters?: number }>;
+			};
+			const translations = data.translations ?? [];
+			return {
+				translations: request.items.map((item, index) => ({
+					id: item.id,
+					text: unescapeHtml(translations[index]?.text ?? "").trim(),
+				})),
+				storySoFar: "",
+				newTerms: [],
+				billedCharacters: translations.reduce(
+					(sum, item) => sum + (item.billed_characters ?? 0),
+					0,
+				),
+			};
+		}
+	};
+}
+
+/** Creates a DeepL glossary from terms; returns its id. */
+async function createDeeplGlossary(
+	apiKey: string,
+	sourceLang: string,
+	targetLang: string,
+	terms: GlossaryTerm[],
+	fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+	const entries = terms
+		.map(
+			(term) =>
+				`${term.source.replaceAll(/[\t\n]/g, " ")}\t${term.target.replaceAll(/[\t\n]/g, " ")}`,
+		)
+		.join("\n");
+	const response = await fetchImpl(`${deeplHost(apiKey)}/v2/glossaries`, {
+		method: "POST",
+		headers: {
+			Authorization: `DeepL-Auth-Key ${apiKey}`,
+			"Content-Type": "application/json",
+			"User-Agent": "bitextual-epub",
+		},
+		body: JSON.stringify({
+			name: "bitextual-epub",
+			// glossary codes have no regional variant: "en", not "en-us"
+			source_lang: sourceLang.split("-")[0]?.toLowerCase(),
+			target_lang: targetLang.split("-")[0]?.toLowerCase(),
+			entries,
+			entries_format: "tsv",
+		}),
+	});
+	const text = await response.text();
+	if (!response.ok) {
+		throw new Error(
+			`could not create the DeepL glossary (HTTP ${response.status}): ${text.slice(0, 300)}`,
+		);
+	}
+	return (JSON.parse(text) as { glossary_id: string }).glossary_id;
+}
+
+/** Deletes a glossary made by createDeeplGlossary; failures are ignored. */
+async function deleteDeeplGlossary(
+	apiKey: string,
+	glossaryId: string,
+	fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+	try {
+		await fetchImpl(`${deeplHost(apiKey)}/v2/glossaries/${glossaryId}`, {
+			method: "DELETE",
+			headers: { Authorization: `DeepL-Auth-Key ${apiKey}` },
+		});
+	} catch {
+		// an unused glossary is harmless
+	}
 }

@@ -3,6 +3,9 @@ import { test } from "node:test";
 import {
 	type BatchRequest,
 	type BatchResult,
+	createDeeplGlossary,
+	createDeeplTranslator,
+	deeplTargetLanguage,
 	FatalLlmError,
 	languageCode,
 	parseGlossary,
@@ -282,4 +285,109 @@ test("a very long passage is translated in pieces and joined", async () => {
 	assert.equal((joined.match(/EN /g) ?? []).length, items.length - 2);
 	assert.equal(pairs[0]?.[1][0], "EN Antes.");
 	assert.equal(pairs[2]?.[1][0], "EN Después.");
+});
+
+function fakeFetch(
+	responses: Array<{ status: number; body: unknown }>,
+	calls: Array<{ url: string; init: RequestInit }>,
+): typeof fetch {
+	return (async (url: string | URL | Request, init?: RequestInit) => {
+		calls.push({ url: String(url), init: init ?? {} });
+		const next = responses.shift() ?? { status: 500, body: {} };
+		return new Response(JSON.stringify(next.body), { status: next.status });
+	}) as typeof fetch;
+}
+
+test("DeepL: request shape, line breaks, context, and answer", async () => {
+	const calls: Array<{ url: string; init: RequestInit }> = [];
+	const translator = createDeeplTranslator({
+		apiKey: "key:fx",
+		targetLang: "EN-US",
+		fetchImpl: fakeFetch(
+			[
+				{
+					status: 200,
+					body: {
+						translations: [
+							{
+								text: "First line<br/>second &amp; last",
+								billed_characters: 30,
+							},
+						],
+					},
+				},
+			],
+			calls,
+		),
+	});
+	const result = await translator({
+		targetLanguage: "English",
+		storySoFar: "",
+		terms: [],
+		previous: [{ source: "Antes.", translation: "Before." }],
+		items: [{ id: "4", text: "Primera línea\nsegunda & última" }],
+	});
+	assert.equal(calls[0]?.url, "https://api-free.deepl.com/v2/translate");
+	const headers = calls[0]?.init.headers as Record<string, string>;
+	assert.equal(headers["Authorization"], "DeepL-Auth-Key key:fx");
+	const body = JSON.parse(String(calls[0]?.init.body));
+	assert.deepEqual(body.text, ["Primera línea<br/>segunda &amp; última"]);
+	assert.equal(body.tag_handling, "html");
+	assert.equal(body.context, "Antes.");
+	assert.equal(body.target_lang, "EN-US");
+	assert.deepEqual(result.translations, [
+		{ id: "4", text: "First line\nsecond & last" },
+	]);
+	assert.equal(result.billedCharacters, 30);
+});
+
+test("DeepL: a Pro key, retries when busy, stops when the quota is used up", async () => {
+	const calls: Array<{ url: string; init: RequestInit }> = [];
+	const translator = createDeeplTranslator({
+		apiKey: "prokey",
+		targetLang: "DE",
+		retryDelayMs: 1,
+		fetchImpl: fakeFetch(
+			[
+				{ status: 429, body: {} },
+				{ status: 200, body: { translations: [{ text: "Hallo" }] } },
+				{ status: 456, body: { message: "Quota exceeded" } },
+			],
+			calls,
+		),
+	});
+	const request = {
+		targetLanguage: "German",
+		storySoFar: "",
+		terms: [],
+		previous: [],
+		items: [{ id: "0", text: "Hola" }],
+	};
+	const result = await translator(request);
+	assert.equal(result.translations[0]?.text, "Hallo");
+	assert.equal(calls[0]?.url, "https://api.deepl.com/v2/translate");
+	assert.equal(calls.length, 2);
+	await assert.rejects(translator(request), FatalLlmError);
+});
+
+test("DeepL: language codes and glossaries", async () => {
+	assert.equal(deeplTargetLanguage("English"), "EN-US");
+	assert.equal(deeplTargetLanguage("en-gb"), "EN-GB");
+	assert.equal(deeplTargetLanguage("Spanish"), "ES");
+	assert.equal(deeplTargetLanguage("Chinese"), "ZH-HANS");
+	assert.throws(() => deeplTargetLanguage("Klingon"));
+	const calls: Array<{ url: string; init: RequestInit }> = [];
+	const id = await createDeeplGlossary(
+		"key:fx",
+		"FR",
+		"EN-US",
+		[{ source: "Proviseur", target: "Headmaster" }],
+		fakeFetch([{ status: 201, body: { glossary_id: "g1" } }], calls),
+	);
+	assert.equal(id, "g1");
+	const body = JSON.parse(String(calls[0]?.init.body));
+	assert.deepEqual(
+		[body.source_lang, body.target_lang, body.entries, body.entries_format],
+		["fr", "en", "Proviseur\tHeadmaster", "tsv"],
+	);
 });

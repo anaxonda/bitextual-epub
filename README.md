@@ -106,10 +106,17 @@ node packages/cli/main.ts --translate "book.epub" --to English \
 ```
 
 - **Providers:** OpenRouter (default, key `OPENROUTER_API_KEY`), OpenAI
-  (`--provider openai`, `OPENAI_API_KEY`), or any OpenAI-compatible server such as a
-  local Ollama (`--provider compatible --base-url http://localhost:11434/v1 --model …`).
-  Keys come from the environment or from `--env-file`. The default model is
-  `openai/gpt-6-luna`; `--model` picks another.
+  (`--provider openai`, `OPENAI_API_KEY`), any OpenAI-compatible server such as a
+  local Ollama (`--provider compatible --base-url http://localhost:11434/v1 --model …`),
+  or DeepL (`--provider deepl`, `DEEPL_API_KEY`; a Free key works). Keys come from the
+  environment or from `--env-file`. The default model is `openai/gpt-6-luna`;
+  `--model` picks any other the provider offers (for DeepL: `quality_optimized` or
+  `latency_optimized`).
+- **DeepL vs a language model:** DeepL translates sentence by sentence. It gets the
+  passages just before each request as context, and a `--glossary` becomes a DeepL
+  glossary, but it has no story summary and learns no terms, so names and forms of
+  address can drift more over a long book. It is billed by character (the run
+  reports how many); a language model by token.
 - **Consistency across the book:** each request carries a short summary of the story
   so far, the names and terms already settled, and the passages just before, with
   their translations. The model updates the summary and terms as it goes, so names,
