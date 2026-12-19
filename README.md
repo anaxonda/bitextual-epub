@@ -119,7 +119,13 @@ node packages/cli/main.ts --translate "book.epub" --to English \
   names or terms are translated.
 - **Nothing is left out:** every passage must come back translated. A request that
   drops one is split and retried; a passage that still fails stops the run instead
-  of leaving a gap.
+  of leaving a gap. A translation much shorter than is usual for the book (a dropped
+  sentence) is redone on its own.
+- **Only what can be read is paid for:** passages that cannot carry a note (text
+  outside any paragraph, such as a Project Gutenberg licence header) are left out,
+  and `--skip REGEX` leaves out more.
+- **Terms are checked:** a name or term the model reports is kept only if it occurs
+  in the passages, so an invented one cannot steer the rest of the book.
 - **Resuming:** finished requests are kept in a cache
   (`~/.cache/bitextual-epub/`, or `--cache PATH`), so an interrupted run picks up
   where it stopped and a second run costs nothing.

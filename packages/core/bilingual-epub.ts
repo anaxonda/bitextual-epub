@@ -11,7 +11,7 @@ import type { AlignedParagraphPair } from "./align.ts";
 import { partitionAlignedParagraphsBySections } from "./alignment-sections.ts";
 import type { EpubSpineDocument } from "./epub.ts";
 
-export { createBilingualEpub, repairSourceEpub };
+export { createBilingualEpub, placeablePassages, repairSourceEpub };
 export type { BilingualEpubMode, ChapterRepair, ChapterRepairResult };
 
 type RenderableSection = {
@@ -142,6 +142,44 @@ async function createBilingualEpub(
 		mimeType: "application/epub+zip",
 		compression: "DEFLATE",
 	});
+}
+
+/**
+ * The indexes of the passages the footnote writer can attach a note to
+ * (others sit outside any paragraph element). Found by a dry run with a
+ * numbered marker in place of each translation.
+ */
+async function placeablePassages(
+	sourceEpubBytes: ArrayBuffer,
+	sourceSpineDocuments: EpubSpineDocument[],
+	passages: string[],
+): Promise<Set<number>> {
+	const dry = await createBilingualEpub(
+		sourceEpubBytes,
+		"",
+		"und",
+		passages.map(
+			(passage, index): AlignedParagraphPair => [
+				[passage],
+				[`\u27e6${index}\u27e7`],
+			],
+		),
+		sourceSpineDocuments,
+		"footnotes",
+	);
+	const zip = await JSZip.loadAsync(dry);
+	const placed = new Set<number>();
+	for (const file of Object.values(zip.files)) {
+		if (!/\.x?html?$/i.test(file.name)) {
+			continue;
+		}
+		for (const match of (await file.async("text")).matchAll(
+			/\u27e6(\d+)\u27e7/g,
+		)) {
+			placed.add(Number(match[1]));
+		}
+	}
+	return placed;
 }
 
 async function repairSourceEpub(

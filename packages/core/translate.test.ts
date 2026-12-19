@@ -19,13 +19,18 @@ function echoTranslator(log: BatchRequest[] = []): Translator {
 				text: `EN ${text}`,
 			})),
 			storySoFar: `summary up to ${request.items.at(-1)?.id}`,
-			newTerms: [{ source: `term${request.items[0]?.id}`, target: "t" }],
+			// reports every "termN" word in its passages as a term
+			newTerms: [
+				...new Set(
+					request.items.flatMap(({ text }) => text.match(/term\d+/g) ?? []),
+				),
+			].map((source) => ({ source, target: "t" })),
 		};
 	};
 }
 
 test("translates every passage in order, in batches, carrying context", async () => {
-	const passages = ["Uno.", "Dos.", "Tres term0.", "Cuatro.", "Cinco."];
+	const passages = ["Uno term0.", "Dos.", "Tres term0.", "Cuatro.", "Cinco."];
 	const log: BatchRequest[] = [];
 	const pairs = await translatePassages(passages, {
 		targetLanguage: "English",
@@ -43,7 +48,7 @@ test("translates every passage in order, in batches, carrying context", async ()
 	assert.deepEqual(log[2]?.terms, []);
 	assert.deepEqual(
 		log[1]?.previous.map((item) => item.source),
-		["Uno.", "Dos."],
+		["Uno term0.", "Dos."],
 	);
 });
 
@@ -161,7 +166,7 @@ test("each request gets the terms its passages use, glossary first", async () =>
 	assert.deepEqual(log[0]?.terms, [
 		{ source: "Mme Bovary", target: "Madame Bovary" },
 	]);
-	assert.deepEqual(log[1]?.terms, [{ source: "term0", target: "t" }]);
+	assert.deepEqual(log[1]?.terms, []);
 	assert.deepEqual(log[2]?.terms, []);
 	assert.deepEqual(log[3]?.terms, [
 		{ source: "Mme Bovary", target: "Madame Bovary" },
@@ -171,7 +176,8 @@ test("each request gets the terms its passages use, glossary first", async () =>
 
 test("terms learned late in a long book are still sent", async () => {
 	const log: BatchRequest[] = [];
-	const passages = Array.from({ length: 300 }, (_, i) => `Pasaje ${i}.`);
+	const passages = ["Aquí aparece term299 primero."];
+	passages.push(...Array.from({ length: 300 }, (_, i) => `Pasaje term${i}.`));
 	passages.push("Aparece term299 al final.");
 	await translatePassages(passages, {
 		targetLanguage: "English",
@@ -187,4 +193,77 @@ test("language names become language tags", () => {
 	assert.equal(languageCode("English"), "en");
 	assert.equal(languageCode("pt-BR"), "pt-br");
 	assert.equal(languageCode("Klingon"), "und");
+});
+
+test("left out: passages that cannot carry a note, and --skip matches", async () => {
+	const log: BatchRequest[] = [];
+	const pairs = await translatePassages(
+		["Licence text here.", "Hola.", "Project Gutenberg line.", "Adiós."],
+		{
+			targetLanguage: "English",
+			translator: echoTranslator(log),
+			placeable: new Set([1, 2, 3]),
+			skipPattern: /gutenberg/i,
+		},
+	);
+	assert.deepEqual(
+		pairs.map(([, target]) => target),
+		[[], ["EN Hola."], [], ["EN Adiós."]],
+	);
+	assert.deepEqual(
+		log.flatMap((request) => request.items.map((item) => item.id)),
+		["1", "3"],
+	);
+});
+
+test("terms the model reports but the passages lack are dropped", async () => {
+	const log: BatchRequest[] = [];
+	const translator: Translator = async (request) => {
+		log.push(request);
+		return {
+			translations: request.items.map(({ id, text }) => ({
+				id,
+				text: `EN ${text}`,
+			})),
+			storySoFar: "",
+			newTerms: [
+				{ source: "Charles", target: "Charles" },
+				{ source: "Invented", target: "x" },
+			],
+		};
+	};
+	await translatePassages(
+		["Charles entra.", "Charles e Invented salen.", "Charles otra vez."],
+		{ targetLanguage: "English", translator, maxItems: 1 },
+	);
+	assert.deepEqual(log[1]?.terms, [{ source: "Charles", target: "Charles" }]);
+	assert.deepEqual(log[2]?.terms, [{ source: "Charles", target: "Charles" }]);
+});
+
+test("a translation far shorter than usual is redone on its own", async () => {
+	const long = (n: number) =>
+		`Frase número ${n} que es bastante larga para medir su traducción.`;
+	const passages = [long(1), long(2), long(3), long(4)];
+	const warnings: string[] = [];
+	const requests: string[][] = [];
+	const translator: Translator = async (request) => {
+		requests.push(request.items.map((item) => item.id));
+		return {
+			translations: request.items.map(({ id, text }) => ({
+				id,
+				// passage 2 comes back cut short in the batch, whole on its own
+				text: id === "2" && request.items.length > 1 ? "Short." : `EN ${text}`,
+			})),
+			storySoFar: "",
+			newTerms: [],
+		};
+	};
+	const pairs = await translatePassages(passages, {
+		targetLanguage: "English",
+		translator,
+		onWarning: (message) => warnings.push(message),
+	});
+	assert.equal(pairs[2]?.[1][0], `EN ${long(3)}`);
+	assert.deepEqual(requests, [["0", "1", "2", "3"], ["2"]]);
+	assert.deepEqual(warnings, []);
 });

@@ -63,6 +63,15 @@ type TranslateOptions = {
 	maxChars?: number;
 	/** Identifies the model, so a cache from another model is not reused. */
 	modelId?: string;
+	/**
+	 * Passages worth translating, by index (for an EPUB: those that can carry
+	 * a note). Others are left out. Default: all.
+	 */
+	placeable?: Set<number>;
+	/** Passages matching this are left out (licence text, boilerplate). */
+	skipPattern?: RegExp;
+	/** Called with a note about a passage that may be incomplete. */
+	onWarning?: (message: string) => void;
 };
 
 const MAX_ITEMS = 30;
@@ -70,6 +79,10 @@ const MAX_CHARS = 5000;
 const PREVIOUS_PASSAGES = 2;
 const MAX_TERMS = 80;
 const ATTEMPTS = 3;
+// A translation much shorter than its source, relative to how long
+// translations run in this book, may have dropped a sentence.
+const SHORT_RATIO = 0.45;
+const SHORT_MIN_CHARS = 60;
 
 /**
  * Translates each passage of the book in order. Returns one pair per passage;
@@ -92,7 +105,14 @@ async function translatePassages(
 	const toTranslate = passages
 		.slice(0, limit)
 		.map((text, index) => ({ index, text: text.trim() }))
-		.filter(({ text }) => needsTranslation(text));
+		.filter(
+			({ index, text }) =>
+				needsTranslation(text) &&
+				(options.placeable === undefined || options.placeable.has(index)) &&
+				!options.skipPattern?.test(text),
+		);
+	// translation length / source length, for every passage so far
+	const ratios: number[] = [];
 
 	const batches: Array<typeof toTranslate> = [];
 	let current: typeof toTranslate = [];
@@ -128,16 +148,25 @@ async function translatePassages(
 		]
 			.filter((term) => mentions(batchText, term.source))
 			.slice(0, MAX_TERMS);
+		const context = { storySoFar, terms, previous };
 		const result = await translateBatch(
 			batch.map(({ index, text }) => ({ id: String(index), text })),
-			{ storySoFar, terms, previous },
+			context,
 		);
 		for (const { id, text } of result.translations) {
 			translations[Number(id)] = text;
 		}
+		await redoShortTranslations(batch, context);
 		storySoFar = result.storySoFar || storySoFar;
 		for (const term of result.newTerms) {
-			if (term.source && term.target && !learned.has(term.source)) {
+			// A "term" that is not in these passages was made up; it would
+			// steer later passages wrong.
+			if (
+				term.source &&
+				term.target &&
+				!learned.has(term.source) &&
+				mentions(batchText, term.source)
+			) {
 				learned.set(term.source, term.target);
 			}
 		}
@@ -149,6 +178,39 @@ async function translatePassages(
 		[passage],
 		translations[index] ? [translations[index]] : [],
 	]);
+
+	// Passages whose translation is much shorter than usual for this book are
+	// translated again on their own; the longer version is kept.
+	async function redoShortTranslations(
+		batch: Array<{ index: number; text: string }>,
+		context: Omit<BatchRequest, "items" | "targetLanguage">,
+	) {
+		const measured = batch.filter(({ text }) => text.length >= SHORT_MIN_CHARS);
+		const batchRatios = measured.map(
+			({ index, text }) => (translations[index]?.length ?? 0) / text.length,
+		);
+		const typical = median(ratios.length >= 10 ? ratios : batchRatios);
+		for (const [position, { index, text }] of measured.entries()) {
+			const ratio = batchRatios[position] ?? 0;
+			if (typical > 0 && ratio < typical * SHORT_RATIO) {
+				const again = await translateBatch(
+					[{ id: String(index), text }],
+					context,
+					"retry-short",
+				);
+				const retry = again.translations[0]?.text ?? "";
+				if (retry.length > (translations[index]?.length ?? 0)) {
+					translations[index] = retry;
+				}
+				if (retry.length / text.length < typical * SHORT_RATIO) {
+					options.onWarning?.(
+						`passage ${index} may be incomplete: its translation is much shorter than usual ("${text.slice(0, 60)}…")`,
+					);
+				}
+			}
+			ratios.push((translations[index]?.length ?? 0) / text.length);
+		}
+	}
 
 	function previousPassages(firstIndex: number) {
 		const found: Array<{ source: string; translation: string }> = [];
@@ -173,8 +235,13 @@ async function translatePassages(
 	async function translateBatch(
 		items: Array<{ id: string; text: string }>,
 		context: Omit<BatchRequest, "items" | "targetLanguage">,
+		purpose = "",
 	): Promise<BatchResult> {
-		const key = cacheKey(options.modelId ?? "", options.targetLanguage, items);
+		const key = cacheKey(
+			`${options.modelId ?? ""}${purpose ? `|${purpose}` : ""}`,
+			options.targetLanguage,
+			items,
+		);
 		const cached = options.cache?.get(key);
 		if (cached && complete(cached, items)) {
 			return cached;
@@ -249,6 +316,17 @@ function mentions(foldedText: string, term: string): boolean {
 		at = foldedText.indexOf(needle, at + 1);
 	}
 	return false;
+}
+
+function median(values: number[]): number {
+	if (values.length === 0) {
+		return 0;
+	}
+	const sorted = [...values].sort((a, b) => a - b);
+	const middle = Math.floor(sorted.length / 2);
+	return sorted.length % 2
+		? (sorted[middle] ?? 0)
+		: ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
 function foldCase(text: string): string {

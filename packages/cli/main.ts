@@ -14,6 +14,7 @@ import {
 import {
 	type BilingualEpubMode,
 	createBilingualEpub,
+	placeablePassages,
 	repairSourceEpub,
 } from "@bitextual/core/bilingual-epub.ts";
 import {
@@ -234,6 +235,8 @@ Options:
   --env-file PATH      file with OPENROUTER_API_KEY=, OPENAI_API_KEY= or LLM_API_KEY= lines
   --glossary PATH      "source = target" lines the translation must follow
   --limit N            translate only the first N passages, to try a model or prompt
+  --skip REGEX         leave out passages matching this (e.g. licence text);
+                       passages that cannot carry a note are always left out
   --cache PATH         where finished batches are kept, so an interrupted run
                        resumes (default: ~/.cache/bitextual-epub/<book>.jsonl)
   --inline             write each translation after its passage instead of as a note
@@ -254,6 +257,7 @@ async function goTranslate(
 			"env-file": { type: "string" },
 			glossary: { type: "string" },
 			limit: { type: "string" },
+			skip: { type: "string" },
 			cache: { type: "string" },
 			inline: { type: "boolean", default: false },
 			help: { type: "boolean", default: false },
@@ -297,8 +301,13 @@ async function goTranslate(
 	const glossary = values.glossary
 		? parseGlossary(await readFile(values.glossary, "utf8"))
 		: [];
+	const placeable = await placeablePassages(bookBytes, spine, passages);
+	const skipPattern = values.skip ? new RegExp(values.skip, "iu") : undefined;
 	const started = Date.now();
 	const pairs = await translatePassages(passages, {
+		placeable,
+		...(skipPattern ? { skipPattern } : {}),
+		onWarning: (message) => console.error(`warning: ${message}`),
 		targetLanguage: values.to,
 		translator,
 		glossary,
