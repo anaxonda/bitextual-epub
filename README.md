@@ -121,8 +121,15 @@ node packages/cli/main.ts --translate "book.epub" --to English \
   drops one is split and retried; a passage that still fails stops the run instead
   of leaving a gap. A translation much shorter than is usual for the book (a dropped
   sentence) is redone on its own.
-- **Only what can be read is paid for:** passages that cannot carry a note (text
-  outside any paragraph, such as a Project Gutenberg licence header) are left out,
+- **One note per paragraph, whatever the layout:** the book is translated paragraph
+  element by paragraph element: `<p>`, headings, list items, quotations, captions,
+  table cells, `<div>` paragraphs (with or without a `<span>` inside), and the
+  `<span>…</span><br/>` layout. A poem or letter whose lines are separated by
+  `<br/>` is translated as one passage and keeps its line breaks. A paragraph too
+  long for one request (a chapter written as a single element) is translated in
+  pieces and joined.
+- **Only the book is paid for:** a Project Gutenberg licence (before "*** START OF
+  THE PROJECT GUTENBERG EBOOK" and after "*** END OF …") is left out automatically,
   and `--skip REGEX` leaves out more.
 - **Terms are checked:** a name or term the model reports is kept only if it occurs
   in the passages, so an invented one cannot steer the rest of the book.

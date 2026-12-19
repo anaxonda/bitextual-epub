@@ -63,11 +63,6 @@ type TranslateOptions = {
 	maxChars?: number;
 	/** Identifies the model, so a cache from another model is not reused. */
 	modelId?: string;
-	/**
-	 * Passages worth translating, by index (for an EPUB: those that can carry
-	 * a note). Others are left out. Default: all.
-	 */
-	placeable?: Set<number>;
 	/** Passages matching this are left out (licence text, boilerplate). */
 	skipPattern?: RegExp;
 	/** Called with a note about a passage that may be incomplete. */
@@ -79,6 +74,9 @@ const MAX_CHARS = 5000;
 const PREVIOUS_PASSAGES = 2;
 const MAX_TERMS = 80;
 const ATTEMPTS = 3;
+// A passage longer than this (a chapter written as one element) is
+// translated in pieces, split at line breaks or sentence ends.
+const MAX_PASSAGE_CHARS = 4000;
 // A translation much shorter than its source, relative to how long
 // translations run in this book, may have dropped a sentence.
 const SHORT_RATIO = 0.45;
@@ -90,6 +88,61 @@ const SHORT_MIN_CHARS = 60;
  * `limit` get an empty translation, which the EPUB writer leaves alone.
  */
 async function translatePassages(
+	passages: string[],
+	options: TranslateOptions,
+): Promise<AlignedParagraphPair[]> {
+	const pieces = passages.map((passage) =>
+		splitLongPassage(passage, MAX_PASSAGE_CHARS),
+	);
+	if (pieces.every((parts) => parts.length === 1)) {
+		return translateWholePassages(passages, options);
+	}
+	// Translate the pieces as passages of their own, then join them back.
+	const owner = pieces.flatMap((parts, index) => parts.map(() => index));
+	const limit = options.limit;
+	const translated = await translateWholePassages(pieces.flat(), {
+		...options,
+		...(limit === undefined
+			? {}
+			: { limit: owner.filter((index) => index < limit).length }),
+	});
+	return passages.map((passage, index) => {
+		const parts = translated
+			.filter((_pair, flatIndex) => owner[flatIndex] === index)
+			.map(([, target]) => target[0] ?? "");
+		const joined = parts.every((part) => part) ? parts.join("\n") : "";
+		return [[passage], joined ? [joined] : []];
+	});
+}
+
+/** Splits at line breaks, then sentence ends, into pieces of at most `max`. */
+function splitLongPassage(passage: string, max: number): string[] {
+	if (passage.length <= max) {
+		return [passage];
+	}
+	const lines = passage
+		.split("\n")
+		.flatMap((line) =>
+			line.length <= max
+				? [line]
+				: (line.match(/[^.!?…]+[.!?…]*\s*/gu) ?? [line]),
+		);
+	const pieces: string[] = [];
+	let current = "";
+	for (const line of lines) {
+		if (current && current.length + line.length + 1 > max) {
+			pieces.push(current);
+			current = "";
+		}
+		current = current ? `${current}\n${line}` : line;
+	}
+	if (current) {
+		pieces.push(current);
+	}
+	return pieces.map((piece) => piece.trim()).filter((piece) => piece);
+}
+
+async function translateWholePassages(
 	passages: string[],
 	options: TranslateOptions,
 ): Promise<AlignedParagraphPair[]> {
@@ -106,10 +159,7 @@ async function translatePassages(
 		.slice(0, limit)
 		.map((text, index) => ({ index, text: text.trim() }))
 		.filter(
-			({ index, text }) =>
-				needsTranslation(text) &&
-				(options.placeable === undefined || options.placeable.has(index)) &&
-				!options.skipPattern?.test(text),
+			({ text }) => needsTranslation(text) && !options.skipPattern?.test(text),
 		);
 	// translation length / source length, for every passage so far
 	const ratios: number[] = [];

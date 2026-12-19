@@ -195,24 +195,23 @@ test("language names become language tags", () => {
 	assert.equal(languageCode("Klingon"), "und");
 });
 
-test("left out: passages that cannot carry a note, and --skip matches", async () => {
+test("passages matching the skip pattern are left out", async () => {
 	const log: BatchRequest[] = [];
 	const pairs = await translatePassages(
-		["Licence text here.", "Hola.", "Project Gutenberg line.", "Adiós."],
+		["Hola.", "Project Gutenberg line.", "Adiós."],
 		{
 			targetLanguage: "English",
 			translator: echoTranslator(log),
-			placeable: new Set([1, 2, 3]),
 			skipPattern: /gutenberg/i,
 		},
 	);
 	assert.deepEqual(
 		pairs.map(([, target]) => target),
-		[[], ["EN Hola."], [], ["EN Adiós."]],
+		[["EN Hola."], [], ["EN Adiós."]],
 	);
 	assert.deepEqual(
 		log.flatMap((request) => request.items.map((item) => item.id)),
-		["1", "3"],
+		["0", "2"],
 	);
 });
 
@@ -266,4 +265,21 @@ test("a translation far shorter than usual is redone on its own", async () => {
 	assert.equal(pairs[2]?.[1][0], `EN ${long(3)}`);
 	assert.deepEqual(requests, [["0", "1", "2", "3"], ["2"]]);
 	assert.deepEqual(warnings, []);
+});
+
+test("a very long passage is translated in pieces and joined", async () => {
+	const sentence = "Una frase bastante larga para llenar el capítulo entero. ";
+	const chapter = sentence.repeat(200).trim();
+	const log: BatchRequest[] = [];
+	const pairs = await translatePassages(["Antes.", chapter, "Después."], {
+		targetLanguage: "English",
+		translator: echoTranslator(log),
+	});
+	const items = log.flatMap((request) => request.items);
+	assert.ok(items.every((item) => item.text.length <= 4000));
+	assert.ok(items.length > 3);
+	const joined = pairs[1]?.[1][0] ?? "";
+	assert.equal((joined.match(/EN /g) ?? []).length, items.length - 2);
+	assert.equal(pairs[0]?.[1][0], "EN Antes.");
+	assert.equal(pairs[2]?.[1][0], "EN Después.");
 });

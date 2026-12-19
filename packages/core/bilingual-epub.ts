@@ -11,8 +11,18 @@ import type { AlignedParagraphPair } from "./align.ts";
 import { partitionAlignedParagraphsBySections } from "./alignment-sections.ts";
 import type { EpubSpineDocument } from "./epub.ts";
 
-export { createBilingualEpub, placeablePassages, repairSourceEpub };
-export type { BilingualEpubMode, ChapterRepair, ChapterRepairResult };
+export {
+	createBilingualEpub,
+	createTranslatedEpub,
+	repairSourceEpub,
+	translationUnits,
+};
+export type {
+	BilingualEpubMode,
+	ChapterRepair,
+	ChapterRepairResult,
+	TranslationUnit,
+};
 
 type RenderableSection = {
 	id: string;
@@ -60,6 +70,21 @@ const BLOCK_TAGS = new Set([
 	"h4",
 	"h5",
 	"h6",
+	"figcaption",
+	"caption",
+	"td",
+	"th",
+]);
+// Containers that some books use as paragraphs (<div class="para">, often
+// with the text inside a <span>): they count when they hold text and no
+// paragraph inside.
+const CONTAINER_TAGS = new Set([
+	"div",
+	"section",
+	"article",
+	"header",
+	"footer",
+	"main",
 ]);
 const MAX_BLOCKS_PER_PART = 90;
 // biome-ignore lint/complexity/useLiteralKeys: tsconfig requires bracket access for index signatures
@@ -144,42 +169,135 @@ async function createBilingualEpub(
 	});
 }
 
+type TranslationUnit = {
+	/** The spine document the paragraph is in. */
+	documentIndex: number;
+	/** Its text as the writer matches it (whitespace collapsed). */
+	matchText: string;
+	/** Its text with line breaks kept (a poem's lines, a letter's address). */
+	text: string;
+};
+
 /**
- * The indexes of the passages the footnote writer can attach a note to
- * (others sit outside any paragraph element). Found by a dry run with a
- * numbered marker in place of each translation.
+ * The paragraphs of a book that can carry a translation note, in reading
+ * order, read from the book's own elements: one unit per paragraph element,
+ * whatever its layout (lines separated by <br/> stay one unit).
  */
-async function placeablePassages(
-	sourceEpubBytes: ArrayBuffer,
+function translationUnits(
 	sourceSpineDocuments: EpubSpineDocument[],
-	passages: string[],
-): Promise<Set<number>> {
-	const dry = await createBilingualEpub(
-		sourceEpubBytes,
-		"",
-		"und",
-		passages.map(
-			(passage, index): AlignedParagraphPair => [
-				[passage],
-				[`\u27e6${index}\u27e7`],
-			],
-		),
-		sourceSpineDocuments,
-		"footnotes",
-	);
-	const zip = await JSZip.loadAsync(dry);
-	const placed = new Set<number>();
-	for (const file of Object.values(zip.files)) {
-		if (!/\.x?html?$/i.test(file.name)) {
+): TranslationUnit[] {
+	const units: TranslationUnit[] = [];
+	for (const [documentIndex, spineDocument] of sourceSpineDocuments.entries()) {
+		const document = new DOMParser().parseFromString(
+			spineDocument.html,
+			MIME_TYPE.XML_APPLICATION,
+		);
+		const body = firstElementByTag(document, "body");
+		if (body == null) {
 			continue;
 		}
-		for (const match of (await file.async("text")).matchAll(
-			/\u27e6(\d+)\u27e7/g,
-		)) {
-			placed.add(Number(match[1]));
+		for (const candidate of collectCandidateBlocks(body)) {
+			units.push({
+				documentIndex,
+				matchText: candidate.text,
+				text: textWithLineBreaks(candidate.element),
+			});
 		}
 	}
-	return placed;
+	return units;
+}
+
+function textWithLineBreaks(element: XmlElement): string {
+	let text = "";
+	const walk = (node: XmlNode): void => {
+		for (
+			let child = node.firstChild;
+			child != null;
+			child = child.nextSibling
+		) {
+			if (child.nodeType === 3) {
+				text += child.nodeValue ?? "";
+			} else if (child.nodeType === 1) {
+				if ((child as XmlElement).tagName.toLowerCase() === "br") {
+					text += "\n";
+				} else {
+					walk(child);
+				}
+			}
+		}
+	};
+	walk(element);
+	return text
+		.split("\n")
+		.map((line) => line.replace(/\s+/g, " ").trim())
+		.filter((line) => line.length > 0)
+		.join("\n");
+}
+
+/**
+ * Writes the translations of `translationUnits(spine)` into the book as notes
+ * (or inline). `translations[i]` belongs to `units[i]`; an empty one leaves
+ * its paragraph alone.
+ */
+async function createTranslatedEpub(
+	sourceEpubBytes: ArrayBuffer,
+	sourceSpineDocuments: EpubSpineDocument[],
+	units: TranslationUnit[],
+	translations: string[],
+	targetLang: string,
+	mode: BilingualEpubMode = "footnotes",
+	options: { machineTranslation?: boolean } = {},
+): Promise<Uint8Array> {
+	const zip = await JSZip.loadAsync(sourceEpubBytes);
+	const rootPath = await getRootPathFromZip(zip);
+	const noteDocuments: Array<{ sourcePath: string; notePath: string }> = [];
+	for (const [documentIndex, spineDocument] of sourceSpineDocuments.entries()) {
+		const pairs: AlignedParagraphPair[] = [];
+		for (const [index, unit] of units.entries()) {
+			const translation = translations[index] ?? "";
+			if (unit.documentIndex === documentIndex && translation) {
+				pairs.push([[unit.matchText], [translation]]);
+			}
+		}
+		if (pairs.length === 0) {
+			continue;
+		}
+		const part: SectionPart = {
+			path: spineDocument.path,
+			html: spineDocument.html,
+			blockCount: pairs.length,
+			partIndex: 1,
+			partCount: 1,
+		};
+		let html = injectSectionFootnotes(
+			spineDocument.id,
+			part,
+			pairs,
+			targetLang,
+			mode,
+			options.machineTranslation === true,
+		);
+		if (mode === "footnotes") {
+			const externalized = externalizeFootnotes(html, spineDocument.path);
+			if (externalized != null) {
+				html = externalized.sourceHtml;
+				zip.file(externalized.notePath, externalized.noteHtml);
+				noteDocuments.push({
+					sourcePath: spineDocument.path,
+					notePath: externalized.notePath,
+				});
+			}
+		}
+		zip.file(spineDocument.path, html);
+	}
+	if (noteDocuments.length > 0) {
+		await updatePackageForNoteDocuments(zip, rootPath, noteDocuments);
+	}
+	return zip.generateAsync({
+		type: "uint8array",
+		mimeType: "application/epub+zip",
+		compression: "DEFLATE",
+	});
 }
 
 async function repairSourceEpub(
@@ -837,12 +955,7 @@ function collectCandidateBlocks(
 ): Array<{ element: XmlElement; text: string }> {
 	const collected: Array<{ element: XmlElement; text: string }> = [];
 	visitElements(root, (element) => {
-		const isBreakSeparatedSpan = isParagraphLikeSpan(element);
-		if (
-			!isBreakSeparatedSpan &&
-			(!BLOCK_TAGS.has(element.tagName.toLowerCase()) ||
-				hasCandidateDescendant(element))
-		) {
+		if (!isCandidateElement(element) || hasCandidateDescendant(element)) {
 			return;
 		}
 		const text = normalizeElementText(element.textContent ?? "");
@@ -866,21 +979,62 @@ function isParagraphLikeSpan(element: XmlElement): boolean {
 	if (parent == null || parent.nodeType !== 1) {
 		return false;
 	}
-	return descendantElements(parent as XmlElement).some(
-		(descendant) => descendant.tagName.toLowerCase() === "br",
+	if (
+		!descendantElements(parent as XmlElement).some(
+			(descendant) => descendant.tagName.toLowerCase() === "br",
+		)
+	) {
+		return false;
+	}
+	// It stands between line breaks (or at the start or end). A drop cap or a
+	// styled word runs on into text and is part of a paragraph, not one.
+	return (
+		breakOrEdge(element, "previousSibling") &&
+		breakOrEdge(element, "nextSibling")
+	);
+}
+
+function breakOrEdge(
+	element: XmlElement,
+	direction: "previousSibling" | "nextSibling",
+): boolean {
+	let node = element[direction];
+	while (node != null) {
+		if (node.nodeType === 3 && (node.nodeValue ?? "").trim().length === 0) {
+			node = node[direction];
+			continue;
+		}
+		return (
+			node.nodeType === 1 && (node as XmlElement).tagName.toLowerCase() === "br"
+		);
+	}
+	return true;
+}
+
+// A paragraph span ("<span>…</span><br/>" layouts) always counts; a
+// paragraph-like container only when it has text of its own; a block element
+// (<p>, a heading, a list item) when it holds a paragraph span itself
+// (paragraph spans win over it).
+function isCandidateElement(element: XmlElement): boolean {
+	if (isParagraphLikeSpan(element)) {
+		return true;
+	}
+	const tag = element.tagName.toLowerCase();
+	if (BLOCK_TAGS.has(tag)) {
+		return true;
+	}
+	return (
+		CONTAINER_TAGS.has(tag) &&
+		normalizeElementText(element.textContent ?? "").length > 0
 	);
 }
 
 function hasCandidateDescendant(element: XmlElement): boolean {
-	return descendantElements(element).some((descendant) => {
-		if (
-			!isParagraphLikeSpan(descendant) &&
-			!BLOCK_TAGS.has(descendant.tagName.toLowerCase())
-		) {
-			return false;
-		}
-		return normalizeElementText(descendant.textContent ?? "").length > 0;
-	});
+	return descendantElements(element).some(
+		(descendant) =>
+			isCandidateElement(descendant) &&
+			normalizeElementText(descendant.textContent ?? "").length > 0,
+	);
 }
 
 function descendantElements(root: XmlElement): XmlElement[] {
@@ -1020,7 +1174,7 @@ function buildInlineTranslationElement(
 	element.setAttribute("xml:lang", targetLang);
 	const span = document.createElementNS(XHTML_NS, "span");
 	span.setAttribute("class", "bitextual-inline-content");
-	span.appendChild(document.createTextNode(translation));
+	appendTextWithBreaks(document, span, translation);
 	element.appendChild(span);
 	return element;
 }
@@ -1047,7 +1201,7 @@ function buildNoteAside(
 	const paragraph = document.createElementNS(XHTML_NS, "p");
 	paragraph.setAttribute("lang", targetLang);
 	paragraph.setAttribute("xml:lang", targetLang);
-	paragraph.appendChild(document.createTextNode(translation));
+	appendTextWithBreaks(document, paragraph, translation);
 	aside.appendChild(paragraph);
 	const backlink = document.createElementNS(XHTML_NS, "a");
 	backlink.setAttribute("href", `#${refId}`);
@@ -1055,6 +1209,20 @@ function buildNoteAside(
 	backlink.appendChild(document.createTextNode("Back"));
 	aside.appendChild(backlink);
 	return aside;
+}
+
+// A translation of a poem or letter keeps its line breaks.
+function appendTextWithBreaks(
+	document: XmlDocument,
+	element: XmlElement,
+	text: string,
+): void {
+	for (const [index, line] of text.split("\n").entries()) {
+		if (index > 0) {
+			element.appendChild(document.createElementNS(XHTML_NS, "br"));
+		}
+		element.appendChild(document.createTextNode(line));
+	}
 }
 
 function ensureInjectedStyle(

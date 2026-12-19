@@ -108,3 +108,72 @@ async function sourceEpub(html: string): Promise<ArrayBuffer> {
 	return Uint8Array.from(await zip.generateAsync({ type: "uint8array" }))
 		.buffer;
 }
+
+test("every paragraph layout gets its translation note", async () => {
+	const { createTranslatedEpub, translationUnits } = await import(
+		"./bilingual-epub.ts"
+	);
+	const body = [
+		"<p>Plain paragraph.</p>",
+		'<div class="para">Paragraph as a div.</div>',
+		'<div class="calibre1"><span class="calibre2">Div with its text in a span.</span></div>',
+		"<p>First line<br/>second line<br/>third line</p>",
+		'<p><span class="dropcap">E</span>n un lugar<br/>de la Mancha</p>',
+		'<p>A <span class="i">styled</span> word<br/>next line</p>',
+		"<p><span>Span paragraph one.</span><br/><br/><span>Span paragraph two.</span></p>",
+		"<blockquote><p>A quotation.</p></blockquote>",
+		"<figure><figcaption>A caption.</figcaption></figure>",
+		"<table><tr><td>A table cell.</td></tr></table>",
+		'<div class="stanza"><div>Verse one</div><div>Verse two</div></div>',
+		"<section>Loose section text.</section>",
+		"<ul><li>A list item.</li></ul>",
+		"<h2>A Heading</h2>",
+	].join("");
+	const html = `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body>${body}</body></html>`;
+	const spine: EpubSpineDocument[] = [
+		{ id: "chapter", title: "t", text: "", path: "chapter.xhtml", html },
+	];
+	const units = translationUnits(spine);
+	assert.deepEqual(
+		units.map((unit) => unit.text),
+		[
+			"Plain paragraph.",
+			"Paragraph as a div.",
+			"Div with its text in a span.",
+			"First line\nsecond line\nthird line",
+			"En un lugar\nde la Mancha",
+			"A styled word\nnext line",
+			"Span paragraph one.",
+			"Span paragraph two.",
+			"A quotation.",
+			"A caption.",
+			"A table cell.",
+			"Verse one",
+			"Verse two",
+			"Loose section text.",
+			"A list item.",
+			"A Heading",
+		],
+	);
+	const epub = await createTranslatedEpub(
+		await sourceEpub(html),
+		spine,
+		units,
+		units.map((_unit, index) => `T${index}\nline two`),
+		"en",
+		"footnotes",
+		{ machineTranslation: true },
+	);
+	const zip = await JSZip.loadAsync(epub);
+	const notes =
+		(await zip.file("chapter.bitextual-notes.xhtml")?.async("text")) ?? "";
+	const source = (await zip.file("chapter.xhtml")?.async("text")) ?? "";
+	for (const index of units.keys()) {
+		assert.match(notes, new RegExp(`T${index}<br/>line two`));
+	}
+	assert.equal(
+		(source.match(/<a [^>]*class="bitextual-note-ref"/g) ?? []).length,
+		units.length,
+	);
+	assert.match(notes, /bitextual-machine-translation/);
+});

@@ -14,8 +14,9 @@ import {
 import {
 	type BilingualEpubMode,
 	createBilingualEpub,
-	placeablePassages,
+	createTranslatedEpub,
 	repairSourceEpub,
+	translationUnits,
 } from "@bitextual/core/bilingual-epub.ts";
 import {
 	epubSections,
@@ -235,8 +236,8 @@ Options:
   --env-file PATH      file with OPENROUTER_API_KEY=, OPENAI_API_KEY= or LLM_API_KEY= lines
   --glossary PATH      "source = target" lines the translation must follow
   --limit N            translate only the first N passages, to try a model or prompt
-  --skip REGEX         leave out passages matching this (e.g. licence text);
-                       passages that cannot carry a note are always left out
+  --skip REGEX         leave out paragraphs matching this (e.g. licence text);
+                       text outside any paragraph element is always left out
   --cache PATH         where finished batches are kept, so an interrupted run
                        resumes (default: ~/.cache/bitextual-epub/<book>.jsonl)
   --inline             write each translation after its passage instead of as a note
@@ -272,13 +273,10 @@ async function goTranslate(
 		epubToText(bookBytes),
 		epubSpineDocuments(bookBytes),
 	]);
-	// The same passages, in the same order, that the EPUB writer looks for.
-	const passages = spine.flatMap((document) =>
-		document.text
-			.trim()
-			.split("\n")
-			.filter((line) => line.trim().length > 0),
-	);
+	// One unit per paragraph element of the book, the elements the notes
+	// attach to; text outside any paragraph has nowhere to go.
+	const units = gutenbergBody(translationUnits(spine));
+	const passages = units.map((unit) => unit.text);
 	const translator =
 		translatorOverride ?? createLlmTranslator(await llmConfig(values));
 	const modelId = `${values.provider}:${values.model ?? ""}:${values["base-url"] ?? ""}`;
@@ -301,11 +299,9 @@ async function goTranslate(
 	const glossary = values.glossary
 		? parseGlossary(await readFile(values.glossary, "utf8"))
 		: [];
-	const placeable = await placeablePassages(bookBytes, spine, passages);
 	const skipPattern = values.skip ? new RegExp(values.skip, "iu") : undefined;
 	const started = Date.now();
 	const pairs = await translatePassages(passages, {
-		placeable,
 		...(skipPattern ? { skipPattern } : {}),
 		onWarning: (message) => console.error(`warning: ${message}`),
 		targetLanguage: values.to,
@@ -322,12 +318,12 @@ async function goTranslate(
 			);
 		},
 	});
-	return createBilingualEpub(
+	return createTranslatedEpub(
 		bookBytes,
-		book.title,
-		languageCode(values.to),
-		pairs,
 		spine,
+		units,
+		pairs.map(([, translation]) => translation[0] ?? ""),
+		languageCode(values.to),
 		values.inline ? "inline" : "footnotes",
 		{ machineTranslation: true },
 	);
@@ -379,6 +375,21 @@ async function llmConfig(values: {
 	throw new Error(
 		`unknown --provider ${provider}: use openrouter, openai or compatible`,
 	);
+}
+
+// Project Gutenberg books carry a licence before "*** START OF THE PROJECT
+// GUTENBERG EBOOK …" and after "*** END OF …": not part of the book.
+function gutenbergBody<T extends { text: string }>(units: T[]): T[] {
+	const start = units.findIndex((unit) =>
+		/\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(unit.text),
+	);
+	const end = units.findIndex((unit) =>
+		/\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(unit.text),
+	);
+	if (start < 0 && end < 0) {
+		return units;
+	}
+	return units.slice(start + 1, end < 0 ? units.length : end);
 }
 
 function requireKey(
