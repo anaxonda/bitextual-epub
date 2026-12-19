@@ -2,11 +2,22 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
 	type AlignmentConfig,
-	alignTextParagraphs,
+	type AlignmentReport,
+	alignTextSectionsWithReport,
 	alignTexts,
+	mergeTargetChapterRangesForSource,
+	splitSectionsAtChapterHeadings,
 } from "@bitextual/core/align.ts";
-import { createBilingualEpub } from "@bitextual/core/bilingual-epub.ts";
-import { epubSections, epubToText } from "@bitextual/core/epub.ts";
+import {
+	type BilingualEpubMode,
+	createBilingualEpub,
+	repairSourceEpub,
+} from "@bitextual/core/bilingual-epub.ts";
+import {
+	epubSections,
+	epubSpineDocuments,
+	epubToText,
+} from "@bitextual/core/epub.ts";
 import { createAlignmentSidecar } from "@bitextual/core/sidecar.ts";
 import { franc } from "franc-min";
 import pkg from "./package.json" with { type: "json" };
@@ -29,13 +40,52 @@ async function go(args: string[]): Promise<Uint8Array> {
 		return new TextEncoder().encode(html);
 	}
 	if (outFormat === "--epub") {
-		return goEpub(sourcePath, targetPath);
+		return goEpub(sourcePath, targetPath, "footnotes");
+	}
+	if (outFormat === "--inline-epub") {
+		return goEpub(sourcePath, targetPath, "inline");
+	}
+	if (outFormat === "--repair-epub") {
+		return goRepairEpub(sourcePath, targetPath);
 	}
 	if (outFormat === "--sidecar") {
 		const sidecar = await goSidecar(sourcePath, targetPath);
 		return new TextEncoder().encode(sidecar);
 	}
 	throw new Error(`Invalid output format: ${outFormat}`);
+}
+
+async function goRepairEpub(sourcePath: string, targetPath: string) {
+	const ctx = await alignmentContext(sourcePath, targetPath);
+	const { alignedParagraphs, report } = await alignTextSectionsWithReport(
+		ctx.sourceText.text,
+		ctx.targetText.text,
+		ctx.sourceSections,
+		ctx.targetSections,
+		ctx.alignConfig,
+	);
+	writeAlignmentReport(report);
+	const repaired = await repairSourceEpub(
+		ctx.sourceEpubBytes,
+		alignedParagraphs,
+		ctx.sourceSpineDocuments,
+	);
+	console.error(
+		`bitextual chapter repair report:\n${JSON.stringify(
+			{
+				recovered_chapters: repaired.recovered.map((repair) => ({
+					chapter: repair.chapter,
+					path: repair.path,
+					anchor_id: repair.anchorId,
+					source_paragraph: repair.sourceParagraph,
+					confidence: 1,
+				})),
+			},
+			null,
+			2,
+		)}`,
+	);
+	return repaired.epub;
 }
 
 async function goHtml(sourcePath: string, targetPath: string) {
@@ -48,30 +98,40 @@ async function goHtml(sourcePath: string, targetPath: string) {
 	);
 }
 
-async function goEpub(sourcePath: string, targetPath: string) {
+async function goEpub(
+	sourcePath: string,
+	targetPath: string,
+	mode: BilingualEpubMode,
+) {
 	const ctx = await alignmentContext(sourcePath, targetPath);
-	const alignedParagraphs = await alignTextParagraphs(
+	const { alignedParagraphs, report } = await alignTextSectionsWithReport(
 		ctx.sourceText.text,
 		ctx.targetText.text,
+		ctx.sourceSections,
+		ctx.targetSections,
 		ctx.alignConfig,
 	);
+	writeAlignmentReport(report);
 	return createBilingualEpub(
+		ctx.sourceEpubBytes,
 		ctx.sourceText.title,
-		ctx.alignConfig.sourceLang,
 		ctx.alignConfig.targetLang,
 		alignedParagraphs,
-		ctx.sourceSections,
-		ctx.alignConfig.meta,
+		ctx.sourceSpineDocuments,
+		mode,
 	);
 }
 
 async function goSidecar(sourcePath: string, targetPath: string) {
 	const ctx = await alignmentContext(sourcePath, targetPath);
-	const alignedParagraphs = await alignTextParagraphs(
+	const { alignedParagraphs, report } = await alignTextSectionsWithReport(
 		ctx.sourceText.text,
 		ctx.targetText.text,
+		ctx.sourceSections,
+		ctx.targetSections,
 		ctx.alignConfig,
 	);
+	writeAlignmentReport(report);
 	return createAlignmentSidecar(
 		ctx.sourceText.title,
 		ctx.alignConfig.sourceLang,
@@ -88,11 +148,14 @@ async function alignmentContext(sourcePath: string, targetPath: string) {
 	]);
 	const sourceArr = Uint8Array.from(sourceEpub).buffer;
 	const targetArr = Uint8Array.from(targetEpub).buffer;
-	const [sourceText, targetText, sourceSections] = await Promise.all([
-		epubToText(sourceArr),
-		epubToText(targetArr),
-		epubSections(sourceArr),
-	]);
+	const [sourceText, targetText, sourceSections, targetSections] =
+		await Promise.all([
+			epubToText(sourceArr),
+			epubToText(targetArr),
+			epubSections(sourceArr),
+			epubSections(targetArr),
+		]);
+	const sourceSpineDocuments = await epubSpineDocuments(sourceArr);
 
 	const sourceLang = franc(sourceText.text);
 	const targetLang = franc(targetText.text);
@@ -121,7 +184,26 @@ async function alignmentContext(sourcePath: string, targetPath: string) {
 		hunalignDictData,
 		meta,
 	};
-	return { sourceText, targetText, sourceSections, alignConfig };
+	const splitSourceSections = splitSectionsAtChapterHeadings(sourceSections);
+	const splitTargetSections = splitSectionsAtChapterHeadings(targetSections);
+	return {
+		sourceEpubBytes: sourceArr,
+		sourceText,
+		targetText,
+		sourceSections: splitSourceSections,
+		targetSections: mergeTargetChapterRangesForSource(
+			splitSourceSections,
+			splitTargetSections,
+		),
+		sourceSpineDocuments,
+		alignConfig,
+	};
+}
+
+function writeAlignmentReport(report: AlignmentReport): void {
+	console.error(
+		`bitextual alignment report:\n${JSON.stringify(report, null, 2)}`,
+	);
 }
 
 const currentFile = fileURLToPath(import.meta.url);

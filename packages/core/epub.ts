@@ -3,9 +3,9 @@ import { DOMParser, MIME_TYPE } from "@xmldom/xmldom";
 import { compile as compileHtmlConvert } from "html-to-text";
 import JSZip, { type JSZipObject } from "jszip";
 
-export { epubToText, epubSections };
+export { epubToText, epubSections, epubSpineDocuments };
 
-export type { EpubContent, EpubSectionContent };
+export type { EpubContent, EpubSectionContent, EpubSpineDocument };
 
 type EpubContent = {
 	title: string;
@@ -16,6 +16,11 @@ type EpubSectionContent = {
 	id: string;
 	title: string;
 	text: string;
+};
+
+type EpubSpineDocument = EpubSectionContent & {
+	path: string;
+	html: string;
 };
 
 async function epubToText(epubBytes: ArrayBuffer): Promise<EpubContent> {
@@ -34,9 +39,18 @@ async function epubToText(epubBytes: ArrayBuffer): Promise<EpubContent> {
 	};
 }
 
-async function epubSections(epubBytes: ArrayBuffer): Promise<EpubSectionContent[]> {
+async function epubSections(
+	epubBytes: ArrayBuffer,
+): Promise<EpubSectionContent[]> {
 	const epub = await Epub.fromEpubBytes(epubBytes);
 	return epub.sections();
+}
+
+async function epubSpineDocuments(
+	epubBytes: ArrayBuffer,
+): Promise<EpubSpineDocument[]> {
+	const epub = await Epub.fromEpubBytes(epubBytes);
+	return epub.spineContents();
 }
 
 const htmlToText = compileHtmlConvert({
@@ -81,7 +95,15 @@ class Epub {
 	}
 
 	async sections(): Promise<EpubSectionContent[]> {
-		const sections: EpubSectionContent[] = [];
+		return (await this.spineContents()).map(({ id, title, text }) => ({
+			id,
+			title,
+			text,
+		}));
+	}
+
+	async spineContents(): Promise<EpubSpineDocument[]> {
+		const sections: EpubSpineDocument[] = [];
 		let sectionIndex = 1;
 		for await (const [path, html] of this.spineDocuments()) {
 			const text = normalizeSectionText(htmlToText(html));
@@ -89,6 +111,8 @@ class Epub {
 				continue;
 			}
 			sections.push({
+				path,
+				html,
 				id: sectionIdFromPath(path, sectionIndex),
 				title: titleFromHtml(path, html, text, sectionIndex),
 				text,
@@ -203,7 +227,23 @@ async function* getSpineHtmls(
 			console.error(`file with id ${idref} not found in manifest`);
 			continue;
 		}
-		const fullPath = pathJoin(rootDir, filePath);
+		const literalPath = pathJoin(rootDir, filePath);
+		const fullPath =
+			files[literalPath] == null
+				? pathJoin(
+						rootDir,
+						filePath
+							.split("/")
+							.map((segment) => {
+								try {
+									return decodeURIComponent(segment);
+								} catch {
+									return segment;
+								}
+							})
+							.join("/"),
+					)
+				: literalPath;
 		const file = files[fullPath];
 		if (file === undefined) {
 			console.error(`file with at ${fullPath} not found.`);
@@ -261,10 +301,15 @@ function titleFromHtml(
 	sectionIndex: number,
 ): string {
 	const rawTitle =
-		html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.replace(/^#ncx#/, "") ??
-		"";
+		html
+			.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
+			?.replace(/^#ncx#/, "") ?? "";
 	const title = rawTitle.trim();
-	const fallbackBase = path.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? "";
+	const fallbackBase =
+		path
+			.split("/")
+			.at(-1)
+			?.replace(/\.[^.]+$/, "") ?? "";
 	if (/^chap\d+$/i.test(fallbackBase)) {
 		const chapterNumber = Number.parseInt(fallbackBase.replace(/\D+/g, ""), 10);
 		if (!Number.isNaN(chapterNumber)) {
@@ -294,8 +339,14 @@ function titleFromHtml(
 }
 
 function sectionIdFromPath(path: string, sectionIndex: number): string {
-	const basename = path.split("/").at(-1)?.replace(/\.[^.]+$/, "") ?? "";
-	const normalized = basename.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+	const basename =
+		path
+			.split("/")
+			.at(-1)
+			?.replace(/\.[^.]+$/, "") ?? "";
+	const normalized = basename
+		.replace(/[^A-Za-z0-9_-]+/g, "-")
+		.replace(/^-+|-+$/g, "");
 	return normalized.length > 0 ? normalized : `section-${sectionIndex}`;
 }
 

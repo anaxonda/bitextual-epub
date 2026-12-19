@@ -42,25 +42,27 @@ function createAlignmentSidecar(
 		target_lang: targetLang,
 		sections: partitioned.map((section) => {
 			let paragraphIndex = 0;
-			const paragraphs = section.pairs.flatMap(([sourceParasRaw, targetParasRaw]) => {
-				const sourceParas = normalizeParagraphs(sourceParasRaw);
-				if (sourceParas.length === 0) {
-					return [];
-				}
-				const targetParas = normalizeParagraphs(targetParasRaw);
-				const target = targetParas.join("\n\n");
+			const paragraphs = section.pairs.flatMap(
+				([sourceParasRaw, targetParasRaw]) => {
+					const sourceParas = normalizeParagraphs(sourceParasRaw);
+					if (sourceParas.length === 0) {
+						return [];
+					}
+					const targetParas = normalizeParagraphs(targetParasRaw);
+					const target = targetParas.join("\n\n");
 
-				return sourceParas.map((source) => {
-					paragraphIndex += 1;
-					return {
-						id: `${section.id}.p${paragraphIndex}`,
-						source,
-						target,
-						source_paragraphs: sourceParas,
-						target_paragraphs: targetParas,
-					};
-				});
-			});
+					return sourceParas.map((source) => {
+						paragraphIndex += 1;
+						return {
+							id: `${section.id}.p${paragraphIndex}`,
+							source,
+							target,
+							source_paragraphs: sourceParas,
+							target_paragraphs: targetParas,
+						};
+					});
+				},
+			);
 
 			return {
 				id: section.id,

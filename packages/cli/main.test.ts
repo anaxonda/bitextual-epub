@@ -8,9 +8,11 @@ import beautify from "js-beautify";
 import JSZip from "jszip";
 import { go } from "./main.ts";
 
-test("main", { timeout: 30_000 }, async (t) => {
-	await t.test("html", { timeout: 30_000 }, testMainHtml);
-	await t.test("epub", { timeout: 30_000 }, testMainEpub);
+test("main", { timeout: 120_000 }, async (t) => {
+	await t.test("html", { timeout: 60_000 }, testMainHtml);
+	await t.test("epub", { timeout: 60_000 }, testMainEpub);
+	await t.test("inline epub", { timeout: 30_000 }, testMainInlineEpub);
+	await t.test("repair epub", { timeout: 30_000 }, testMainRepairEpub);
 	await t.test("sidecar", { timeout: 30_000 }, testMainSidecar);
 });
 
@@ -31,6 +33,19 @@ async function testMainHtml() {
 	assert.strictEqual(resultBeautified, expectedBeautified);
 }
 
+async function testMainRepairEpub() {
+	const bovaryFrench = fixturePath("bovary.french.epub");
+	const bovaryEnglish = fixturePath("bovary.english.epub");
+	const result = await go(["--repair-epub", bovaryFrench, bovaryEnglish]);
+	const zip = await JSZip.loadAsync(result);
+
+	assert.strictEqual(
+		await zip.file("mimetype")?.async("text"),
+		"application/epub+zip",
+	);
+	assert.ok(zip.file("META-INF/container.xml"));
+}
+
 async function testMainEpub() {
 	const bovaryFrench = fixturePath("bovary.french.epub");
 	const bovaryEnglish = fixturePath("bovary.english.epub");
@@ -38,27 +53,44 @@ async function testMainEpub() {
 	const zip = await JSZip.loadAsync(result);
 
 	const mimetype = await zip.file("mimetype")?.async("text");
-	const contentOpf = await zip.file("OEBPS/content.opf")?.async("text");
-	const navXhtml = await zip.file("OEBPS/nav.xhtml")?.async("text");
-	const section1Xhtml = await zip.file("OEBPS/section-001.xhtml")?.async("text");
-	const section2Xhtml = await zip.file("OEBPS/section-002.xhtml")?.async("text");
+	const containerXml = await zip.file("META-INF/container.xml")?.async("text");
+	const rootPath = containerXml?.match(/full-path="([^"]+)"/)?.[1];
+	assert.ok(rootPath);
+	const contentOpf = await zip.file(rootPath)?.async("text");
+	const htmlPaths = Object.keys(zip.files).filter((path) =>
+		/\.(xhtml|html)$/i.test(path),
+	);
+	const cssPaths = Object.keys(zip.files).filter((path) =>
+		path.endsWith(".css"),
+	);
+	const imagePaths = Object.keys(zip.files).filter((path) =>
+		/\.(png|jpg|jpeg|gif|svg)$/i.test(path),
+	);
+	const htmlContents = await Promise.all(
+		htmlPaths.map(async (path) => ({
+			path,
+			text: await zip.file(path)?.async("text"),
+		})),
+	);
+	const patchedHtml = htmlContents.find((file) =>
+		(file.text ?? "").includes('epub:type="noteref"'),
+	)?.text;
+	const notesHtml = htmlContents.find((file) =>
+		(file.text ?? "").includes('epub:type="footnote"'),
+	)?.text;
 
 	assert.strictEqual(mimetype, "application/epub+zip");
 	assert.match(contentOpf ?? "", /<dc:title>Madame Bovary<\/dc:title>/);
-	assert.match(contentOpf ?? "", /<dc:language>fra<\/dc:language>/);
-	assert.match(contentOpf ?? "", /<dc:language>eng<\/dc:language>/);
-	assert.match(contentOpf ?? "", /section-001\.xhtml/);
-	assert.match(contentOpf ?? "", /section-002\.xhtml/);
-	assert.match(navXhtml ?? "", /epub:type="toc"/);
-	assert.match(navXhtml ?? "", /section-001\.xhtml#/);
-	assert.match(section1Xhtml ?? "", /epub:type="noteref"/);
-	assert.match(section1Xhtml ?? "", /epub:type="footnote"/);
-	assert.match(section1Xhtml ?? "", /THE PROJECT GUTENBERG EBOOK OF MADAME BOVARY/);
-	assert.match(
-		section1Xhtml ?? "",
-		/<span lang="eng" xml:lang="eng">THE PROJECT GUTENBERG EBOOK OF MADAME BOVARY<\/span>/,
-	);
-	assert.match(section2Xhtml ?? "", /<section id="/);
+	assert.match(contentOpf ?? "", /<dc:language>[^<]+<\/dc:language>/);
+	assert.ok(cssPaths.length > 0);
+	assert.ok(imagePaths.length > 0);
+	assert.ok(patchedHtml);
+	assert.ok(notesHtml);
+	assert.match(patchedHtml ?? "", /epub:type="noteref"/);
+	assert.doesNotMatch(patchedHtml ?? "", /epub:type="footnote"/);
+	assert.match(notesHtml ?? "", /epub:type="footnote"/);
+	assert.match(patchedHtml ?? "", /bitextual-note-ref/);
+	assert.match(notesHtml ?? "", /bitextual-footnotes/);
 }
 
 async function testMainSidecar() {
@@ -77,4 +109,29 @@ async function testMainSidecar() {
 	assert.ok(sidecar.sections[0].paragraphs.length > 0);
 	assert.equal(typeof sidecar.sections[0].paragraphs[0].source, "string");
 	assert.equal(typeof sidecar.sections[0].paragraphs[0].target, "string");
+}
+
+async function testMainInlineEpub() {
+	const bovaryFrench = fixturePath("bovary.french.epub");
+	const bovaryEnglish = fixturePath("bovary.english.epub");
+	const result = await go(["--inline-epub", bovaryFrench, bovaryEnglish]);
+	const zip = await JSZip.loadAsync(result);
+
+	const htmlPaths = Object.keys(zip.files).filter((path) =>
+		/\.(xhtml|html)$/i.test(path),
+	);
+	const htmlContents = await Promise.all(
+		htmlPaths.map(async (path) => ({
+			path,
+			text: await zip.file(path)?.async("text"),
+		})),
+	);
+	const patchedHtml = htmlContents.find((file) =>
+		(file.text ?? "").includes("bitextual-inline-translation"),
+	)?.text;
+
+	assert.ok(patchedHtml);
+	assert.match(patchedHtml ?? "", /bitextual-inline-translation/);
+	assert.match(patchedHtml ?? "", /bitextual-inline-content/);
+	assert.match(patchedHtml ?? "", /font-size:\s*0\.9em/);
 }

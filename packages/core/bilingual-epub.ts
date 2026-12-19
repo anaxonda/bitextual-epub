@@ -1,51 +1,138 @@
+import {
+	DOMParser,
+	MIME_TYPE,
+	XMLSerializer,
+	type Document as XmlDocument,
+	type Element as XmlElement,
+	type Node as XmlNode,
+} from "@xmldom/xmldom";
+import JSZip from "jszip";
 import type { AlignedParagraphPair } from "./align.ts";
 import { partitionAlignedParagraphsBySections } from "./alignment-sections.ts";
-import type { EpubSectionContent } from "./epub.ts";
-import JSZip from "jszip";
+import type { EpubSpineDocument } from "./epub.ts";
 
-export { createBilingualEpub };
+export { createBilingualEpub, repairSourceEpub };
+export type { BilingualEpubMode, ChapterRepair, ChapterRepairResult };
 
 type RenderableSection = {
-	fileName: string;
 	id: string;
 	title: string;
 	pairs: AlignedParagraphPair[];
+	meta: {
+		path: string;
+		html: string;
+	};
 };
 
+type SectionPart = {
+	path: string;
+	html: string;
+	blockCount: number;
+	partIndex: number;
+	partCount: number;
+};
+
+type BilingualEpubMode = "footnotes" | "inline";
+
+type ChapterRepair = {
+	chapter: number;
+	path: string;
+	anchorId: string;
+	sourceParagraph: string;
+};
+
+type ChapterRepairResult = {
+	epub: Uint8Array;
+	recovered: ChapterRepair[];
+};
+
+const XHTML_NS = "http://www.w3.org/1999/xhtml";
+const EPUB_NS = "http://www.idpf.org/2007/ops";
+const BLOCK_TAGS = new Set([
+	"p",
+	"li",
+	"dd",
+	"dt",
+	"blockquote",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+]);
+const MAX_BLOCKS_PER_PART = 90;
+// biome-ignore lint/complexity/useLiteralKeys: tsconfig requires bracket access for index signatures
+const ENABLE_SPLITTING = process.env["BITEXTUAL_ENABLE_EPUB_SPLIT"] === "1";
+
 async function createBilingualEpub(
-	title: string,
-	sourceLang: string,
+	sourceEpubBytes: ArrayBuffer,
+	_title: string,
 	targetLang: string,
 	alignedParagraphs: AlignedParagraphPair[],
-	sourceSections: EpubSectionContent[],
-	meta?: Map<string, string>,
+	sourceSpineDocuments: EpubSpineDocument[],
+	mode: BilingualEpubMode = "footnotes",
 ): Promise<Uint8Array> {
-	const zip = new JSZip();
-	const safeTitle = title.trim().length > 0 ? title : "Bilingual Book";
-	const identifier = `urn:bitextual:${slugify(safeTitle) || "book"}`;
-	const renderableSections = buildRenderableSections(sourceSections, alignedParagraphs);
-
-	zip.file("mimetype", "application/epub+zip", {
-		compression: "STORE",
-	});
-	zip.file("META-INF/container.xml", containerXml());
-	zip.file(
-		"OEBPS/content.opf",
-		contentOpf(
-			safeTitle,
-			sourceLang,
-			targetLang,
-			identifier,
-			renderableSections,
-			meta,
-		),
+	const zip = await JSZip.loadAsync(sourceEpubBytes);
+	const rootPath = await getRootPathFromZip(zip);
+	const repairs = discoverChapterRepairs(
+		sourceSpineDocuments,
+		alignedParagraphs,
 	);
-	zip.file("OEBPS/nav.xhtml", navXhtml(safeTitle, sourceLang, renderableSections));
+	const repairedSpineDocuments = applyChapterRepairs(
+		sourceSpineDocuments,
+		repairs,
+	);
+	await updateChapterNavigation(zip, rootPath, repairs);
+	const renderableSections = buildRenderableSections(
+		repairedSpineDocuments,
+		alignedParagraphs,
+	);
+	const extraParts: Array<{ originalPath: string; partPath: string }> = [];
+	const noteDocuments: Array<{ sourcePath: string; notePath: string }> = [];
+
 	for (const section of renderableSections) {
-		zip.file(
-			`OEBPS/${section.fileName}`,
-			sectionXhtml(safeTitle, sourceLang, targetLang, section),
+		const parts = splitSection(section);
+		const partPairs = partitionPairsByCounts(
+			section.pairs,
+			parts.map((part) => part.blockCount),
 		);
+		for (const [index, part] of parts.entries()) {
+			let updatedSectionHtml = injectSectionFootnotes(
+				section.id,
+				part,
+				partPairs[index] ?? [],
+				targetLang,
+				mode,
+			);
+			if (mode === "footnotes") {
+				const externalized = externalizeFootnotes(
+					updatedSectionHtml,
+					part.path,
+				);
+				if (externalized != null) {
+					updatedSectionHtml = externalized.sourceHtml;
+					zip.file(externalized.notePath, externalized.noteHtml);
+					noteDocuments.push({
+						sourcePath: part.path,
+						notePath: externalized.notePath,
+					});
+				}
+			}
+			zip.file(part.path, updatedSectionHtml);
+			if (index > 0) {
+				extraParts.push({
+					originalPath: section.meta.path,
+					partPath: part.path,
+				});
+			}
+		}
+	}
+	if (extraParts.length > 0) {
+		await updatePackageForSplitParts(zip, rootPath, extraParts);
+	}
+	if (noteDocuments.length > 0) {
+		await updatePackageForNoteDocuments(zip, rootPath, noteDocuments);
 	}
 
 	return zip.generateAsync({
@@ -55,174 +142,1231 @@ async function createBilingualEpub(
 	});
 }
 
+async function repairSourceEpub(
+	sourceEpubBytes: ArrayBuffer,
+	alignedParagraphs: AlignedParagraphPair[],
+	sourceSpineDocuments: EpubSpineDocument[],
+): Promise<ChapterRepairResult> {
+	const zip = await JSZip.loadAsync(sourceEpubBytes);
+	const rootPath = await getRootPathFromZip(zip);
+	const recovered = discoverChapterRepairs(
+		sourceSpineDocuments,
+		alignedParagraphs,
+	);
+	for (const section of applyChapterRepairs(sourceSpineDocuments, recovered)) {
+		zip.file(section.path, section.html);
+	}
+	await updateChapterNavigation(zip, rootPath, recovered);
+	return {
+		epub: await zip.generateAsync({
+			type: "uint8array",
+			mimeType: "application/epub+zip",
+			compression: "DEFLATE",
+		}),
+		recovered,
+	};
+}
+
+function discoverChapterRepairs(
+	sourceSpineDocuments: EpubSpineDocument[],
+	alignedParagraphs: AlignedParagraphPair[],
+): ChapterRepair[] {
+	const existingChapters = new Set(
+		sourceSpineDocuments.flatMap((section) =>
+			section.text
+				.split("\n")
+				.map(chapterNumberFromHeading)
+				.filter((chapter): chapter is number => chapter != null),
+		),
+	);
+	if (existingChapters.size === 0) {
+		return [];
+	}
+	const minChapter = Math.min(...existingChapters);
+	const maxChapter = Math.max(...existingChapters);
+	const recovered = new Map<number, ChapterRepair>();
+	const pendingChapters: number[] = [];
+	for (const [sourceParagraphs, targetParagraphs] of alignedParagraphs) {
+		for (const targetParagraph of targetParagraphs) {
+			const chapter = chapterNumberFromHeading(targetParagraph);
+			if (
+				chapter != null &&
+				chapter >= minChapter &&
+				chapter <= maxChapter &&
+				!existingChapters.has(chapter) &&
+				!recovered.has(chapter) &&
+				!pendingChapters.includes(chapter)
+			) {
+				pendingChapters.push(chapter);
+			}
+		}
+		const sourceParagraph = normalizeParagraphs(sourceParagraphs)[0];
+		if (sourceParagraph == null || pendingChapters.length === 0) {
+			continue;
+		}
+		const path = uniqueSourceParagraphPath(
+			sourceSpineDocuments,
+			sourceParagraph,
+		);
+		if (path == null) {
+			pendingChapters.length = 0;
+			continue;
+		}
+		for (const chapter of pendingChapters) {
+			recovered.set(chapter, {
+				chapter,
+				path,
+				anchorId: `bitextual-recovered-chapter-${chapter}`,
+				sourceParagraph,
+			});
+		}
+		pendingChapters.length = 0;
+	}
+	return [...recovered.values()].sort((a, b) => a.chapter - b.chapter);
+}
+
+function uniqueSourceParagraphPath(
+	sections: EpubSpineDocument[],
+	sourceParagraph: string,
+): string | undefined {
+	const target = comparableText(sourceParagraph);
+	const paths = sections.flatMap((section) =>
+		section.text
+			.split("\n")
+			.some((paragraph) => comparableText(paragraph) === target)
+			? [section.path]
+			: [],
+	);
+	return paths.length === 1 ? paths[0] : undefined;
+}
+
+function applyChapterRepairs(
+	sections: EpubSpineDocument[],
+	repairs: ChapterRepair[],
+): EpubSpineDocument[] {
+	const repairsByPath = new Map<string, ChapterRepair[]>();
+	for (const repair of repairs) {
+		repairsByPath.set(repair.path, [
+			...(repairsByPath.get(repair.path) ?? []),
+			repair,
+		]);
+	}
+	return sections.map((section) => {
+		const sectionRepairs = repairsByPath.get(section.path);
+		if (sectionRepairs == null || sectionRepairs.length === 0) {
+			return section;
+		}
+		return {
+			...section,
+			html: insertRecoveredChapterHeadings(section.html, sectionRepairs),
+		};
+	});
+}
+
+function insertRecoveredChapterHeadings(
+	htmlText: string,
+	repairs: ChapterRepair[],
+): string {
+	const parser = new DOMParser();
+	const document = parser.parseFromString(htmlText, MIME_TYPE.XML_APPLICATION);
+	const body = firstElementByTag(document, "body");
+	if (body == null) {
+		return htmlText;
+	}
+	for (const repair of repairs) {
+		if (document.getElementById(repair.anchorId) != null) {
+			continue;
+		}
+		const candidates = collectCandidateBlocks(body);
+		const index = findCandidateIndex(candidates, 0, repair.sourceParagraph);
+		const candidate = index == null ? undefined : candidates[index]?.element;
+		const parent = candidate?.parentNode;
+		if (candidate == null || parent == null) {
+			continue;
+		}
+		const heading = document.createElementNS(XHTML_NS, "span");
+		heading.setAttribute("id", repair.anchorId);
+		heading.setAttribute("class", "bitextual-recovered-chapter");
+		heading.appendChild(document.createTextNode(intToRoman(repair.chapter)));
+		parent.insertBefore(heading, candidate);
+		for (let count = 0; count < 2; count += 1) {
+			const br = document.createElementNS(XHTML_NS, "br");
+			br.setAttribute("class", "bitextual-recovered-break");
+			parent.insertBefore(br, candidate);
+		}
+	}
+	ensureRecoveredHeadingStyle(document);
+	return serializeDocument(document, htmlText);
+}
+
+function ensureRecoveredHeadingStyle(document: XmlDocument): void {
+	const head = firstElementByTag(document, "head");
+	if (
+		head == null ||
+		(head.textContent ?? "").includes(".bitextual-recovered-chapter")
+	) {
+		return;
+	}
+	const style = document.createElementNS(XHTML_NS, "style");
+	style.appendChild(
+		document.createTextNode(
+			".bitextual-recovered-chapter { display: block; margin: 1.5em 0 1em; text-align: center; font-size: 1.15em; font-weight: normal; }",
+		),
+	);
+	head.appendChild(style);
+}
+
+function chapterNumberFromHeading(text: unknown): number | undefined {
+	if (typeof text !== "string") {
+		return undefined;
+	}
+	const normalized = text.normalize("NFKC").trim();
+	const match = normalized.match(
+		/^(?:chapter|chap\.?|cap[ií]tulo)?\s*(\d{1,3}|[ivxlcdm]{1,12})$/iu,
+	);
+	if (match?.[1] == null) {
+		return undefined;
+	}
+	if (/^\d+$/u.test(match[1])) {
+		return Number(match[1]);
+	}
+	return romanToInt(match[1]);
+}
+
+function romanToInt(roman: string): number {
+	const values: Record<string, number> = {
+		I: 1,
+		V: 5,
+		X: 10,
+		L: 50,
+		C: 100,
+		D: 500,
+		M: 1000,
+	};
+	let total = 0;
+	let previous = 0;
+	for (const symbol of [...roman.toUpperCase()].reverse()) {
+		const value = values[symbol] ?? 0;
+		total += value < previous ? -value : value;
+		previous = Math.max(previous, value);
+	}
+	return total;
+}
+
+function intToRoman(value: number): string {
+	const numerals: Array<[number, string]> = [
+		[1000, "M"],
+		[900, "CM"],
+		[500, "D"],
+		[400, "CD"],
+		[100, "C"],
+		[90, "XC"],
+		[50, "L"],
+		[40, "XL"],
+		[10, "X"],
+		[9, "IX"],
+		[5, "V"],
+		[4, "IV"],
+		[1, "I"],
+	];
+	let remaining = value;
+	let result = "";
+	for (const [number, numeral] of numerals) {
+		while (remaining >= number) {
+			result += numeral;
+			remaining -= number;
+		}
+	}
+	return result;
+}
+
 function buildRenderableSections(
-	sourceSections: EpubSectionContent[],
+	sourceSpineDocuments: EpubSpineDocument[],
 	alignedParagraphs: AlignedParagraphPair[],
 ): RenderableSection[] {
 	return partitionAlignedParagraphsBySections(
-		sourceSections,
+		sourceSpineDocuments,
 		alignedParagraphs,
-		() => undefined,
+		(section) => ({
+			path: section.path,
+			html: section.html,
+		}),
 	).map((section) => ({
-		fileName: section.fileName,
 		id: section.id,
 		title: section.title,
 		pairs: section.pairs,
+		meta: section.meta,
 	}));
 }
 
-function containerXml(): string {
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles>
-    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-  </rootfiles>
-</container>`;
+function splitSection(section: RenderableSection): SectionPart[] {
+	if (!ENABLE_SPLITTING) {
+		return [
+			{
+				path: section.meta.path,
+				html: section.meta.html,
+				blockCount: collectCandidateBlocksFromHtml(section.meta.html),
+				partIndex: 1,
+				partCount: 1,
+			},
+		];
+	}
+	const parser = new DOMParser();
+	const document = parser.parseFromString(
+		section.meta.html,
+		MIME_TYPE.XML_APPLICATION,
+	);
+	const body = firstElementByTag(document, "body");
+	if (body == null) {
+		return [
+			{
+				path: section.meta.path,
+				html: section.meta.html,
+				blockCount: 0,
+				partIndex: 1,
+				partCount: 1,
+			},
+		];
+	}
+	const splitRoot = chooseSplitRoot(body);
+	const rootChildren = childElements(splitRoot);
+	if (rootChildren.length === 0) {
+		return [
+			{
+				path: section.meta.path,
+				html: section.meta.html,
+				blockCount: collectCandidateBlocks(body).length,
+				partIndex: 1,
+				partCount: 1,
+			},
+		];
+	}
+	const groups = groupChildrenByBlockCount(rootChildren, MAX_BLOCKS_PER_PART);
+	if (groups.length <= 1) {
+		return [
+			{
+				path: section.meta.path,
+				html: section.meta.html,
+				blockCount:
+					groups[0]?.blockCount ?? collectCandidateBlocks(body).length,
+				partIndex: 1,
+				partCount: 1,
+			},
+		];
+	}
+
+	return groups.map((group, index) => {
+		const partDocument = parser.parseFromString(
+			section.meta.html,
+			MIME_TYPE.XML_APPLICATION,
+		);
+		const partBody = firstElementByTag(partDocument, "body");
+		if (partBody == null) {
+			return {
+				path: partPath(section.meta.path, index + 1),
+				html: section.meta.html,
+				blockCount: group.blockCount,
+				partIndex: index + 1,
+				partCount: groups.length,
+			};
+		}
+		const partRoot = chooseSplitRoot(partBody);
+		clearChildren(partRoot);
+		for (const childIndex of group.indexes) {
+			const sourceChild = rootChildren[childIndex];
+			if (sourceChild == null) {
+				continue;
+			}
+			partRoot.appendChild(sourceChild.cloneNode(true));
+		}
+		return {
+			path: partPath(section.meta.path, index + 1),
+			html: serializeDocument(partDocument, section.meta.html),
+			blockCount: group.blockCount,
+			partIndex: index + 1,
+			partCount: groups.length,
+		};
+	});
 }
 
-function contentOpf(
-	title: string,
-	sourceLang: string,
-	targetLang: string,
-	identifier: string,
-	sections: RenderableSection[],
-	meta?: Map<string, string>,
-): string {
-	const metaXml =
-		meta === undefined
-			? ""
-			: Array.from(meta.entries())
-					.map(
-						([key, value]) =>
-							`    <meta property="bitextual:${xmlEscape(key)}">${xmlEscape(value)}</meta>`,
-					)
-					.join("\n");
-	const metadataBlock = metaXml.length > 0 ? `\n${metaXml}` : "";
-	const manifestItems = [
-		'    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
-		...sections.map(
-			(section, index) =>
-				`    <item id="section-${index + 1}" href="${section.fileName}" media-type="application/xhtml+xml"/>`,
-		),
-	].join("\n");
-	const spineItems = sections
-		.map((_, index) => `    <itemref idref="section-${index + 1}"/>`)
-		.join("\n");
-
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="book-id" xml:lang="${xmlEscape(sourceLang)}">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="book-id">${xmlEscape(identifier)}</dc:identifier>
-    <dc:title>${xmlEscape(title)}</dc:title>
-    <dc:language>${xmlEscape(sourceLang)}</dc:language>
-    <dc:language>${xmlEscape(targetLang)}</dc:language>
-${metadataBlock}
-  </metadata>
-  <manifest>
-${manifestItems}
-  </manifest>
-  <spine>
-${spineItems}
-  </spine>
-</package>`;
+function chooseSplitRoot(body: XmlElement): XmlElement {
+	const bodyChildren = childElements(body);
+	if (
+		bodyChildren.length === 1 &&
+		bodyChildren[0] != null &&
+		(bodyChildren[0].tagName.toLowerCase() === "div" ||
+			bodyChildren[0].tagName.toLowerCase() === "section")
+	) {
+		return bodyChildren[0];
+	}
+	return body;
 }
 
-function navXhtml(
-	title: string,
-	sourceLang: string,
-	sections: RenderableSection[],
-): string {
-	const links = sections
-		.map(
-			(section) =>
-				`        <li><a href="${section.fileName}#${section.id}">${xmlEscape(section.title)}</a></li>`,
-		)
-		.join("\n");
-
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(sourceLang)}" xml:lang="${xmlEscape(sourceLang)}">
-  <head>
-    <title>${xmlEscape(title)}</title>
-  </head>
-  <body>
-    <nav epub:type="toc" id="toc">
-      <h1>${xmlEscape(title)}</h1>
-      <ol>
-${links}
-      </ol>
-    </nav>
-  </body>
-</html>`;
+function childElements(node: XmlElement): XmlElement[] {
+	const children: XmlElement[] = [];
+	for (let child = node.firstChild; child != null; child = child.nextSibling) {
+		if (child.nodeType === 1) {
+			children.push(child as XmlElement);
+		}
+	}
+	return children;
 }
 
-function sectionXhtml(
-	bookTitle: string,
-	sourceLang: string,
-	targetLang: string,
-	section: RenderableSection,
-): string {
-	const renderedParagraphs: string[] = [];
-	const renderedNotes: string[] = [];
-	let noteIndex = 1;
+function groupChildrenByBlockCount(
+	children: XmlElement[],
+	maxBlocksPerPart: number,
+): Array<{ indexes: number[]; blockCount: number }> {
+	const groups: Array<{ indexes: number[]; blockCount: number }> = [];
+	let currentIndexes: number[] = [];
+	let currentBlockCount = 0;
 
-	for (const [pairIndex, [sourceParas, targetParas]] of section.pairs.entries()) {
-		const normalizedSourceParas = normalizeParagraphs(sourceParas);
-		if (normalizedSourceParas.length === 0) {
+	for (const [index, child] of children.entries()) {
+		const childBlockCount = countCandidateBlocks(child);
+		const wouldOverflow =
+			currentIndexes.length > 0 &&
+			currentBlockCount > 0 &&
+			currentBlockCount + childBlockCount > maxBlocksPerPart;
+		if (wouldOverflow) {
+			groups.push({ indexes: currentIndexes, blockCount: currentBlockCount });
+			currentIndexes = [];
+			currentBlockCount = 0;
+		}
+		currentIndexes.push(index);
+		currentBlockCount += childBlockCount;
+	}
+	if (currentIndexes.length > 0) {
+		groups.push({ indexes: currentIndexes, blockCount: currentBlockCount });
+	}
+	return groups;
+}
+
+function partitionPairsByCounts(
+	pairs: AlignedParagraphPair[],
+	blockCounts: number[],
+): AlignedParagraphPair[][] {
+	const rendered = blockCounts.map(() => [] as AlignedParagraphPair[]);
+	let partIndex = 0;
+	let remaining = blockCounts[0] ?? 0;
+
+	for (const [sourceParasRaw, targetParasRaw] of pairs) {
+		const sourceParas = normalizeParagraphs(sourceParasRaw);
+		if (sourceParas.length === 0) {
 			continue;
 		}
-		const normalizedTargetParas = normalizeParagraphs(targetParas);
-		const translation = joinedParagraphs(normalizedTargetParas, targetLang);
-		for (const [sourceIndex, sourcePara] of normalizedSourceParas.entries()) {
-			const paragraphId = `p${noteIndex}`;
-			const noteId = `note${noteIndex}`;
-			renderedParagraphs.push(
-				`      <p id="${paragraphId}" lang="${xmlEscape(sourceLang)}" xml:lang="${xmlEscape(sourceLang)}" data-bt-pair="${pairIndex + 1}" data-bt-source-index="${sourceIndex + 1}">${xmlEscape(sourcePara)} <a href="#${noteId}" id="${noteId}-ref" epub:type="noteref" role="doc-noteref" class="note-ref">↔</a></p>`,
+		const targetParas = normalizeParagraphs(targetParasRaw);
+		let sourceCursor = 0;
+
+		while (
+			sourceCursor < sourceParas.length &&
+			partIndex < blockCounts.length
+		) {
+			while (remaining <= 0 && partIndex < blockCounts.length - 1) {
+				partIndex += 1;
+				remaining = blockCounts[partIndex] ?? 0;
+			}
+			if (partIndex >= blockCounts.length) {
+				break;
+			}
+			const fallbackRemaining =
+				remaining > 0 ? remaining : sourceParas.length - sourceCursor;
+			const takeCount = Math.min(
+				fallbackRemaining,
+				sourceParas.length - sourceCursor,
 			);
-			renderedNotes.push(
-				`      <aside id="${noteId}" epub:type="footnote" role="doc-footnote" class="translation-note" data-bt-section="${xmlEscape(section.id)}"><p lang="${xmlEscape(targetLang)}" xml:lang="${xmlEscape(targetLang)}">${translation}</p></aside>`,
+			const splitSourceParas = sourceParas.slice(
+				sourceCursor,
+				sourceCursor + takeCount,
 			);
+			rendered[partIndex]?.push([splitSourceParas, targetParas]);
+			sourceCursor += takeCount;
+			remaining -= takeCount;
+			if (remaining <= 0 && partIndex < blockCounts.length - 1) {
+				partIndex += 1;
+				remaining = blockCounts[partIndex] ?? 0;
+			}
+		}
+	}
+
+	return rendered;
+}
+
+function injectSectionFootnotes(
+	sectionId: string,
+	part: SectionPart,
+	pairs: AlignedParagraphPair[],
+	targetLang: string,
+	mode: BilingualEpubMode,
+): string {
+	const parser = new DOMParser();
+	const document = parser.parseFromString(part.html, MIME_TYPE.XML_APPLICATION);
+	const html = document.documentElement;
+	if (html !== null && html.getAttribute("xmlns:epub") == null) {
+		html.setAttribute("xmlns:epub", EPUB_NS);
+	}
+
+	const body = firstElementByTag(document, "body");
+	if (body == null) {
+		return part.html;
+	}
+
+	const candidates = collectCandidateBlocks(body);
+	let candidateCursor = 0;
+	let noteIndex = 1;
+	const footnoteSection =
+		mode === "footnotes" ? document.createElementNS(XHTML_NS, "section") : null;
+	if (footnoteSection != null) {
+		footnoteSection.setAttribute("class", "bitextual-footnotes");
+		footnoteSection.setAttribute("aria-label", "Translations");
+	}
+	let injectedCount = 0;
+
+	for (const [pairIndex, [sourceParasRaw, targetParasRaw]] of pairs.entries()) {
+		const sourceParas = normalizeParagraphs(sourceParasRaw);
+		if (sourceParas.length === 0) {
+			continue;
+		}
+		const targetParas = normalizeParagraphs(targetParasRaw);
+		if (targetParas.length === 0) {
+			continue;
+		}
+		const translation = targetParas.join(" / ");
+
+		for (const [sourceIndex, sourcePara] of sourceParas.entries()) {
+			const candidateIndex = findCandidateIndex(
+				candidates,
+				candidateCursor,
+				sourcePara,
+			);
+			if (candidateIndex == null) {
+				continue;
+			}
+			candidateCursor = candidateIndex + 1;
+
+			const candidate = candidates[candidateIndex];
+			if (candidate == null) {
+				continue;
+			}
+
+			const noteId = `${sectionId}-p${part.partIndex}-note-${noteIndex}`;
+			const refId = `${noteId}-ref`;
+			if (mode === "footnotes") {
+				appendNoteReference(
+					document,
+					candidate.element,
+					noteId,
+					refId,
+					pairIndex + 1,
+					sourceIndex + 1,
+				);
+				footnoteSection?.appendChild(
+					buildNoteAside(document, noteId, refId, targetLang, translation),
+				);
+			} else {
+				insertInlineTranslation(
+					document,
+					candidate.element,
+					targetLang,
+					translation,
+				);
+			}
+			injectedCount += 1;
 			noteIndex += 1;
 		}
 	}
 
-	return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="${xmlEscape(sourceLang)}" xml:lang="${xmlEscape(sourceLang)}">
-  <head>
-    <title>${xmlEscape(section.title)}</title>
-    <style>
-      body { line-height: 1.45; }
-      h1 { margin-bottom: 1.2em; }
-      p { margin: 0 0 0.9em; }
-      .note-ref { font-size: 0.8em; vertical-align: super; text-decoration: none; }
-      .translation-note { margin-top: 1em; }
-      .translation-note p { margin: 0 0 0.9em; }
-    </style>
-  </head>
-  <body>
-    <section id="${xmlEscape(section.id)}" epub:type="bodymatter chapter">
-      <h1>${xmlEscape(section.title)}</h1>
-${renderedParagraphs.join("\n")}
-    </section>
-    <section id="${xmlEscape(section.id)}-footnotes" epub:type="footnotes">
-      <h2>${xmlEscape(bookTitle)} Translations</h2>
-${renderedNotes.join("\n")}
-    </section>
-  </body>
-</html>`;
+	if (injectedCount === 0) {
+		return part.html;
+	}
+
+	if (mode === "footnotes" && footnoteSection != null) {
+		const trailingHeading = trailingChapterHeadingElement(body);
+		if (trailingHeading != null) {
+			body.insertBefore(footnoteSection, trailingHeading);
+		} else {
+			body.appendChild(footnoteSection);
+		}
+	}
+	ensureInjectedStyle(document, mode);
+	return serializeDocument(document, part.html);
 }
 
-function joinedParagraphs(paragraphs: string[], lang: string): string {
-	if (paragraphs.length === 0) {
-		return `<span lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">[no aligned translation]</span>`;
+function trailingChapterHeadingElement(
+	body: XmlElement,
+): XmlElement | undefined {
+	const last = childElements(body).at(-1);
+	if (last == null) {
+		return undefined;
 	}
-	return paragraphs
-		.map(
-			(paragraph) =>
-				`<span lang="${xmlEscape(lang)}" xml:lang="${xmlEscape(lang)}">${xmlEscape(paragraph)}</span>`,
-		)
-		.join(" / ");
+	const headingElements = [
+		...(chapterNumberFromHeading(
+			(last.textContent ?? "").replaceAll("↔", ""),
+		) == null
+			? []
+			: [last]),
+		...descendantElements(last).filter(
+			(element) =>
+				chapterNumberFromHeading(
+					(element.textContent ?? "").replaceAll("↔", ""),
+				) != null,
+		),
+	];
+	return headingElements.length > 0 ? last : undefined;
+}
+
+function externalizeFootnotes(
+	sourceHtml: string,
+	sourcePath: string,
+): { sourceHtml: string; noteHtml: string; notePath: string } | undefined {
+	const parser = new DOMParser();
+	const document = parser.parseFromString(
+		sourceHtml,
+		MIME_TYPE.XML_APPLICATION,
+	);
+	const body = firstElementByTag(document, "body");
+	if (body == null) {
+		return undefined;
+	}
+	const footnotes = childElements(body).find((element) =>
+		(element.getAttribute("class") ?? "")
+			.split(/\s+/u)
+			.includes("bitextual-footnotes"),
+	);
+	if (footnotes == null) {
+		return undefined;
+	}
+	const notePath = sourcePath.replace(/(\.[^.]+)$/u, ".bitextual-notes$1");
+	for (const reference of Array.from(document.getElementsByTagName("a"))) {
+		if (reference.getAttribute("epub:type") !== "noteref") {
+			continue;
+		}
+		const href = reference.getAttribute("href");
+		if (href?.startsWith("#")) {
+			reference.setAttribute(
+				"href",
+				`${encodedRelativeHref(sourcePath, notePath)}${href}`,
+			);
+		}
+	}
+	for (const backlink of Array.from(footnotes.getElementsByTagName("a"))) {
+		const href = backlink.getAttribute("href");
+		if (href?.startsWith("#")) {
+			backlink.setAttribute(
+				"href",
+				`${encodedRelativeHref(notePath, sourcePath)}${href}`,
+			);
+		}
+	}
+
+	const noteDocument = parser.parseFromString(
+		serializeDocument(document, sourceHtml),
+		MIME_TYPE.XML_APPLICATION,
+	);
+	const noteBody = firstElementByTag(noteDocument, "body");
+	const noteFootnotes =
+		noteBody == null
+			? undefined
+			: childElements(noteBody).find((element) =>
+					(element.getAttribute("class") ?? "")
+						.split(/\s+/u)
+						.includes("bitextual-footnotes"),
+				);
+	if (noteBody == null || noteFootnotes == null) {
+		return undefined;
+	}
+	clearChildren(noteBody);
+	noteBody.appendChild(noteFootnotes);
+	footnotes.parentNode?.removeChild(footnotes);
+	return {
+		sourceHtml: serializeDocument(document, sourceHtml),
+		noteHtml: serializeDocument(noteDocument, sourceHtml),
+		notePath,
+	};
+}
+
+function collectCandidateBlocks(
+	root: XmlElement,
+): Array<{ element: XmlElement; text: string }> {
+	const collected: Array<{ element: XmlElement; text: string }> = [];
+	visitElements(root, (element) => {
+		const isBreakSeparatedSpan = isParagraphLikeSpan(element);
+		if (
+			!isBreakSeparatedSpan &&
+			(!BLOCK_TAGS.has(element.tagName.toLowerCase()) ||
+				hasCandidateDescendant(element))
+		) {
+			return;
+		}
+		const text = normalizeElementText(element.textContent ?? "");
+		if (text.length === 0) {
+			return;
+		}
+		collected.push({ element, text });
+	});
+	return collected;
+}
+
+function countCandidateBlocks(root: XmlElement): number {
+	return collectCandidateBlocks(root).length;
+}
+
+function isParagraphLikeSpan(element: XmlElement): boolean {
+	if (element.tagName.toLowerCase() !== "span") {
+		return false;
+	}
+	const parent = element.parentNode;
+	if (parent == null || parent.nodeType !== 1) {
+		return false;
+	}
+	return descendantElements(parent as XmlElement).some(
+		(descendant) => descendant.tagName.toLowerCase() === "br",
+	);
+}
+
+function hasCandidateDescendant(element: XmlElement): boolean {
+	return descendantElements(element).some((descendant) => {
+		if (
+			!isParagraphLikeSpan(descendant) &&
+			!BLOCK_TAGS.has(descendant.tagName.toLowerCase())
+		) {
+			return false;
+		}
+		return normalizeElementText(descendant.textContent ?? "").length > 0;
+	});
+}
+
+function descendantElements(root: XmlElement): XmlElement[] {
+	const descendants: XmlElement[] = [];
+	visitElements(root, (element) => descendants.push(element));
+	return descendants;
+}
+
+function visitElements(
+	node: XmlNode,
+	visit: (element: XmlElement) => void,
+): void {
+	for (let child = node.firstChild; child != null; child = child.nextSibling) {
+		if (child.nodeType === 1) {
+			visit(child as XmlElement);
+			visitElements(child, visit);
+		}
+	}
+}
+
+function findCandidateIndex(
+	candidates: Array<{ element: XmlElement; text: string }>,
+	startIndex: number,
+	sourcePara: string,
+): number | undefined {
+	const target = comparableText(sourcePara);
+	if (target.length === 0) {
+		return undefined;
+	}
+
+	let fallbackIndex: number | undefined;
+	for (let index = startIndex; index < candidates.length; index += 1) {
+		const candidate = candidates[index];
+		if (candidate == null) {
+			continue;
+		}
+		const candidateText = comparableText(candidate.text);
+		if (candidateText === target) {
+			return index;
+		}
+		if (
+			fallbackIndex === undefined &&
+			(candidateText.includes(target) || target.includes(candidateText))
+		) {
+			fallbackIndex = index;
+		}
+	}
+	return fallbackIndex;
+}
+
+function appendNoteReference(
+	document: XmlDocument,
+	element: XmlElement,
+	noteId: string,
+	refId: string,
+	pairIndex: number,
+	sourceIndex: number,
+): void {
+	element.appendChild(document.createTextNode(" "));
+	const reference = document.createElementNS(XHTML_NS, "a");
+	reference.setAttribute("href", `#${noteId}`);
+	reference.setAttribute("id", refId);
+	reference.setAttribute("epub:type", "noteref");
+	reference.setAttribute("role", "doc-noteref");
+	reference.setAttribute("class", "bitextual-note-ref");
+	reference.setAttribute("data-bt-pair", String(pairIndex));
+	reference.setAttribute("data-bt-source-index", String(sourceIndex));
+	reference.appendChild(document.createTextNode("↔"));
+	element.appendChild(reference);
+}
+
+function insertInlineTranslation(
+	document: XmlDocument,
+	sourceElement: XmlElement,
+	targetLang: string,
+	translation: string,
+): void {
+	const parent = sourceElement.parentNode;
+	if (parent == null) {
+		return;
+	}
+	const translationElement = buildInlineTranslationElement(
+		document,
+		sourceElement,
+		targetLang,
+		translation,
+	);
+	if (sourceElement.nextSibling != null) {
+		parent.insertBefore(translationElement, sourceElement.nextSibling);
+	} else {
+		parent.appendChild(translationElement);
+	}
+}
+
+function buildInlineTranslationElement(
+	document: XmlDocument,
+	sourceElement: XmlElement,
+	targetLang: string,
+	translation: string,
+): XmlElement {
+	const parentTag =
+		sourceElement.parentNode != null && "tagName" in sourceElement.parentNode
+			? (sourceElement.parentNode as XmlElement).tagName.toLowerCase()
+			: "";
+	const tagName =
+		parentTag === "ol" || parentTag === "ul"
+			? "li"
+			: parentTag === "dl"
+				? "dd"
+				: "p";
+	const element = document.createElementNS(XHTML_NS, tagName);
+	element.setAttribute("class", "bitextual-inline-translation");
+	element.setAttribute("lang", targetLang);
+	element.setAttribute("xml:lang", targetLang);
+	const span = document.createElementNS(XHTML_NS, "span");
+	span.setAttribute("class", "bitextual-inline-content");
+	span.appendChild(document.createTextNode(translation));
+	element.appendChild(span);
+	return element;
+}
+
+function buildNoteAside(
+	document: XmlDocument,
+	noteId: string,
+	refId: string,
+	targetLang: string,
+	translation: string,
+): XmlElement {
+	const aside = document.createElementNS(XHTML_NS, "aside");
+	aside.setAttribute("id", noteId);
+	aside.setAttribute("epub:type", "footnote");
+	aside.setAttribute("role", "doc-footnote");
+	aside.setAttribute("class", "bitextual-translation-note");
+
+	const paragraph = document.createElementNS(XHTML_NS, "p");
+	paragraph.setAttribute("lang", targetLang);
+	paragraph.setAttribute("xml:lang", targetLang);
+	paragraph.appendChild(document.createTextNode(translation));
+	aside.appendChild(paragraph);
+	const backlink = document.createElementNS(XHTML_NS, "a");
+	backlink.setAttribute("href", `#${refId}`);
+	backlink.setAttribute("class", "bitextual-backlink");
+	backlink.appendChild(document.createTextNode("Back"));
+	aside.appendChild(backlink);
+	return aside;
+}
+
+function ensureInjectedStyle(
+	document: XmlDocument,
+	mode: BilingualEpubMode,
+): void {
+	const head = firstElementByTag(document, "head");
+	if (head == null) {
+		return;
+	}
+	for (let child = head.firstChild; child != null; child = child.nextSibling) {
+		if (
+			child.nodeType === 1 &&
+			(child as XmlElement).tagName.toLowerCase() === "style" &&
+			(child.textContent ?? "").includes(".bitextual-note-ref")
+		) {
+			return;
+		}
+	}
+
+	const style = document.createElementNS(XHTML_NS, "style");
+	const css =
+		mode === "footnotes"
+			? ".bitextual-note-ref { -cr-hint: noteref; font-size: 0.8em; vertical-align: super; text-decoration: none; }" +
+				".bitextual-note-ref:hover { text-decoration: underline; }" +
+				".bitextual-footnotes { margin: 0; padding: 0; }" +
+				".bitextual-translation-note { -cr-hint: footnote; margin: 0 0 0.6em; font-size: 0.9em; line-height: 1.25; }" +
+				".bitextual-translation-note p { margin: 0 0 0.3em; font-size: inherit; }" +
+				".bitextual-backlink { text-decoration: none; font-size: 0.9em; }"
+			: ".bitextual-inline-translation { margin: 0.15em 0 0.75em 1.1em; padding: 0; text-indent: 0 !important; font-size: 0.9em; line-height: 1.25; color: #444; }" +
+				".bitextual-inline-content { display: inline; font-style: italic; }";
+	style.appendChild(document.createTextNode(css));
+	head.appendChild(style);
+}
+
+function serializeDocument(
+	document: XmlDocument,
+	originalHtml: string,
+): string {
+	const serializer = new XMLSerializer();
+	const content = serializer.serializeToString(document);
+	const hasXmlDeclaration = /^\s*<\?xml\s/u.test(content);
+	const hasDoctype = /<!DOCTYPE\s/i.test(content);
+	const xmlPrefix =
+		originalHtml.startsWith("<?xml") && !hasXmlDeclaration
+			? '<?xml version="1.0" encoding="UTF-8"?>\n'
+			: "";
+	const doctypeMatch = originalHtml.match(/<!DOCTYPE[^>]*>/i);
+	const doctypePrefix =
+		doctypeMatch == null || hasDoctype ? "" : `${doctypeMatch[0]}\n`;
+	return `${xmlPrefix}${doctypePrefix}${content}`;
+}
+
+function firstElementByTag(
+	document: XmlDocument,
+	tagName: string,
+): XmlElement | undefined {
+	return (
+		document.getElementsByTagName(tagName)[0] ??
+		document.getElementsByTagName(`html:${tagName}`)[0] ??
+		document.getElementsByTagName(`xhtml:${tagName}`)[0] ??
+		undefined
+	);
+}
+
+function clearChildren(node: XmlElement): void {
+	while (node.firstChild != null) {
+		node.removeChild(node.firstChild);
+	}
+}
+
+async function getRootPathFromZip(zip: JSZip): Promise<string> {
+	const container = zip.file("META-INF/container.xml");
+	if (container == null) {
+		throw new Error("META-INF/container.xml not found in epub");
+	}
+	const text = await container.async("text");
+	const match = text.match(/full-path="([^"]+)"/);
+	if (match?.[1] == null) {
+		throw new Error("rootfile full-path not found in container.xml");
+	}
+	return match[1];
+}
+
+async function updateChapterNavigation(
+	zip: JSZip,
+	rootPath: string,
+	repairs: ChapterRepair[],
+): Promise<void> {
+	if (repairs.length === 0) {
+		return;
+	}
+	const opfFile = zip.file(rootPath);
+	if (opfFile == null) {
+		throw new Error(`opf file not found at ${rootPath}`);
+	}
+	const parser = new DOMParser();
+	const opfText = await opfFile.async("text");
+	const opf = parser.parseFromString(opfText, MIME_TYPE.XML_APPLICATION);
+	for (const item of Array.from(opf.getElementsByTagName("item"))) {
+		const href = item.getAttribute("href");
+		if (href == null) {
+			continue;
+		}
+		const path = resolveZipPath(rootPath, href);
+		const mediaType = item.getAttribute("media-type") ?? "";
+		const properties = item.getAttribute("properties") ?? "";
+		if (mediaType === "application/x-dtbncx+xml") {
+			await updateNcxNavigation(zip, path, repairs);
+		} else if (properties.split(/\s+/u).includes("nav")) {
+			await updateEpub3Navigation(zip, path, repairs);
+		}
+	}
+}
+
+async function updateNcxNavigation(
+	zip: JSZip,
+	ncxPath: string,
+	repairs: ChapterRepair[],
+): Promise<void> {
+	const file = zip.file(ncxPath);
+	if (file == null) {
+		return;
+	}
+	const parser = new DOMParser();
+	const original = await file.async("text");
+	const document = parser.parseFromString(original, MIME_TYPE.XML_APPLICATION);
+	const navMap = firstElementByTag(document, "navMap");
+	if (navMap == null) {
+		return;
+	}
+	for (const repair of repairs) {
+		if (
+			document.getElementById(`bitextual-nav-chapter-${repair.chapter}`) != null
+		) {
+			continue;
+		}
+		const navPoint = document.createElement("navPoint");
+		navPoint.setAttribute("id", `bitextual-nav-chapter-${repair.chapter}`);
+		const label = document.createElement("navLabel");
+		const text = document.createElement("text");
+		text.appendChild(document.createTextNode(intToRoman(repair.chapter)));
+		label.appendChild(text);
+		navPoint.appendChild(label);
+		const content = document.createElement("content");
+		content.setAttribute(
+			"src",
+			`${relativeHref(ncxPath, repair.path)}#${repair.anchorId}`,
+		);
+		navPoint.appendChild(content);
+		insertChapterNavigationNode(navMap, navPoint, repair.chapter);
+	}
+	for (const [index, navPoint] of Array.from(
+		document.getElementsByTagName("navPoint"),
+	).entries()) {
+		navPoint.setAttribute("playOrder", String(index + 1));
+	}
+	zip.file(ncxPath, serializeDocument(document, original));
+}
+
+async function updateEpub3Navigation(
+	zip: JSZip,
+	navPath: string,
+	repairs: ChapterRepair[],
+): Promise<void> {
+	const file = zip.file(navPath);
+	if (file == null) {
+		return;
+	}
+	const parser = new DOMParser();
+	const original = await file.async("text");
+	const document = parser.parseFromString(original, MIME_TYPE.XML_APPLICATION);
+	const toc = Array.from(document.getElementsByTagName("nav")).find(
+		(nav) =>
+			(nav.getAttribute("epub:type") ?? nav.getAttribute("type")) === "toc",
+	);
+	const list =
+		toc == null ? undefined : Array.from(toc.getElementsByTagName("ol"))[0];
+	if (list == null) {
+		return;
+	}
+	for (const repair of repairs) {
+		if (
+			document.getElementById(`bitextual-nav-chapter-${repair.chapter}`) != null
+		) {
+			continue;
+		}
+		const item = document.createElementNS(XHTML_NS, "li");
+		item.setAttribute("id", `bitextual-nav-chapter-${repair.chapter}`);
+		const link = document.createElementNS(XHTML_NS, "a");
+		link.setAttribute(
+			"href",
+			`${relativeHref(navPath, repair.path)}#${repair.anchorId}`,
+		);
+		link.appendChild(document.createTextNode(intToRoman(repair.chapter)));
+		item.appendChild(link);
+		insertChapterNavigationNode(list, item, repair.chapter);
+	}
+	zip.file(navPath, serializeDocument(document, original));
+}
+
+function insertChapterNavigationNode(
+	parent: XmlElement,
+	node: XmlElement,
+	chapter: number,
+): void {
+	for (
+		let child = parent.firstChild;
+		child != null;
+		child = child.nextSibling
+	) {
+		if (child.nodeType !== 1) {
+			continue;
+		}
+		const childChapter = chapterNumberFromNavigationNode(child as XmlElement);
+		if (childChapter != null && childChapter > chapter) {
+			parent.insertBefore(node, child);
+			return;
+		}
+	}
+	parent.appendChild(node);
+}
+
+function chapterNumberFromNavigationNode(node: XmlElement): number | undefined {
+	const labels = [
+		...Array.from(node.getElementsByTagName("text")),
+		...Array.from(node.getElementsByTagName("a")),
+	];
+	return labels
+		.map((label) => chapterNumberFromHeading(label.textContent ?? ""))
+		.find((chapter) => chapter != null);
+}
+
+function resolveZipPath(fromPath: string, href: string): string {
+	const components = [...fromPath.split("/").slice(0, -1), ...href.split("/")];
+	const resolved: string[] = [];
+	for (const component of components) {
+		if (component === "..") {
+			resolved.pop();
+		} else if (component !== "." && component.length > 0) {
+			resolved.push(component);
+		}
+	}
+	return resolved.join("/");
+}
+
+async function updatePackageForSplitParts(
+	zip: JSZip,
+	rootPath: string,
+	extraParts: Array<{ originalPath: string; partPath: string }>,
+): Promise<void> {
+	const opfFile = zip.file(rootPath);
+	if (opfFile == null) {
+		throw new Error(`opf file not found at ${rootPath}`);
+	}
+	const parser = new DOMParser();
+	const originalOpf = await opfFile.async("text");
+	const document = parser.parseFromString(
+		originalOpf,
+		MIME_TYPE.XML_APPLICATION,
+	);
+	const manifest = firstElementByTag(document, "manifest");
+	const spine = firstElementByTag(document, "spine");
+	if (manifest == null || spine == null) {
+		throw new Error("manifest or spine not found in opf");
+	}
+	const manifestItems = Array.from(manifest.getElementsByTagName("item"));
+	const itemByHref = new Map<string, XmlElement>();
+	for (const item of manifestItems) {
+		const href = item.getAttribute("href");
+		if (href != null) {
+			itemByHref.set(href, item);
+		}
+	}
+	const spineInsertionPoint = new Map<string, XmlNode>();
+	for (const [index, extraPart] of extraParts.entries()) {
+		const originalHref = relativeHref(rootPath, extraPart.originalPath);
+		const partHref = relativeHref(rootPath, extraPart.partPath);
+		const originalItem = itemByHref.get(originalHref);
+		if (originalItem == null) {
+			continue;
+		}
+		const originalId = originalItem.getAttribute("id");
+		if (originalId == null) {
+			continue;
+		}
+		if (itemByHref.has(partHref)) {
+			continue;
+		}
+		const newId = `${originalId}-bitextual-part-${index + 2}`;
+		const newItem = document.createElement("item");
+		newItem.setAttribute("id", newId);
+		newItem.setAttribute("href", partHref);
+		newItem.setAttribute("media-type", "application/xhtml+xml");
+		manifest.appendChild(newItem);
+		itemByHref.set(partHref, newItem);
+
+		const originalItemref: XmlNode | undefined =
+			spineInsertionPoint.get(originalId) ??
+			Array.from(spine.getElementsByTagName("itemref")).find(
+				(itemref) => itemref.getAttribute("idref") === originalId,
+			);
+		if (originalItemref == null || originalItemref.parentNode !== spine) {
+			continue;
+		}
+		const newItemref = document.createElement("itemref");
+		newItemref.setAttribute("idref", newId);
+		if (originalItemref.nextSibling != null) {
+			spine.insertBefore(newItemref, originalItemref.nextSibling);
+		} else {
+			spine.appendChild(newItemref);
+		}
+		spineInsertionPoint.set(originalId, newItemref);
+	}
+	zip.file(rootPath, serializeDocument(document, originalOpf));
+}
+
+async function updatePackageForNoteDocuments(
+	zip: JSZip,
+	rootPath: string,
+	noteDocuments: Array<{ sourcePath: string; notePath: string }>,
+): Promise<void> {
+	const opfFile = zip.file(rootPath);
+	if (opfFile == null) {
+		throw new Error(`opf file not found at ${rootPath}`);
+	}
+	const parser = new DOMParser();
+	const originalOpf = await opfFile.async("text");
+	const document = parser.parseFromString(
+		originalOpf,
+		MIME_TYPE.XML_APPLICATION,
+	);
+	const manifest = firstElementByTag(document, "manifest");
+	const spine = firstElementByTag(document, "spine");
+	if (manifest == null || spine == null) {
+		throw new Error("manifest or spine not found in opf");
+	}
+	const existingHrefs = new Set(
+		Array.from(manifest.getElementsByTagName("item"))
+			.map((item) => item.getAttribute("href"))
+			.filter((href): href is string => href != null),
+	);
+	for (const [index, noteDocument] of noteDocuments.entries()) {
+		const href = encodedRelativeHref(rootPath, noteDocument.notePath);
+		if (existingHrefs.has(href)) {
+			continue;
+		}
+		const item = document.createElement("item");
+		item.setAttribute("id", `bitextual-notes-${index + 1}`);
+		item.setAttribute("href", href);
+		item.setAttribute("media-type", "application/xhtml+xml");
+		manifest.appendChild(item);
+		const itemref = document.createElement("itemref");
+		itemref.setAttribute("idref", `bitextual-notes-${index + 1}`);
+		itemref.setAttribute("linear", "no");
+		spine.appendChild(itemref);
+		existingHrefs.add(href);
+	}
+	zip.file(rootPath, serializeDocument(document, originalOpf));
+}
+
+function encodedRelativeHref(fromPath: string, toPath: string): string {
+	return relativeHref(fromPath, toPath)
+		.split("/")
+		.map(encodeURIComponent)
+		.join("/");
+}
+
+function relativeHref(fromPath: string, toPath: string): string {
+	const fromDir = fromPath.split("/").slice(0, -1);
+	const toParts = toPath.split("/");
+	while (
+		fromDir.length > 0 &&
+		toParts.length > 0 &&
+		fromDir[0] === toParts[0]
+	) {
+		fromDir.shift();
+		toParts.shift();
+	}
+	return `${"../".repeat(fromDir.length)}${toParts.join("/")}`;
+}
+
+function partPath(sectionPath: string, partIndex: number): string {
+	if (partIndex === 1) {
+		return sectionPath;
+	}
+	return sectionPath.replace(
+		/(\.[^.]+)$/u,
+		`.bitextual-part-${String(partIndex).padStart(3, "0")}$1`,
+	);
 }
 
 function normalizeParagraphs(paragraphs: string[]): string[] {
@@ -232,18 +1376,27 @@ function normalizeParagraphs(paragraphs: string[]): string[] {
 		.filter((paragraph) => paragraph.length > 0);
 }
 
-function slugify(input: string): string {
-	return input
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-+|-+$/g, "");
+function normalizeElementText(text: string): string {
+	return text.replace(/\s+/g, " ").trim();
 }
 
-function xmlEscape(input: string | undefined): string {
-	return (input ?? "")
-		.replaceAll("&", "&amp;")
-		.replaceAll("<", "&lt;")
-		.replaceAll(">", "&gt;")
-		.replaceAll('"', "&quot;")
-		.replaceAll("'", "&apos;");
+function comparableText(text: string): string {
+	return normalizeElementText(text)
+		.toLowerCase()
+		.normalize("NFKC")
+		.replaceAll(/[“”]/g, '"')
+		.replaceAll(/[‘’]/g, "'")
+		.replaceAll(/[‐‑–—]/g, "-")
+		.replaceAll(/[\s.,;:!?()[\]{}"'`]+/g, " ")
+		.trim();
+}
+
+function collectCandidateBlocksFromHtml(html: string): number {
+	const parser = new DOMParser();
+	const document = parser.parseFromString(html, MIME_TYPE.XML_APPLICATION);
+	const body = firstElementByTag(document, "body");
+	if (body == null) {
+		return 0;
+	}
+	return collectCandidateBlocks(body).length;
 }
