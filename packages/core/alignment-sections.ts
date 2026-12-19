@@ -12,10 +12,13 @@ type SectionPartition<TSectionMeta> = {
 	meta: TSectionMeta;
 };
 
-function partitionAlignedParagraphsBySections<TSectionMeta>(
-	sourceSections: EpubSectionContent[],
+function partitionAlignedParagraphsBySections<
+	TSection extends EpubSectionContent,
+	TSectionMeta,
+>(
+	sourceSections: TSection[],
 	alignedParagraphs: AlignedParagraphPair[],
-	getSectionMeta: (section: EpubSectionContent, index: number) => TSectionMeta,
+	getSectionMeta: (section: TSection, index: number) => TSectionMeta,
 ): SectionPartition<TSectionMeta>[] {
 	const sectionTargets = sourceSections
 		.map((section, index) => ({
@@ -44,10 +47,16 @@ function partitionAlignedParagraphsBySections<TSectionMeta>(
 		const targetParas = normalizeParagraphs(targetParasRaw);
 		let sourceCursor = 0;
 
-		while (sourceCursor < sourceParas.length && sectionIndex < sectionTargets.length) {
+		while (
+			sourceCursor < sourceParas.length &&
+			sectionIndex < sectionTargets.length
+		) {
 			const currentSection = sectionTargets[sectionIndex];
 			const currentRenderedSection = rendered[sectionIndex];
-			if (currentSection === undefined || currentRenderedSection === undefined) {
+			if (
+				currentSection === undefined ||
+				currentRenderedSection === undefined
+			) {
 				break;
 			}
 			if (currentSection.remainingParagraphs <= 0) {
@@ -59,7 +68,10 @@ function partitionAlignedParagraphsBySections<TSectionMeta>(
 				currentSection.remainingParagraphs,
 				sourceParas.length - sourceCursor,
 			);
-			const splitSourceParas = sourceParas.slice(sourceCursor, sourceCursor + takeCount);
+			const splitSourceParas = sourceParas.slice(
+				sourceCursor,
+				sourceCursor + takeCount,
+			);
 			currentRenderedSection.pairs.push([splitSourceParas, targetParas]);
 			currentSection.remainingParagraphs -= takeCount;
 			sourceCursor += takeCount;
