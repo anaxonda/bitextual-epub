@@ -25,7 +25,7 @@ function echoTranslator(log: BatchRequest[] = []): Translator {
 }
 
 test("translates every passage in order, in batches, carrying context", async () => {
-	const passages = ["Uno.", "Dos.", "Tres.", "Cuatro.", "Cinco."];
+	const passages = ["Uno.", "Dos.", "Tres term0.", "Cuatro.", "Cinco."];
 	const log: BatchRequest[] = [];
 	const pairs = await translatePassages(passages, {
 		targetLanguage: "English",
@@ -40,6 +40,7 @@ test("translates every passage in order, in batches, carrying context", async ()
 	// the second batch sees the first batch's summary, terms and passages
 	assert.equal(log[1]?.storySoFar, "summary up to 1");
 	assert.deepEqual(log[1]?.terms, [{ source: "term0", target: "t" }]);
+	assert.deepEqual(log[2]?.terms, []);
 	assert.deepEqual(
 		log[1]?.previous.map((item) => item.source),
 		["Uno.", "Dos."],
@@ -143,18 +144,43 @@ test("a second run reuses finished batches", async () => {
 	assert.equal(log.length, 4);
 });
 
-test("glossary terms are always sent, ahead of learned ones", async () => {
+test("each request gets the terms its passages use, glossary first", async () => {
 	const log: BatchRequest[] = [];
-	await translatePassages(["A.", "B."], {
-		targetLanguage: "English",
-		translator: echoTranslator(log),
-		glossary: parseGlossary("# names\nMme Bovary = Madame Bovary\nbad line\n"),
-		maxItems: 1,
-	});
+	await translatePassages(
+		["Mme Bovary sale.", "Un term0 aquí.", "Nada.", "MME BOVARY y term0."],
+		{
+			targetLanguage: "English",
+			translator: echoTranslator(log),
+			glossary: parseGlossary(
+				"# names\nMme Bovary = Madame Bovary\nbad line\nLéon = Léon\n",
+			),
+			maxItems: 1,
+		},
+	);
+	// "Léon" never occurs, so it is never sent; learned terms follow the glossary
 	assert.deepEqual(log[0]?.terms, [
 		{ source: "Mme Bovary", target: "Madame Bovary" },
 	]);
-	assert.deepEqual(log[1]?.terms.at(-1), { source: "term0", target: "t" });
+	assert.deepEqual(log[1]?.terms, [{ source: "term0", target: "t" }]);
+	assert.deepEqual(log[2]?.terms, []);
+	assert.deepEqual(log[3]?.terms, [
+		{ source: "Mme Bovary", target: "Madame Bovary" },
+		{ source: "term0", target: "t" },
+	]);
+});
+
+test("terms learned late in a long book are still sent", async () => {
+	const log: BatchRequest[] = [];
+	const passages = Array.from({ length: 300 }, (_, i) => `Pasaje ${i}.`);
+	passages.push("Aparece term299 al final.");
+	await translatePassages(passages, {
+		targetLanguage: "English",
+		translator: echoTranslator(log),
+		maxItems: 1,
+	});
+	const sent = log.at(-1)?.terms.map((term) => term.source) ?? [];
+	assert.ok(sent.includes("term299"), sent.join(", "));
+	assert.ok(!sent.includes("term1"));
 });
 
 test("language names become language tags", () => {

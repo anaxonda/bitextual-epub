@@ -113,7 +113,8 @@ node packages/cli/main.ts --translate "book.epub" --to English \
 - **Consistency across the book:** each request carries a short summary of the story
   so far, the names and terms already settled, and the passages just before, with
   their translations. The model updates the summary and terms as it goes, so names,
-  forms of address and tone stay the same from chapter to chapter.
+  forms of address and tone stay the same from chapter to chapter. The term list
+  grows with the book, but each request carries only the terms its passages use.
 - **A glossary**, `--glossary names.txt` with `source = target` lines, fixes how
   names or terms are translated.
 - **Nothing is left out:** every passage must come back translated. A request that

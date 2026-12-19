@@ -68,7 +68,7 @@ type TranslateOptions = {
 const MAX_ITEMS = 30;
 const MAX_CHARS = 5000;
 const PREVIOUS_PASSAGES = 2;
-const MAX_TERMS = 200;
+const MAX_TERMS = 80;
 const ATTEMPTS = 3;
 
 /**
@@ -116,12 +116,18 @@ async function translatePassages(
 	let done = 0;
 	for (const batch of batches) {
 		const previous = previousPassages(batch[0]?.index ?? 0);
+		// Only the terms these passages use: the full list grows with the
+		// book (every character, place and recurring phrase), but a request
+		// needs just the ones it will meet.
+		const batchText = foldCase(batch.map(({ text }) => text).join("\n"));
 		const terms = [
 			...pinned,
 			...[...learned.entries()]
 				.filter(([source]) => !pinned.some((term) => term.source === source))
 				.map(([source, target]) => ({ source, target })),
-		].slice(0, MAX_TERMS);
+		]
+			.filter((term) => mentions(batchText, term.source))
+			.slice(0, MAX_TERMS);
 		const result = await translateBatch(
 			batch.map(({ index, text }) => ({ id: String(index), text })),
 			{ storySoFar, terms, previous },
@@ -225,6 +231,28 @@ async function translatePassages(
 			newTerms: [...first.newTerms, ...second.newTerms],
 		};
 	}
+}
+
+// The term starts a word in the text. The end is left open, so inflected
+// forms ("Bovary's", a name with a case ending) still count; an occasional
+// extra term ("Léon" for "Léonie") costs only a few words.
+function mentions(foldedText: string, term: string): boolean {
+	const needle = foldCase(term).trim();
+	if (!needle) {
+		return false;
+	}
+	let at = foldedText.indexOf(needle);
+	while (at >= 0) {
+		if (at === 0 || !/[\p{L}\p{N}]/u.test(foldedText[at - 1] ?? "")) {
+			return true;
+		}
+		at = foldedText.indexOf(needle, at + 1);
+	}
+	return false;
+}
+
+function foldCase(text: string): string {
+	return text.normalize("NFC").toLocaleLowerCase();
 }
 
 function complete(
@@ -372,13 +400,13 @@ Translate each item faithfully and completely into the target language: every se
 
 You also get:
 - story_so_far: a summary of the book up to here, for context.
-- terms: names and expressions already translated; use the same translations.
+- terms: names and expressions from these passages that were already translated earlier in the book; use the same translations.
 - previous: the passages just before these, with their translations, for continuity.
 
 Return:
 - translations: one entry per item, with the same id.
 - story_so_far: the summary updated with these passages, at most 120 words, in the target language: who is who, where we are, what is happening, how characters address each other.
-- new_terms: names, places, recurring expressions and forms of address you translated in a way the rest of the book should follow (at most 10, none already in terms; empty if none).`;
+- new_terms: names, places, recurring expressions and forms of address you translated in a way the rest of the book should follow (at most 10, none already in terms; empty if none). Give each source exactly as it appears in the text, in its usual form (a name without case endings), so later passages can be matched to it.`;
 
 const RESPONSE_SCHEMA = {
 	type: "object",
