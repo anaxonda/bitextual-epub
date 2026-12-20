@@ -10,6 +10,7 @@
 // today's script.
 
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
+import { type Prepared, wireShare } from "./share.ts";
 import {
 	cacheClear,
 	type LibraryBook,
@@ -205,9 +206,13 @@ function card(book: LibraryBook): HTMLLIElement {
 
 	const actions = el("div", "book-actions");
 	const read = button("Read", "primary small", () => void read_(book));
-	const download = button("Download", "secondary small", () => {
+	const download = button("Download / Send", "secondary small", () => {
 		panel.hidden = !panel.hidden;
 	});
+	download.setAttribute("aria-expanded", "false");
+	download.addEventListener("click", () =>
+		download.setAttribute("aria-expanded", String(!panel.hidden)),
+	);
 	const remove = button("Remove", "link", () => void removeBook(book, item));
 	remove.setAttribute("aria-label", `Remove ${book.title}`);
 	actions.append(read);
@@ -266,7 +271,19 @@ function card(book: LibraryBook): HTMLLIElement {
 				get,
 			),
 	);
-	panel.append(format, breaks, get);
+	const share = button("Send / Share…", "secondary small", () => {});
+	share.setAttribute("aria-label", `Send or share ${book.title}`);
+	wireShare(
+		share,
+		() => `${format.value} ${breaks.value}`,
+		() =>
+			makeBookFile(
+				book,
+				format.value as Format,
+				breaks.value as ParagraphBreaks,
+			),
+	);
+	panel.append(format, breaks, get, share);
 
 	item.append(main, actions, panel);
 	return item;
@@ -359,33 +376,32 @@ function overlayClosed() {
 	callback?.();
 }
 
-async function downloadBook(
+/** A kept book in a format, or the EPUB it came from, ready to save or share. */
+async function makeBookFile(
 	book: LibraryBook,
 	output: Format,
 	breaks: ParagraphBreaks,
-	trigger: HTMLButtonElement,
-) {
+): Promise<Prepared | undefined> {
+	const title = book.title || "book";
 	if (output === "original") {
 		const original = await libraryGetOriginal(book);
 		if (!original) {
 			say("That book's original is missing from this browser's storage.");
-			return;
+			return undefined;
 		}
-		saveFile(
-			new Blob([original as Uint8Array<ArrayBuffer>], {
+		return {
+			blob: new Blob([original as Uint8Array<ArrayBuffer>], {
 				type: "application/epub+zip",
 			}),
-			`${fileName(book.title)}${book.layout === "plain" ? "" : ".original"}.epub`,
-		);
-		return;
+			name: `${fileName(book.title)}${book.layout === "plain" ? "" : ".original"}.epub`,
+			title,
+		};
 	}
 	const data = await libraryGet(book.id);
 	if (!data) {
 		say("That book's file is missing from this browser's storage.");
-		return;
+		return undefined;
 	}
-	trigger.disabled = true;
-	trigger.textContent = "Preparing…";
 	const reply = await ask(
 		{
 			type: "convert",
@@ -397,20 +413,36 @@ async function downloadBook(
 		},
 		[data.buffer as ArrayBuffer],
 	);
-	trigger.disabled = false;
-	trigger.textContent = "Download";
 	if (reply.type !== "done") {
 		say(reply.type === "error" ? reply.message : "Couldn't make the file.");
-		return;
+		return undefined;
 	}
 	const file =
 		output === "reader" && reply.reader
 			? new TextEncoder().encode(withBookId(reply.reader, book.id))
 			: reply.file;
-	saveFile(
-		new Blob([file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
-		reply.name,
-	);
+	return {
+		blob: new Blob([file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
+		name: reply.name,
+		title,
+	};
+}
+
+async function downloadBook(
+	book: LibraryBook,
+	output: Format,
+	breaks: ParagraphBreaks,
+	trigger: HTMLButtonElement,
+) {
+	trigger.disabled = true;
+	trigger.textContent = "Preparing…";
+	const prepared = await makeBookFile(book, output, breaks).finally(() => {
+		trigger.disabled = false;
+		trigger.textContent = "Download";
+	});
+	if (prepared) {
+		saveFile(prepared.blob, prepared.name);
+	}
 }
 
 /**

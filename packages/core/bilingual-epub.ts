@@ -10,10 +10,12 @@ import JSZip from "jszip";
 import type { AlignedParagraphPair } from "./align.ts";
 import { partitionAlignedParagraphsBySections } from "./alignment-sections.ts";
 import type { EpubSpineDocument } from "./epub.ts";
+import { upgradeToEpub3 } from "./epub3.ts";
 
 export {
 	createBilingualEpub,
 	createTranslatedEpub,
+	placeInlineTranslation,
 	repairSourceEpub,
 	translationUnits,
 };
@@ -168,6 +170,8 @@ async function createBilingualEpub(
 	if (noteDocuments.length > 0) {
 		await updatePackageForNoteDocuments(zip, rootPath, noteDocuments);
 	}
+	// the notes' markup is EPUB 3's
+	await upgradeToEpub3(zip, rootPath);
 
 	return zip.generateAsync({
 		type: "uint8array",
@@ -259,6 +263,15 @@ function hasTranslation(element: XmlElement): boolean {
 		)
 	) {
 		return true;
+	}
+	// a translation inside it: a table cell's
+	for (let child = element.firstChild; child; child = child.nextSibling) {
+		if (
+			child.nodeType === 1 &&
+			classOf(child as XmlElement).includes("bitextual-inline-translation")
+		) {
+			return true;
+		}
 	}
 	let next = element.nextSibling;
 	while (next != null && next.nodeType !== 1) {
@@ -409,6 +422,8 @@ async function createTranslatedEpub(
 	if (noteDocuments.length > 0) {
 		await updatePackageForNoteDocuments(zip, rootPath, noteDocuments);
 	}
+	// the notes' markup is EPUB 3's
+	await upgradeToEpub3(zip, rootPath);
 	return zip.generateAsync({
 		type: "uint8array",
 		mimeType: "application/epub+zip",
@@ -1272,47 +1287,113 @@ function insertInlineTranslation(
 	machineTranslation = false,
 	breaks: ParagraphBreaks = "lines",
 ): void {
-	const parent = sourceElement.parentNode;
+	placeInlineTranslation(sourceElement, (tag) => {
+		const element = buildInlineTranslationElement(
+			document,
+			tag,
+			targetLang,
+			translation,
+			breaks,
+		);
+		if (machineTranslation) {
+			element.setAttribute(
+				"class",
+				"bitextual-inline-translation bitextual-machine-translation",
+			);
+		}
+		return element;
+	});
+}
+
+// Elements that may hold only text and inline elements: a translation
+// beside a paragraph in one (a line of verse, a <span> between <br/>s) is a
+// <span> shown as a block, not a <p>.
+const PHRASING_PARENTS = new Set([
+	"p",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+	"span",
+	"a",
+	"em",
+	"strong",
+	"i",
+	"b",
+	"u",
+	"s",
+	"small",
+	"big",
+	"q",
+	"cite",
+	"label",
+	"sub",
+	"sup",
+	"pre",
+	"abbr",
+	"code",
+	"mark",
+	"font",
+]);
+const TABLE_PARENTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+
+/**
+ * Puts an inline translation where the markup allows it: after its
+ * paragraph as a sibling of the right kind (<li> in a list, <dd> in a
+ * definition list, <span> where only inline content may go, <p> elsewhere),
+ * or, for a table cell or caption, inside it at the end, marked
+ * bitextual-inline-in. `create` makes the element, given its tag.
+ */
+function placeInlineTranslation(
+	source: XmlElement,
+	create: (tag: string) => XmlElement,
+): void {
+	const parent = source.parentNode;
 	if (parent == null) {
 		return;
 	}
-	const translationElement = buildInlineTranslationElement(
-		document,
-		sourceElement,
-		targetLang,
-		translation,
-		breaks,
-	);
-	if (machineTranslation) {
-		translationElement.setAttribute(
+	const sourceTag = source.tagName.toLowerCase();
+	const parentTag =
+		parent.nodeType === 1 ? (parent as XmlElement).tagName.toLowerCase() : "";
+	if (
+		sourceTag === "td" ||
+		sourceTag === "th" ||
+		sourceTag === "caption" ||
+		TABLE_PARENTS.has(parentTag)
+	) {
+		const element = create("span");
+		element.setAttribute(
 			"class",
-			"bitextual-inline-translation bitextual-machine-translation",
+			`${element.getAttribute("class") ?? ""} bitextual-inline-in`.trim(),
 		);
+		source.appendChild(element);
+		return;
 	}
-	if (sourceElement.nextSibling != null) {
-		parent.insertBefore(translationElement, sourceElement.nextSibling);
+	const tag =
+		PHRASING_PARENTS.has(parentTag) || sourceTag === "span"
+			? "span"
+			: parentTag === "ol" || parentTag === "ul"
+				? "li"
+				: parentTag === "dl"
+					? "dd"
+					: "p";
+	const element = create(tag);
+	if (source.nextSibling != null) {
+		parent.insertBefore(element, source.nextSibling);
 	} else {
-		parent.appendChild(translationElement);
+		parent.appendChild(element);
 	}
 }
 
 function buildInlineTranslationElement(
 	document: XmlDocument,
-	sourceElement: XmlElement,
+	tagName: string,
 	targetLang: string,
 	translation: string,
 	breaks: ParagraphBreaks,
 ): XmlElement {
-	const parentTag =
-		sourceElement.parentNode != null && "tagName" in sourceElement.parentNode
-			? (sourceElement.parentNode as XmlElement).tagName.toLowerCase()
-			: "";
-	const tagName =
-		parentTag === "ol" || parentTag === "ul"
-			? "li"
-			: parentTag === "dl"
-				? "dd"
-				: "p";
 	const element = document.createElementNS(XHTML_NS, tagName);
 	element.setAttribute("class", "bitextual-inline-translation");
 	element.setAttribute("lang", targetLang);
@@ -1422,7 +1503,9 @@ function ensureInjectedStyle(
 				".bitextual-translation-note p { margin: 0 0 0.3em; font-size: inherit; }" +
 				".bitextual-backlink { text-decoration: none; font-size: 0.9em; }"
 			: ".bitextual-inline-translation { margin: 0.15em 0 0.75em 1.1em; padding: 0; text-indent: 0 !important; font-size: 0.9em; line-height: 1.25; color: #444; }" +
-				".bitextual-inline-content { display: inline; font-style: italic; }";
+				".bitextual-inline-content { display: inline; font-style: italic; }" +
+				"span.bitextual-inline-translation { display: block; }" +
+				".bitextual-inline-in { margin-left: 0; }";
 	style.appendChild(document.createTextNode(css));
 	head.appendChild(style);
 }
@@ -1734,18 +1817,30 @@ async function updatePackageForNoteDocuments(
 			.map((item) => item.getAttribute("href"))
 			.filter((href): href is string => href != null),
 	);
-	for (const [index, noteDocument] of noteDocuments.entries()) {
+	// ids not taken: a book given more notes later (its gaps filled) has
+	// some already
+	const ids = new Set(
+		Array.from(document.getElementsByTagName("*")).map((element) =>
+			element.getAttribute("id"),
+		),
+	);
+	let n = 0;
+	for (const noteDocument of noteDocuments) {
 		const href = encodedRelativeHref(rootPath, noteDocument.notePath);
 		if (existingHrefs.has(href)) {
 			continue;
 		}
+		do {
+			n += 1;
+		} while (ids.has(`bitextual-notes-${n}`));
+		const id = `bitextual-notes-${n}`;
 		const item = document.createElement("item");
-		item.setAttribute("id", `bitextual-notes-${index + 1}`);
+		item.setAttribute("id", id);
 		item.setAttribute("href", href);
 		item.setAttribute("media-type", "application/xhtml+xml");
 		manifest.appendChild(item);
 		const itemref = document.createElement("itemref");
-		itemref.setAttribute("idref", `bitextual-notes-${index + 1}`);
+		itemref.setAttribute("idref", id);
 		itemref.setAttribute("linear", "no");
 		spine.appendChild(itemref);
 		existingHrefs.add(href);

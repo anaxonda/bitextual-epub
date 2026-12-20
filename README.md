@@ -331,12 +331,32 @@ the browser's own storage on that device: nothing is uploaded. From there you ca
   with the paragraph-break style of your choice, or the **original EPUB** exactly as
   it was uploaded (for a book made on the page, the book you chose). Each book is
   kept once, as its footnote EPUB, and the others are made from it when asked for.
+- **Send / Share…** it (next to *Download*, here and on a book just made): see
+  [below](#send-to-kindle-kobo-or-another-reader).
 - **Download all** as one `.zip`, originals included, as a backup or to move the
   library to another device, where *Open a file* brings it in.
 
 Keeping books is a setting (*Keep my books in this browser*). Turning it off
 deletes the saved books and the saved translation batches from the browser;
 then nothing is stored, and opening a file just reads it.
+
+### Send to Kindle, Kobo or another reader
+
+*Send / Share…* hands the book (the footnote EPUB, or whichever format is
+chosen) to the device's own share menu. On a phone, share it to **Mail** and
+send it to your Kindle's @kindle.com address; Amazon converts the EPUB. The
+first time, add the address you send from to the approved list on Amazon
+(*Manage Your Content and Devices → Preferences → Personal Document Settings*,
+where your @kindle.com address is listed too). The Kindle app may be in the
+share menu as well. Where the browser can't share files (Android Chrome won't
+share an EPUB; Firefox shares no files; most desktop browsers), the book is
+downloaded and a short how-to opens: on a computer, drop it on Amazon's
+[Send to Kindle](https://www.amazon.com/sendtokindle) page or use its app
+(email takes up to 50 MB, these up to 200 MB). For Kobo, copy it over USB or
+use Dropbox or Google Drive linked on the Kobo; in KOReader, turn on
+*Settings → Links → Show footnotes in popup*. If the ↔ notes don't work well on
+a Kindle, send the inline EPUB. Nothing goes through a server: the file goes
+from the page to your own apps.
 
 **Install it as an app.** The site can be added to the Home Screen (iPhone,
 iPad, Android) or installed from the address bar (Chrome, Edge). Once visited,
@@ -434,6 +454,16 @@ BITEXTUAL_ENABLE_EPUB_SPLIT=1 node packages/cli/main.ts --epub "source.epub" "tr
 
 Use the split mode only for testing stability with large books. The default
 remains non-split.
+
+The books written are EPUB 3, checked with the official
+[EPUBCheck](https://github.com/w3c/epubcheck): an EPUB 2 book (common among
+older and Calibre-made books) is made into an EPUB 3 one, so the notes' markup
+(`<aside epub:type="footnote">`, `role`) is valid in it: its package becomes
+3.0, a navigation document is made from its NCX (which stays, for older
+readers), and its pages get the HTML doctype, with named entities such as
+`&nbsp;` written out. In the inline EPUB, a table cell's translation goes inside
+the cell, and a line's beside it as a `<span>`, where a paragraph isn't allowed.
+Errors in the source book's own markup are left as they are.
 
 ## KOReader plugin (experimental)
 
