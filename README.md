@@ -116,7 +116,9 @@ node packages/cli/main.ts --translate "book.epub" --to English \
   passages just before each request as context, and a `--glossary` becomes a DeepL
   glossary, but it has no story summary and learns no terms, so names and forms of
   address can drift more over a long book. It is billed by character (the run
-  reports how many); a language model by token.
+  reports how many); a language model by token. DeepL support is tested against a
+  stand-in server built from DeepL's API documentation, not yet against DeepL
+  itself.
 - **Consistency across the book:** each request carries a short summary of the story
   so far, the names and terms already settled, and the passages just before, with
   their translations. The model updates the summary and terms as it goes, so names,
@@ -165,15 +167,27 @@ as a reading aid, and prefer a published translation when there is one.
 The EPUB and sidecar modes run an alignment planner before paragraph alignment:
 
 1. Match likely corresponding sections by chapter anchors, exact durable titles,
-   or cautious spine order when the section counts are the same.
+   or cautious spine order when the section counts are the same. Chapter headings
+   are recognised as bare numerals ("XXIII", "12") or with a word for "chapter" in
+   English, French, Spanish, German, Italian, Dutch, Czech, Polish, Russian or
+   Finnish, also with the title on the same line ("CHAPITRE VII. Comment…").
+   A Project Gutenberg licence is cut off first.
 2. Split packed EPUB spine files at chapter headings before matching.
 3. When converted source EPUBs have missing chapter headings, align the combined
    source span against the corresponding target chapter range.
-4. Align paragraphs only inside matched sections.
+4. Align paragraphs only inside matched sections. When the editions paragraph very
+   differently (one runs a dialogue together, the other gives each speech its own
+   paragraph), hunalign refuses the pair; it is then aligned sentence by sentence
+   and mapped back to paragraphs, with a split by length as the last resort.
 5. Skip translations for unmatched sections rather than inserting a likely wrong
    translation.
 6. Fall back to full-book global alignment only when no reliable section plan can
    be made.
+
+Known weak spot: paragraphs that only one edition has, in the middle of a chapter
+(an annotated edition's notes, a variant passage), can shift the next few
+translations by a paragraph. On the Gutenberg *Candide*, whose French edition has
+both, about 82% of paragraphs got the right translation.
 
 These modes print a JSON alignment report to stderr, while the generated EPUB or
 sidecar still goes to stdout. Redirect stdout as usual:
