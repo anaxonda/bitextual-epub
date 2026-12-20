@@ -15,6 +15,7 @@ import {
 	saveFile,
 	withBookId,
 } from "./library.ts";
+import { initShare, type Prepared, wireShare } from "./share.ts";
 import {
 	type LibraryBook,
 	libraryDelete,
@@ -87,6 +88,7 @@ const els = {
 	resultBox: $("result-box"),
 	summary: $("summary"),
 	download: $<HTMLButtonElement>("download"),
+	share: $<HTMLButtonElement>("share"),
 	resultFormat: $<HTMLSelectElement>("result-format"),
 	resultBreaks: $<HTMLSelectElement>("result-breaks"),
 	resultHint: $("result-hint"),
@@ -114,7 +116,14 @@ const state = {
 	into: undefined as LibraryBook | undefined,
 	/** The book just made: its footnote EPUB, every format is made from it. */
 	result: undefined as
-		| { master: Uint8Array; name: string; title: string; id?: string }
+		| {
+				master: Uint8Array;
+				name: string;
+				title: string;
+				id?: string;
+				/** When it was made: a file made for sharing is for this one. */
+				made: number;
+		  }
 		| undefined,
 	original: undefined as { name: string; bytes: ArrayBuffer } | undefined,
 	translation: undefined as { name: string; bytes: ArrayBuffer } | undefined,
@@ -940,6 +949,7 @@ async function showResult(
 	const master = reply.master ?? reply.file;
 	state.result = {
 		master,
+		made: performance.now(),
 		name: reply.name,
 		title: state.into?.title ?? reply.info?.title ?? "",
 	};
@@ -1022,22 +1032,23 @@ function undoButton(onClick: () => Promise<void>): HTMLButtonElement {
 }
 
 /** The book just made, in the format chosen. */
-async function downloadResult() {
+async function makeResultFile(): Promise<Prepared | undefined> {
 	const result = state.result;
 	if (!result || state.busy) {
-		return;
+		return undefined;
 	}
 	const output = els.resultFormat.value as Output;
 	const breaks = els.resultBreaks.value as ParagraphBreaks;
+	const title = result.title || result.name.replace(/\.epub$/u, "");
 	if (output === "footnotes" && breaks === "lines") {
-		saveFile(
-			new Blob([result.master.slice()], { type: "application/epub+zip" }),
-			result.name,
-		);
-		return;
+		return {
+			blob: new Blob([result.master.slice()], {
+				type: "application/epub+zip",
+			}),
+			name: result.name,
+			title,
+		};
 	}
-	els.download.disabled = true;
-	els.download.textContent = "Preparing…";
 	const book = result.master.slice().buffer;
 	const reply = await ask(
 		{
@@ -1046,26 +1057,40 @@ async function downloadResult() {
 			layout: "footnotes",
 			output,
 			paragraphBreaks: breaks,
-			title: result.title || result.name.replace(/\.epub$/u, ""),
+			title,
 		},
 		[book],
 	);
-	els.download.disabled = false;
-	els.download.textContent = "Download";
 	if (reply.type !== "done") {
 		showError(
 			reply.type === "error" ? reply.message : "Couldn't make the file.",
 		);
-		return;
+		return undefined;
 	}
 	const file =
 		output === "reader" && reply.reader && result.id
 			? new TextEncoder().encode(withBookId(reply.reader, result.id))
 			: reply.file;
-	saveFile(
-		new Blob([file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
-		reply.name,
-	);
+	return {
+		blob: new Blob([file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
+		name: reply.name,
+		title,
+	};
+}
+
+async function downloadResult() {
+	if (!state.result || state.busy) {
+		return;
+	}
+	els.download.disabled = true;
+	els.download.textContent = "Preparing…";
+	const prepared = await makeResultFile().finally(() => {
+		els.download.disabled = false;
+		els.download.textContent = "Download";
+	});
+	if (prepared) {
+		saveFile(prepared.blob, prepared.name);
+	}
 }
 
 // ------------------------------------------------------------------ adding a translation to a kept book
@@ -1148,6 +1173,12 @@ function short(title: string): string {
 onAddTranslation((book) => void enterInto(book));
 els.intoCancel.addEventListener("click", leaveInto);
 els.download.addEventListener("click", () => void downloadResult());
+wireShare(
+	els.share,
+	() =>
+		`${state.result?.made} ${els.resultFormat.value} ${els.resultBreaks.value}`,
+	makeResultFile,
+);
 
 function showError(message: string) {
 	els.error.textContent = message;
@@ -1199,6 +1230,7 @@ update();
 renderKey();
 void finishConnect();
 initLibrary();
+initShare(saveFile);
 registerServiceWorker();
 
 // Installable, and works offline once visited. A new version waits until

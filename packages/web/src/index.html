@@ -184,12 +184,17 @@
 			<option value="slash">Breaks: shown as /</option>
 			<option value="none">Breaks: run together</option>
 		</select>
-		<button type="button" class="secondary" id="download">Download</button>
+		<span class="send-buttons">
+			<button type="button" class="secondary" id="download">Download</button>
+			<button type="button" class="secondary" id="share">Send / Share…</button>
+		</span>
 	</div>
 	<p class="hint" id="result-hint"></p>
+	<p class="hint"><button type="button" class="link send-how">How to send it to a Kindle, Kobo or another reader</button></p>
 	<details>
 		<summary>Getting it onto your e-reader</summary>
 		<p><b>Footnote EPUB:</b> tap ↔ after a paragraph to see its translation. <b>Inline EPUB:</b> each paragraph is followed by its translation. You can download it again in any format from My books.</p>
+		<p><b>Kindle:</b> use <i>Send / Share…</i> to email it to your Kindle; <button type="button" class="link send-how">here's how</button>.</p>
 		<p><b>Kobo:</b> connect it by USB and copy the EPUB anywhere onto it. Tap ↔ after a paragraph to see its translation.</p>
 		<p><b>KOReader:</b> copy it over as for any book. To show one translation at a time at the bottom of the screen, turn on <i>Settings → Links → Show footnotes in popup</i>; to print all of a page's translations at its foot, use <i>Style tweaks → In-page footnotes</i>.</p>
 		<p><b>Web reader:</b> open the HTML file in any browser, on a phone too. It works offline.</p>
@@ -201,6 +206,31 @@
 	<p>Your books and key stay in your browser; text goes only to the translation provider you choose. No tracking.</p>
 	<p>Based on <a href="https://github.com/wydengyre/bitextual">bitextual</a> by Wyden and Gyre · <a href="https://github.com/anaxonda/bitextual-epub">Source and command-line tool</a></p>
 </footer>
+
+<dialog id="send-help" aria-labelledby="send-help-title">
+	<h2 id="send-help-title">Send it to your e-reader</h2>
+	<p id="send-downloaded" class="send-note" hidden>Downloaded <strong id="send-file"></strong>. This browser can't hand files to other apps, so send it from your downloads.</p>
+	<p id="send-big" class="send-note" hidden>This file is over 50 MB, the most Amazon takes by email. Use Amazon's Send to Kindle page or app instead.</p>
+	<h3>Kindle</h3>
+	<ul>
+		<li>Share it to <b>Mail</b> and send it to your Kindle's own address, which ends in <b>@kindle.com</b>. Amazon converts the EPUB, and the book arrives in a few minutes.</li>
+		<li><b>The first time:</b> on Amazon, open <i>Manage Your Content and Devices → Preferences → Personal Document Settings</i>. Add the address you send from to the <i>Approved Personal Document E-mail List</i>. Your Kindle's @kindle.com address is on the same page.</li>
+		<li>On a phone, the <b>Kindle app</b> may be in the share menu too: choose it to send the book straight to your library.</li>
+		<li>On a computer, drop the file on <a href="https://www.amazon.com/sendtokindle" target="_blank" rel="noopener">Amazon's Send to Kindle page</a>, or use its Send to Kindle app. Both take files up to 200 MB.</li>
+		<li>If the ↔ notes don't work well on your Kindle, send the <b>Inline EPUB</b> instead.</li>
+	</ul>
+	<h3>Kobo and KOReader</h3>
+	<ul>
+		<li>Copy it over USB, or put it in Dropbox or Google Drive once you've linked them on the Kobo (in its Rakuten Kobo folder there).</li>
+		<li>In KOReader, to see each translation in a popup when you tap ↔, turn on <i>Settings → Links → Show footnotes in popup</i>.</li>
+	</ul>
+	<h3>Other reader apps</h3>
+	<ul>
+		<li>Apple Books, Google Play Books, Moon+ Reader and others: share it to the app, or open the downloaded file with it.</li>
+	</ul>
+	<p class="hint">Nothing is uploaded by this site: the file goes from this page to your own apps.</p>
+	<form method="dialog" class="send-actions"><button class="secondary" autofocus>Done</button></form>
+</dialog>
 
 <div id="update" class="update" hidden role="status">A new version of this site is ready. <button type="button" class="link" id="update-reload">Reload</button></div>
 

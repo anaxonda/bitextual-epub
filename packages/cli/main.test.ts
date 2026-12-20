@@ -7,10 +7,10 @@ import { fixturePath } from "@bitextual/test/util.ts";
 import JSZip from "jszip";
 import { go, goTranslate } from "./main.ts";
 
-test("main", { timeout: 120_000 }, async (t) => {
+test("main", { timeout: 240_000 }, async (t) => {
 	await t.test("html", { timeout: 60_000 }, testMainHtml);
 	await t.test("epub", { timeout: 60_000 }, testMainEpub);
-	await t.test("inline epub", { timeout: 30_000 }, testMainInlineEpub);
+	await t.test("inline epub", { timeout: 60_000 }, testMainInlineEpub);
 	await t.test("repair epub", { timeout: 30_000 }, testMainRepairEpub);
 	await t.test("sidecar", { timeout: 30_000 }, testMainSidecar);
 });

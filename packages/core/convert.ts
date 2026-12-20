@@ -15,7 +15,11 @@ import {
 	type Node as XmlNode,
 } from "@xmldom/xmldom";
 import JSZip from "jszip";
-import type { ParagraphBreaks } from "./bilingual-epub.ts";
+import {
+	type ParagraphBreaks,
+	placeInlineTranslation,
+} from "./bilingual-epub.ts";
+import { upgradeToEpub3 } from "./epub3.ts";
 import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
 
 export {
@@ -169,6 +173,8 @@ async function withParagraphBreaks(
 			zip.file(name, text.replace(BREAK_SPAN, replacement));
 		}
 	}
+	// a book made before books were EPUB 3
+	await upgradeToEpub3(zip, await rootPath(zip));
 	return generate(zip);
 }
 
@@ -221,16 +227,9 @@ async function footnotesToInline(bytes: Uint8Array): Promise<Uint8Array> {
 			if (translation == null) {
 				continue;
 			}
-			const inline = inlineElement(document, paragraph, translation, aside);
-			const parent = paragraph.parentNode;
-			if (parent == null) {
-				continue;
-			}
-			if (paragraph.nextSibling != null) {
-				parent.insertBefore(inline, paragraph.nextSibling);
-			} else {
-				parent.appendChild(inline);
-			}
+			placeInlineTranslation(paragraph, (tag) =>
+				inlineElement(document, tag, translation, aside),
+			);
 			if (file === name) {
 				aside.parentNode?.removeChild(aside);
 			}
@@ -264,6 +263,8 @@ async function footnotesToInline(bytes: Uint8Array): Promise<Uint8Array> {
 			zip.remove(name);
 		}
 	}
+	// a book made before books were EPUB 3
+	await upgradeToEpub3(zip, await rootPath(zip));
 	return generate(zip);
 }
 
@@ -290,13 +291,16 @@ async function inlineToFootnotes(bytes: Uint8Array): Promise<Uint8Array> {
 		const noteFile = notePath.split("/").pop() ?? notePath;
 		const sourceFile = name.split("/").pop() ?? name;
 		const asides: string[] = [];
-		const inlines = ["p", "li", "dd"].flatMap((tag) =>
+		const inlines = ["p", "li", "dd", "span"].flatMap((tag) =>
 			Array.from(document.getElementsByTagName(tag)).filter((element) =>
 				hasClass(element, "bitextual-inline-translation"),
 			),
 		);
 		for (const inline of inlines) {
-			let source = inline.previousSibling;
+			// after its paragraph, or inside it at the end (a table cell)
+			let source: XmlNode | null = hasClass(inline, "bitextual-inline-in")
+				? inline.parentNode
+				: inline.previousSibling;
 			while (source != null && source.nodeType !== 1) {
 				source = source.previousSibling;
 			}
@@ -373,6 +377,8 @@ async function inlineToFootnotes(bytes: Uint8Array): Promise<Uint8Array> {
 		}
 		zip.file(opfPath, serialize(opf, opfText));
 	}
+	// a book made before books were EPUB 3
+	await upgradeToEpub3(zip, await rootPath(zip));
 	return generate(zip);
 }
 
@@ -386,20 +392,10 @@ const FOOTNOTE_CSS =
 
 function inlineElement(
 	document: XmlDocument,
-	paragraph: XmlElement,
+	tag: string,
 	translation: XmlElement,
 	aside: XmlElement,
 ): XmlElement {
-	const parentTag =
-		paragraph.parentNode != null && "tagName" in paragraph.parentNode
-			? (paragraph.parentNode as XmlElement).tagName.toLowerCase()
-			: "";
-	const tag =
-		parentTag === "ol" || parentTag === "ul"
-			? "li"
-			: parentTag === "dl"
-				? "dd"
-				: "p";
 	const element = document.createElementNS(XHTML_NS, tag);
 	element.setAttribute(
 		"class",
@@ -436,7 +432,9 @@ function removeReference(reference: XmlElement): void {
 
 const INLINE_CSS =
 	".bitextual-inline-translation { margin: 0.15em 0 0.75em 1.1em; padding: 0; text-indent: 0 !important; font-size: 0.9em; line-height: 1.25; color: #444; }" +
-	".bitextual-inline-content { display: inline; font-style: italic; }";
+	".bitextual-inline-content { display: inline; font-style: italic; }" +
+	"span.bitextual-inline-translation { display: block; }" +
+	".bitextual-inline-in { margin-left: 0; }";
 
 function swapStyle(document: XmlDocument): void {
 	for (const style of Array.from(document.getElementsByTagName("style"))) {

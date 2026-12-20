@@ -2,6 +2,7 @@ import type { Document, Element } from "@xmldom/xmldom";
 import { DOMParser, MIME_TYPE } from "@xmldom/xmldom";
 import { compile as compileHtmlConvert } from "html-to-text";
 import JSZip, { type JSZipObject } from "jszip";
+import { numericEntities } from "./epub3.ts";
 
 export { epubToText, epubSections, epubSpineDocuments };
 
@@ -297,7 +298,9 @@ async function* getSpineHtmls(
 			console.error(`file with at ${fullPath} not found.`);
 			continue;
 		}
-		const text = await file.async("text");
+		// named entities an XHTML DTD defines, as characters the XML parser
+		// knows without it
+		const text = numericEntities(await file.async("text"));
 		yield [fullPath, text] as const;
 	}
 }

@@ -877,8 +877,177 @@ test(
 				.length;
 		}
 		assert.ok(translations > 1000, `${translations} inline translations`);
+		// sending, where the browser can't share files: downloaded, with the how-to
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, "canShare", {
+				value: () => false,
+				configurable: true,
+			});
+		});
+		await page.selectOption("#result-format", "footnotes");
+		const [sent] = await Promise.all([
+			page.waitForEvent("download"),
+			page.click("#share"),
+		]);
+		assert.match(sent.suggestedFilename(), /\.epub$/);
+		await page.waitForSelector("#send-help[open]");
+		assert.equal(await page.isVisible("#send-downloaded"), true);
+		assert.equal(
+			await page.textContent("#send-file"),
+			sent.suggestedFilename(),
+		);
+		await page.click("#send-help button:has-text('Done')");
+		await page.waitForFunction(
+			() => !(document.getElementById("send-help") as HTMLDialogElement).open,
+		);
 		await page.click("#open-reader");
 		await frame.locator(".pair .tgt:not(.none)").first().waitFor();
+		assert.deepEqual(problems, []);
+	},
+);
+
+test(
+	"Send / Share…: the system's share menu, or a download and the how-to",
+	{ skip: !chrome && "no Chromium", timeout: 300_000 },
+	async () => {
+		const { createTranslatedEpub } = await import(
+			"@bitextual/core/bilingual-epub.ts"
+		);
+		const { readBookForTranslation } = await import("@bitextual/core/book.ts");
+		const book = await readBookForTranslation(
+			await readFile(fixturePath("bovary.french.epub")),
+		);
+		const epub = await createTranslatedEpub(
+			book.bytes.slice(0),
+			book.spine,
+			book.units,
+			book.units.map((_, i) => (i % 2 ? `EN ${i}.` : "")),
+			"en",
+			"footnotes",
+		);
+		const { page, problems } = await openPage();
+		// a browser that shares files: what it's handed is recorded
+		await page.evaluate(() => {
+			const shared: Array<{ title?: string; files: unknown[] }> = [];
+			Object.assign(window, { shared });
+			Object.defineProperty(navigator, "canShare", {
+				value: (data: { files?: File[] }) => (data.files?.length ?? 0) > 0,
+				configurable: true,
+			});
+			Object.defineProperty(navigator, "share", {
+				value: async (data: { title?: string; files?: File[] }) => {
+					shared.push({
+						...(data.title ? { title: data.title } : {}),
+						files: (data.files ?? []).map((file) => ({
+							name: file.name,
+							type: file.type,
+							size: file.size,
+							isFile: file instanceof File,
+						})),
+					});
+				},
+				configurable: true,
+			});
+		});
+		await page.setInputFiles("#lib-open", {
+			name: "bovary.epub",
+			mimeType: "application/epub+zip",
+			buffer: Buffer.from(epub),
+		});
+		await page.waitForSelector("#lib-list .book");
+		await page.click("#lib-list .book button:has-text('Download / Send')");
+		await page.click(
+			"#lib-list .book-download button:has-text('Send / Share')",
+		);
+		await page.waitForFunction(
+			() => (window as unknown as { shared: unknown[] }).shared.length === 1,
+		);
+		const [shared] = (await page.evaluate(
+			() => (window as unknown as { shared: unknown[] }).shared,
+		)) as Array<{
+			title: string;
+			files: Array<{
+				name: string;
+				type: string;
+				size: number;
+				isFile: boolean;
+			}>;
+		}>;
+		assert.equal(shared?.files.length, 1);
+		const file = shared?.files[0];
+		assert.match(file?.name ?? "", /^Madame-Bovary.*\.epub$/);
+		assert.equal(file?.type, "application/epub+zip");
+		assert.equal(file?.isFile, true);
+		assert.ok((file?.size ?? 0) > 100_000);
+		assert.match(shared?.title ?? "", /Bovary/);
+		assert.equal(await page.isVisible("#send-help"), false);
+
+		// the inline EPUB, when chosen
+		await page.selectOption("#lib-list .book-download select", "inline");
+		await page.click(
+			"#lib-list .book-download button:has-text('Send / Share')",
+		);
+		await page.waitForFunction(
+			() => (window as unknown as { shared: unknown[] }).shared.length === 2,
+		);
+		assert.match(
+			await page.evaluate(
+				() =>
+					(
+						window as unknown as {
+							shared: Array<{ files: Array<{ name: string }> }>;
+						}
+					).shared[1]?.files[0]?.name ?? "",
+			),
+			/\.inline\.epub$/,
+		);
+
+		// cancelled in the share menu: nothing more happens
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, "share", {
+				value: async () => {
+					throw new DOMException("cancelled", "AbortError");
+				},
+				configurable: true,
+			});
+		});
+		await page.click(
+			"#lib-list .book-download button:has-text('Send / Share')",
+		);
+		await page.waitForFunction(() => {
+			const button = document.querySelector<HTMLButtonElement>(
+				"#lib-list .book-download button:last-child",
+			);
+			return (
+				button && !button.disabled && button.textContent === "Send / Share…"
+			);
+		});
+		await page.waitForTimeout(200);
+		assert.equal(await page.isVisible("#send-help"), false);
+
+		// a browser that can't share files: downloaded, and the how-to shown
+		await page.evaluate(() => {
+			Object.defineProperty(navigator, "canShare", {
+				value: () => false,
+				configurable: true,
+			});
+		});
+		await page.selectOption("#lib-list .book-download select", "footnotes");
+		const [download] = await Promise.all([
+			page.waitForEvent("download"),
+			page.click("#lib-list .book-download button:has-text('Send / Share')"),
+		]);
+		assert.match(download.suggestedFilename(), /\.epub$/);
+		await page.waitForSelector("#send-help[open]");
+		assert.match(
+			(await page.textContent("#send-help")) ?? "",
+			/@kindle\.com[\s\S]*Personal Document Settings[\s\S]*Nothing is uploaded/,
+		);
+		assert.equal(await page.isVisible("#send-big"), false);
+		await page.keyboard.press("Escape");
+		await page.waitForFunction(
+			() => !(document.getElementById("send-help") as HTMLDialogElement).open,
+		);
 		assert.deepEqual(problems, []);
 	},
 );
