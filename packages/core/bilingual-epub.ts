@@ -217,8 +217,9 @@ function textWithLineBreaks(element: XmlElement): string {
 			child != null;
 			child = child.nextSibling
 		) {
-			if (child.nodeType === 3) {
-				text += child.nodeValue ?? "";
+			if (child.nodeType === 3 || child.nodeType === 4) {
+				// a line break in the source text is only a space; <br> is a line
+				text += (child.nodeValue ?? "").replace(/\s+/g, " ");
 			} else if (child.nodeType === 1) {
 				if ((child as XmlElement).tagName.toLowerCase() === "br") {
 					text += "\n";

@@ -53,15 +53,61 @@ async function epubSpineDocuments(
 	return epub.spineContents();
 }
 
+const HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"];
 const htmlToText = compileHtmlConvert({
 	selectors: [
 		// don't include links in text
 		{ selector: "a", options: { ignoreHref: true } },
 		// don't include images in text
 		{ selector: "img", format: "skip" },
+		// keep headings as written, not in capitals
+		...HEADINGS.map((selector) => ({
+			selector,
+			options: { uppercase: false },
+		})),
+		{ selector: "table", options: { uppercaseHeaderCells: false } },
+		// a rule is decoration, not a line of dashes
+		{ selector: "hr", format: "skip" },
+		// the book's own footnotes are not part of the running text
+		...[
+			".footnote",
+			".footnotes",
+			".endnote",
+			".endnotes",
+			"[epub\\:type~=footnote]",
+			"[epub\\:type~=footnotes]",
+			"[epub\\:type~=endnote]",
+			"[epub\\:type~=endnotes]",
+			"[epub\\:type~=rearnote]",
+			"[role=doc-footnote]",
+			"[role=doc-endnote]",
+			"[role=doc-endnotes]",
+		].map((selector) => ({ selector, format: "skip" })),
 	],
 	wordwrap: false,
 });
+
+/**
+ * A link whose whole text is a footnote marker such as [1], (2), 3 or *,
+ * pointing inside the book: the marker, not the word it follows, so it is
+ * left out of the text. Also dropped when it carries a noteref role.
+ */
+const NOTE_MARKER_LINK = /<a\b([^>]*)>((?:(?!<\/a>)[\s\S]){0,200})<\/a>/gi;
+
+function withoutNoteMarkers(html: string): string {
+	return html.replace(
+		NOTE_MARKER_LINK,
+		(whole, attributes: string, inner: string) => {
+			const text = inner.replace(/<[^>]*>/g, "").trim();
+			const isNoteRef =
+				/(epub:type|role)="[^"]*\b(noteref|doc-noteref)\b/i.test(attributes);
+			const internal = /href="[^"]*#[^"]*"/i.test(attributes);
+			const marker =
+				/^(\[\s*\d{1,3}\s*\]|\(\d{1,3}\)|\d{1,3}|\*{1,3}|†|‡)$/.test(text);
+			return isNoteRef || (internal && marker) ? "" : whole;
+		},
+	);
+}
 
 class Epub {
 	#files: { [p: string]: JSZip.JSZipObject };
@@ -106,7 +152,9 @@ class Epub {
 		const sections: EpubSpineDocument[] = [];
 		let sectionIndex = 1;
 		for await (const [path, html] of this.spineDocuments()) {
-			const text = normalizeSectionText(htmlToText(expandSelfClosing(html)));
+			const text = normalizeSectionText(
+				htmlToText(withoutNoteMarkers(expandSelfClosing(html))),
+			);
 			if (!isMeaningfulSectionText(text)) {
 				continue;
 			}

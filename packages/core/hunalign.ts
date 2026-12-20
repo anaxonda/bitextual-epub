@@ -81,6 +81,11 @@ function* pairwise<T>(iterable: T[]): Generator<[T, T]> {
 
 // https://stackoverflow.com/a/26900132
 const wordPattern = /[^[A-Za-zÀ-ÖØ-öø-ÿа-я0-9_]+/;
+/**
+ * Words joined by spaces, in lower case: headings in capitals then match
+ * the same words written normally in the other edition, and the
+ * dictionaries, which are in lower case, match words starting a sentence.
+ */
 function tokenizeWords(text: string): string {
-	return text.split(wordPattern).join(" ").trim();
+	return text.toLowerCase().split(wordPattern).join(" ").trim();
 }

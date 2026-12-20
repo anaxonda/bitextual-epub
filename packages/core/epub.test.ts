@@ -72,13 +72,13 @@ test("an empty <pre/> does not keep later line breaks", async () => {
 	);
 	zip.file(
 		"a.xhtml",
-		`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head><body><pre/><p>Candide walked\na long while<br/>without knowing where.</p></body></html>`,
+		`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head><body><pre/><h2>Chapter Two</h2><hr/><p>Candide walked\na long while<br/>without knowing where.</p></body></html>`,
 	);
 	const [section] = await epubSections(
 		await zip.generateAsync({ type: "arraybuffer" }),
 	);
 	assert.equal(
 		section?.text,
-		"Candide walked a long while\nwithout knowing where.",
+		"Chapter Two\nCandide walked a long while\nwithout knowing where.",
 	);
 });
