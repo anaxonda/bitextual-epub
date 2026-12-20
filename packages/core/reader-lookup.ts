@@ -123,12 +123,15 @@ window.bitextualLookup={wiktionary:wiktionary};
 // from about 2.4 s to 0.5 s, with answers as good. A model that insists on
 // reasoning gets the request again without the setting.
 var noReasoning={};
+// A failed fetch says only "NetworkError…"; say what couldn't be reached.
+function unreachable(){return cfg.provider==="local"?"Couldn’t reach your local model at "+cfg.base+". Is it running, and does it allow requests from this page?":"Couldn’t reach "+(cfg.provider==="openai"?"OpenAI":"OpenRouter")+". Check your connection (or an ad or script blocker), then try again."}
 function stream(messages,maxTokens,onText){
  var key=keyFor(cfg.provider),headers={"Content-Type":"application/json"};if(cfg.provider!=="local")headers.Authorization="Bearer "+key;
  if(cfg.provider==="openrouter")headers["X-Title"]="bitextual-epub reader";
  var body={model:modelName(),messages:messages,stream:true,max_tokens:maxTokens,temperature:0.2},id=cfg.provider+":"+modelName();
  if(noReasoning[id]!==false){if(cfg.provider==="openrouter")body.reasoning={enabled:false};else if(cfg.provider==="openai")body.reasoning_effort="none"}
  return fetch(endpoint(),{method:"POST",headers:headers,body:JSON.stringify(body)})
+ .catch(function(){throw new Error(unreachable())})
  .then(function(res){if(!res.ok&&res.status===400&&(body.reasoning||body.reasoning_effort))return res.clone().text().then(function(t){if(/reason/i.test(t)){noReasoning[id]=false;return stream(messages,maxTokens,onText).then(function(x){return {done:x}})}return res});return res})
  .then(function(res){if(res&&res.done!==undefined)return res.done;if(!res.ok)return res.text().then(function(t){var m="";try{m=JSON.parse(t).error.message}catch(e){m=t.slice(0,160)}
    throw new Error(res.status===401?"The API key was refused.":res.status===402?"The API key is out of credit.":m||("HTTP "+res.status))});
@@ -151,7 +154,7 @@ function google(text){var k="g:"+TL+":"+text,c=cached(k);if(c!==undefined)return
   .then(function(j){var t=((j&&j[0])||[]).map(function(x){return x&&x[0]||""}).join("").trim();if(!t)throw new Error("no translation");keep(k,t);return t})})}
 function googleInto(ai,text,rect){ai.textContent="";ai.appendChild(el("div","lbl","Google Translate"));var tr=el("div",null,"…");ai.appendChild(tr);
  var more=el("button","link","Set a model in ⚙ to have passages explained too");more.onclick=function(){openSettings()};
- google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect)}).catch(function(){tr.className="err";tr.textContent="Couldn’t reach Google Translate. Try again in a moment.";place(rect)})}
+ google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect)}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙.";ai.appendChild(more);place(rect)})}
 
 // ---- the popup
 var lk=null,lkFor=null,hideTimer=null;
