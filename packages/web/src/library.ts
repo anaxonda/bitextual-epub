@@ -109,12 +109,6 @@ async function saveBook(
 		);
 		return undefined;
 	}
-	if (!askedToPersist) {
-		askedToPersist = true;
-		// Asks the browser not to clear the library to free space. Chrome,
-		// Edge and Firefox may grant it; Safari decides by itself.
-		void navigator.storage?.persist?.().catch(() => false);
-	}
 	await render();
 	return id;
 }
@@ -129,6 +123,23 @@ async function render() {
 	els.empty.hidden = !keep || books.length > 0;
 	els.exportAll.hidden = books.length === 0;
 	els.warning.hidden = !(keep && iosSafariTab());
+	if (books.length > 0) {
+		askToPersist();
+	}
+}
+
+// Asks the browser not to clear the library to free space, each time the
+// page opens with books in it (Safari wants it asked each time). Chrome,
+// Edge and Firefox may grant it; Safari decides by itself.
+function askToPersist() {
+	if (askedToPersist) {
+		return;
+	}
+	askedToPersist = true;
+	void navigator.storage
+		?.persisted?.()
+		.then((already) => already || navigator.storage.persist())
+		.catch(() => false);
 }
 
 function card(book: LibraryBook): HTMLLIElement {

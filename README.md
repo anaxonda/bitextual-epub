@@ -315,7 +315,10 @@ worker). It has been checked in the three browser engines, Chromium (Chrome,
 Edge, Android), Firefox and WebKit (Safari), at desktop and phone sizes: keeping
 and opening books, reading, definitions, downloads, offline use and turning
 storage off. Not yet checked on a real iPhone: how long a Home Screen app keeps
-its books, and Apple Books' footnote popups. The library belongs to one browser on one device; nothing syncs
+its books. WebKit
+[exempts Home Screen web apps](https://webkit.org/?p=14403) from Safari's
+seven-day limit on site storage, and the page asks the browser to keep the
+library each time it opens, but a downloaded copy is the safe backup. The library belongs to one browser on one device; nothing syncs
 between devices (use *Download all*). Browsers may clear a site's storage when
 space runs low, and Safari on iPhone and iPad does so after a few weeks without
 a visit unless the site is on the Home Screen, so keep a downloaded copy of
@@ -323,8 +326,11 @@ books you care about.
 
 **On iPhone and iPad**, a downloaded web reader `.html` opens in a preview
 that doesn't run its script; read it in My books instead. The footnote EPUB also
-opens in Apple Books, which should show each ↔ note as a popup (not yet checked
-on a device).
+opens in Apple Books. Its notes are written the way Apple's
+[Books Asset Guide](https://help.apple.com/itc/booksassetguide/en.lproj/itccf8ecf5c8.html)
+describes for popup footnotes (an `epub:type="noteref"` link to an
+`<aside epub:type="footnote">`), so Apple Books should show each ↔ note as a
+popup; this hasn't been seen on a device yet.
 
 Build and try it locally:
 
