@@ -277,7 +277,10 @@ as a reading aid, and prefer a published translation when there is one.
 
 [anaxonda.github.io/bitextual-epub](https://anaxonda.github.io/bitextual-epub/)
 runs the same code as the command line, entirely in the browser: choose the book,
-then a published translation or machine translation, then the output.
+then a published translation or machine translation, and make it. The book is
+saved to [My books](#my-books) (when keeping books is on) and can be read on the
+page at once; the format (footnote EPUB, inline EPUB or web reader) is chosen when
+you download it, as often as you like.
 
 <img alt="The website with a book chosen, machine translation selected and a chapter list with per-chapter costs" src="docs/website.png" width="560">
 
@@ -295,27 +298,41 @@ then a published translation or machine translation, then the output.
   closing the tab, unless you tick *Remember the key on this device*. It is sent
   only to the provider. The site loads nothing from other servers, and its
   Content-Security-Policy lets the page talk only to OpenRouter, OpenAI and your
-  own computer.
+  own computer (and, in the reader, Wiktionary and, if you turn it on, Google
+  Translate).
 - **Interrupted?** Finished requests are kept in the browser (IndexedDB). Choose
   the same book and settings again and it carries on where it stopped, at no cost
   for what was done.
-- **Results:** download the EPUB or the web reader, or read it right on the page.
+- **Results:** read it right on the page, or download it in the format you choose,
+  with the paragraph-break style you like. With keeping books off, nothing is
+  stored, and this is the only copy: download it before leaving.
+- **DRM:** an EPUB locked by DRM (Adobe, Apple, Readium LCP, Kobo) can't be read,
+  and the page says so. Obfuscated fonts, which DRM-free books use too, are fine.
 
 ### My books
 
-Books you make are kept in **My books** on the page, in the browser's own
-storage on that device: nothing is uploaded. From there you can:
+Books you make, and any EPUB you open, are kept in **My books** on the page, in
+the browser's own storage on that device: nothing is uploaded. From there you can:
 
+- **Open a file:** any DRM-free EPUB, bilingual or not, a web reader `.html` made
+  earlier (it gets today's reader script), or a library `.zip` from *Download all*.
+  A book with no translation reads at once, in one column.
 - **Read** a book full-screen in the web reader, with its contents, layouts,
   footnote popups, definitions and selection translations. The card shows where
-  you stopped ("XIII · 58%").
+  you stopped ("XIII · 58%"). In a book without a translation, a selected passage
+  is translated by your model if one is set in ⚙, or, once you ask for it, by
+  Google Translate's free service.
+- **Add translation** to a book: the form above is set up for it, with the book's
+  original as the book. Pair it with a published translation, or machine-translate
+  chosen chapters; for a book that already has a translation, the model fills what
+  it lacks (notes, passages, or everything left). The book is updated in place,
+  keeping its title and your place in it, and *Undo* puts it back.
 - **Download** it again in any format: footnote EPUB, inline EPUB or web reader,
-  with the paragraph-break style of your choice. Each book is kept once, as its
-  footnote EPUB, and the others are made from it when asked for.
-- **Open a file** made earlier or on another device: a bilingual EPUB (either
-  layout) or a web reader `.html`, which gets today's reader script.
-- **Download all** as one `.zip`, as a backup or to move the library to another
-  device, where *Open a file* brings it in.
+  with the paragraph-break style of your choice, or the **original EPUB** exactly as
+  it was uploaded (for a book made on the page, the book you chose). Each book is
+  kept once, as its footnote EPUB, and the others are made from it when asked for.
+- **Download all** as one `.zip`, originals included, as a backup or to move the
+  library to another device, where *Open a file* brings it in.
 
 Keeping books is a setting (*Keep my books in this browser*). Turning it off
 deletes the saved books and the saved translation batches from the browser;

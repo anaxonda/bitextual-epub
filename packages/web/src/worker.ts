@@ -15,7 +15,9 @@ import {
 	readBookForTranslation,
 } from "@bitextual/core/book.ts";
 import {
+	DRM_MESSAGE,
 	describeEpub,
+	drmProtection,
 	type EpubDescription,
 	footnotesToInline,
 	inlineToFootnotes,
@@ -40,11 +42,20 @@ import {
 import JSZip from "jszip";
 import { cacheGetAll, cachePut } from "./store.ts";
 
-export type { BookInfo, ChapterInfo, FromWorker, Output, ToWorker };
+export type { BookInfo, ChapterInfo, FromWorker, OpenedBook, Output, ToWorker };
 
 /** What the library keeps about a book besides the book itself. */
 type BookInfo = Omit<EpubDescription, "layout"> & {
-	layout: "footnotes" | "inline" | "reader";
+	/** "plain": any EPUB, without translations. */
+	layout: "plain" | "footnotes" | "inline" | "reader";
+};
+
+/** A book brought in, and the EPUB it came from when that differs. */
+type OpenedBook = {
+	book: Uint8Array;
+	info: BookInfo;
+	original?: "plain" | "bilingual";
+	originalBook?: Uint8Array;
 };
 
 type Output = "footnotes" | "inline" | "reader";
@@ -66,7 +77,6 @@ type ToWorker =
 			id: number;
 			original: ArrayBuffer;
 			translation: ArrayBuffer;
-			output: Output;
 			repair: boolean;
 			paragraphBreaks?: ParagraphBreaks;
 			/** Machine-translate what the published translation lacks. */
@@ -80,13 +90,22 @@ type ToWorker =
 			book: ArrayBuffer;
 			chapters: number[];
 			limit?: number;
-			output: Output;
 			targetLanguage: string;
 			llm: LlmConfig;
 			modelId: string;
 			noStorage?: boolean;
 	  }
-	/** A file chosen from the device: a bilingual EPUB or a web reader. */
+	/** A bilingual book's gaps machine-translated. */
+	| {
+			type: "fill";
+			id: number;
+			book: ArrayBuffer;
+			layout: "footnotes" | "inline";
+			title: string;
+			fill: { which: GapKind; llm: LlmConfig; modelId: string };
+			noStorage?: boolean;
+	  }
+	/** A file chosen from the device: any EPUB, a web reader or a library. */
 	| { type: "open"; id: number; bytes: ArrayBuffer; name: string }
 	/** A saved book in another format, or the web reader of it. */
 	| {
@@ -102,7 +121,7 @@ type ToWorker =
 	| {
 			type: "export";
 			id: number;
-			books: { info: BookInfo; book: Uint8Array }[];
+			books: { info: BookInfo; book: Uint8Array; original?: Uint8Array }[];
 	  };
 
 type FromWorker =
@@ -131,7 +150,7 @@ type FromWorker =
 			type: "opened";
 			id: number;
 			/** Each EPUB's bytes, or a web reader's HTML brought up to date. */
-			books: { book: Uint8Array; info: BookInfo }[];
+			books: OpenedBook[];
 	  }
 	| { type: "error"; id: number; message: string };
 
@@ -169,6 +188,8 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
 			await align(message);
 		} else if (message.type === "translate") {
 			await translate(message);
+		} else if (message.type === "fill") {
+			await fill(message);
 		} else if (message.type === "open") {
 			await openFile(message);
 		} else if (message.type === "export") {
@@ -185,12 +206,28 @@ self.addEventListener("message", async (event: MessageEvent<ToWorker>) => {
 	}
 });
 
-function readBook(bytes: ArrayBuffer): Promise<BookForTranslation> {
+async function readBook(bytes: ArrayBuffer): Promise<BookForTranslation> {
+	await refuseDrm(bytes);
 	return readBookForTranslation(bytes);
+}
+
+/** A DRM-protected EPUB can't be read: say so plainly. */
+async function refuseDrm(bytes: ArrayBuffer | Uint8Array): Promise<void> {
+	let zip: JSZip;
+	try {
+		zip = await JSZip.loadAsync(bytes);
+	} catch {
+		return; // not a zip: reading it says what's wrong
+	}
+	if (await drmProtection(zip)) {
+		throw new Error(DRM_MESSAGE);
+	}
 }
 
 async function align(message: Extract<ToWorker, { type: "align" }>) {
 	progress(message.id, "Reading both books");
+	await refuseDrm(message.original);
+	await refuseDrm(message.translation);
 	const books = await alignBooks(
 		new Uint8Array(message.original),
 		new Uint8Array(message.translation),
@@ -208,45 +245,74 @@ async function align(message: Extract<ToWorker, { type: "align" }>) {
 		books.dictionaryFound,
 		repaired.length,
 	);
-	if (!message.fill) {
-		await finish(message.id, message.output, epub, books.title, summary);
-		return;
+	const filled = message.fill
+		? await fillGaps(message.id, epub, message.fill, summary, message.noStorage)
+		: epub;
+	await finish(message.id, filled, books.title, summary);
+}
+
+async function fill(message: Extract<ToWorker, { type: "fill" }>) {
+	progress(message.id, "Reading the book");
+	let epub: Uint8Array = new Uint8Array(message.book);
+	if (message.layout === "inline") {
+		epub = await inlineToFootnotes(epub);
 	}
+	const summary: string[] = [];
+	const filled = await fillGaps(
+		message.id,
+		epub,
+		message.fill,
+		summary,
+		message.noStorage,
+	);
+	await finish(message.id, filled, message.title, summary);
+}
+
+/**
+ * Machine-translates what a footnote EPUB's translation lacks; says what
+ * was done in the summary.
+ */
+async function fillGaps(
+	id: number,
+	epub: Uint8Array,
+	fill: { which: GapKind; llm: LlmConfig; modelId: string },
+	summary: string[],
+	noStorage?: boolean,
+): Promise<Uint8Array> {
 	const { book, only, language, languageName } = await findGaps(
 		epub,
-		message.fill.which,
+		fill.which,
 	);
 	if (only.size === 0) {
 		summary.push(
-			message.fill.which === "notes"
+			fill.which === "notes"
 				? "The book has no footnotes of its own to translate."
 				: "Nothing the translation lacks needed translating.",
 		);
-		await finish(message.id, message.output, epub, books.title, summary);
-		return;
+		return epub;
 	}
 	const cache = new Map<string, BatchResult>(
-		message.noStorage ? [] : await cacheGetAll(),
+		noStorage ? [] : await cacheGetAll(),
 	);
-	progress(message.id, "Translating the gaps", 0, only.size, 0);
+	progress(id, "Translating the gaps", 0, only.size, 0);
 	let spent = 0;
 	const pairs = await translatePassages(
 		book.units.map((unit) => unit.text),
 		{
 			targetLanguage: languageName,
-			translator: createLlmTranslator(message.fill.llm),
+			translator: createLlmTranslator(fill.llm),
 			only,
 			batchBreaks: book.chapterStarts,
 			cache,
-			onResult: message.noStorage ? async () => {} : cachePut,
-			modelId: message.fill.modelId,
+			onResult: noStorage ? async () => {} : cachePut,
+			modelId: fill.modelId,
 			onProgress: (done, all, cost) => {
 				spent = cost;
-				progress(message.id, "Translating the gaps", done, all, cost);
+				progress(id, "Translating the gaps", done, all, cost);
 			},
 		},
 	);
-	progress(message.id, "Writing the book");
+	progress(id, "Writing the book");
 	const translations = pairs.map(([, translation]) => translation[0] ?? "");
 	const filled = await createTranslatedEpub(
 		book.bytes.slice(0),
@@ -254,18 +320,18 @@ async function align(message: Extract<ToWorker, { type: "align" }>) {
 		book.units,
 		translations,
 		language,
-		mode,
+		"footnotes",
 		{ machineTranslation: true },
 	);
 	const count = translations.filter(Boolean).length;
 	const what =
-		message.fill.which === "notes"
+		fill.which === "notes"
 			? `of the book's own footnote${count === 1 ? "" : "s"}`
 			: `paragraph${count === 1 ? "" : "s"} the translation lacked`;
 	summary.push(
 		`${count} ${what} machine-translated${spent > 0 ? ` (${spent < 0.01 ? "under a cent" : `$${spent.toFixed(2)}`})` : ""}, marked as such.`,
 	);
-	await finish(message.id, message.output, filled, books.title, summary);
+	return filled;
 }
 
 async function translate(message: Extract<ToWorker, { type: "translate" }>) {
@@ -309,14 +375,14 @@ async function translate(message: Extract<ToWorker, { type: "translate" }>) {
 		{ machineTranslation: true },
 	);
 	const translated = translations.filter(Boolean).length;
-	await finish(message.id, message.output, epub, book.title, [
+	await finish(message.id, epub, book.title, [
 		`${translated} paragraph${translated === 1 ? "" : "s"} translated into ${message.targetLanguage}, labelled as machine translation.`,
 	]);
 }
 
+/** A book made: its footnote EPUB, the master copy every format is made from. */
 async function finish(
 	id: number,
-	output: Output,
 	epub: Uint8Array,
 	title: string,
 	summary: string[],
@@ -328,25 +394,19 @@ async function finish(
 		title: described.title || title,
 		layout: "footnotes",
 	};
-	const file =
-		output === "reader"
-			? new TextEncoder().encode(reader)
-			: output === "inline"
-				? await footnotesToInline(epub)
-				: epub.slice();
 	post(
 		{
 			type: "done",
 			id,
-			file,
-			name: fileNameFor(title, output),
-			mime: output === "reader" ? "text/html" : "application/epub+zip",
+			file: epub,
+			name: fileNameFor(title, "footnotes"),
+			mime: "application/epub+zip",
 			summary,
 			reader,
 			master: epub,
 			info,
 		},
-		[file.buffer, epub.buffer],
+		[epub.buffer],
 	);
 }
 
@@ -364,7 +424,7 @@ async function openFile(message: Extract<ToWorker, { type: "open" }>) {
 		const html = new TextDecoder().decode(bytes);
 		if (!isReaderHtml(html)) {
 			throw new Error(
-				`${message.name} isn't a web reader made by bitextual-epub. Open a bilingual EPUB or a reader's .html file.`,
+				`${message.name} isn't a web reader made by bitextual-epub. Open an EPUB, or a reader's .html file.`,
 			);
 		}
 		const upgraded = new TextEncoder().encode(upgradeReaderHtml(html));
@@ -391,25 +451,40 @@ async function openFile(message: Extract<ToWorker, { type: "open" }>) {
 	const zipFile = await JSZip.loadAsync(bytes);
 	const list = await zipFile.file("bitextual-library.json")?.async("text");
 	if (list != null) {
-		const entries = JSON.parse(list) as { file: string; info: BookInfo }[];
-		const books: { book: Uint8Array; info: BookInfo }[] = [];
+		const entries = JSON.parse(list) as {
+			file: string;
+			info: BookInfo & { original?: "plain" | "bilingual" };
+			original?: string;
+		}[];
+		const books: OpenedBook[] = [];
 		for (const entry of entries) {
 			const book = await zipFile.file(entry.file)?.async("uint8array");
-			if (book) {
-				books.push({
-					book:
-						entry.info.layout === "reader"
-							? new TextEncoder().encode(
-									upgradeReaderHtml(new TextDecoder().decode(book)),
-								)
-							: book,
-					info: entry.info,
-				});
+			if (!book) {
+				continue;
 			}
+			const { original, ...info } = entry.info;
+			const originalBook = entry.original
+				? await zipFile.file(entry.original)?.async("uint8array")
+				: undefined;
+			books.push({
+				book:
+					info.layout === "reader"
+						? new TextEncoder().encode(
+								upgradeReaderHtml(new TextDecoder().decode(book)),
+							)
+						: book,
+				info,
+				...(original ? { original } : {}),
+				...(originalBook ? { originalBook } : {}),
+			});
 		}
 		post(
 			{ type: "opened", id: message.id, books },
-			books.map((entry) => entry.book.buffer as ArrayBuffer),
+			books.flatMap((entry) =>
+				[entry.book, entry.originalBook]
+					.filter((bytes) => bytes != null)
+					.map((bytes) => bytes.buffer as ArrayBuffer),
+			),
 		);
 		return;
 	}
@@ -418,26 +493,32 @@ async function openFile(message: Extract<ToWorker, { type: "open" }>) {
 			`${message.name} isn't an EPUB, a web reader or a saved library.`,
 		);
 	}
-	const described = await describeEpub(bytes);
-	if (described.layout == null) {
-		throw new Error(
-			`${message.name} has no translations in it. Make a bilingual edition of it above first.`,
-		);
+	if (await drmProtection(zipFile)) {
+		throw new Error(DRM_MESSAGE);
 	}
+	// Any EPUB: a plain one is read as it is; a translation can be added
+	// to it later. It is kept as uploaded, the original of the book.
+	const described = await describeEpub(bytes);
 	const info: BookInfo = {
 		...described,
-		title: described.title || message.name.replace(/\.epub$/iu, ""),
-		layout: described.layout,
+		title: described.title || message.name.replace(/\.k?epub$/iu, ""),
+		layout: described.layout ?? "plain",
 	};
-	post({ type: "opened", id: message.id, books: [{ book: bytes, info }] }, [
-		bytes.buffer,
-	]);
+	const original = described.layout == null ? "plain" : "bilingual";
+	post(
+		{
+			type: "opened",
+			id: message.id,
+			books: [{ book: bytes, info, original }],
+		},
+		[bytes.buffer],
+	);
 }
 
 async function exportBooks(message: Extract<ToWorker, { type: "export" }>) {
 	const zip = new JSZip();
 	const used = new Set<string>();
-	const entries = message.books.map(({ info, book }) => {
+	const entries = message.books.map(({ info, book, original }) => {
 		const base = fileName(info.title || "book");
 		let name = base;
 		for (let n = 2; used.has(name); n += 1) {
@@ -446,6 +527,10 @@ async function exportBooks(message: Extract<ToWorker, { type: "export" }>) {
 		used.add(name);
 		const file = `books/${name}${info.layout === "reader" ? ".html" : ".epub"}`;
 		zip.file(file, book);
+		if (original) {
+			zip.file(`originals/${name}.epub`, original);
+			return { file, info, original: `originals/${name}.epub` };
+		}
 		return { file, info };
 	});
 	zip.file("bitextual-library.json", JSON.stringify(entries, null, 1));
@@ -485,6 +570,11 @@ async function convert(message: Extract<ToWorker, { type: "convert" }>) {
 		);
 		return;
 	}
+	if (message.layout === "plain" && message.output !== "reader") {
+		throw new Error(
+			"This book has no translations yet: download the original EPUB, or add a translation first.",
+		);
+	}
 	// An inline book is turned into footnotes first; every format is made
 	// from those.
 	if (message.layout === "inline") {
@@ -494,6 +584,7 @@ async function convert(message: Extract<ToWorker, { type: "convert" }>) {
 		message.output === "reader"
 			? book
 			: await withParagraphBreaks(book, message.paragraphBreaks);
+	// (a plain book is read as it is)
 	if (message.output === "reader") {
 		const reader = await createReaderHtml(styled);
 		const file = new TextEncoder().encode(reader);

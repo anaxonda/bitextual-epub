@@ -207,3 +207,16 @@ footer a { color: var(--muted); }
 	.book-download { display: grid; grid-template-columns: minmax(0, 1fr); }
 	.book-download select { width: 100%; }
 }
+
+/* adding a translation to a book in My books */
+.into { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; padding: 14px 16px; border: 1.5px solid var(--accent); border-radius: 10px; background: var(--raised); }
+.seg button:disabled { opacity: .45; cursor: not-allowed; }
+#gaps-box .check { margin-top: 0; }
+.result-download { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.result-download select { flex: 1 1 160px; min-width: 0; }
+.result-download #result-breaks[hidden] { display: none; }
+.result-buttons:has(> [hidden]:only-child) { display: none; }
+.book-actions { flex-wrap: wrap; }
+@media (max-width: 480px) {
+	.result-download { display: grid; grid-template-columns: minmax(0, 1fr); }
+}

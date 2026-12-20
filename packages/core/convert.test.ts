@@ -6,7 +6,9 @@ import JSZip from "jszip";
 import { createTranslatedEpub } from "./bilingual-epub.ts";
 import { readBookForTranslation } from "./book.ts";
 import {
+	DRM_MESSAGE,
 	describeEpub,
+	drmProtection,
 	footnotesToInline,
 	isReaderHtml,
 	upgradeReaderHtml,
@@ -155,4 +157,58 @@ test("an inline EPUB turned into footnotes and back keeps every translation", as
 	const html = await createReaderHtml(footnotes);
 	const pairs = (html.match(/class="tgt[^"]*"[^>]*>[^<]/gu) ?? []).length;
 	assert.ok(pairs > 100, `${pairs} translations in the reader`);
+});
+
+test("DRM: encrypted content is refused, obfuscated fonts are not", async () => {
+	const french = await readFile(fixturePath("bovary.french.epub"));
+	const withEncryption = async (algorithms: string[], extra?: string) => {
+		const zip = await JSZip.loadAsync(french);
+		if (algorithms.length) {
+			zip.file(
+				"META-INF/encryption.xml",
+				`<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">${algorithms
+					.map(
+						(algorithm, i) =>
+							`<enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/><enc:CipherData><enc:CipherReference URI="file${i}"/></enc:CipherData></enc:EncryptedData>`,
+					)
+					.join("")}</encryption>`,
+			);
+		}
+		if (extra) {
+			zip.file(extra, "x");
+		}
+		return zip;
+	};
+	assert.equal(await drmProtection(await withEncryption([])), false);
+	assert.equal(
+		await drmProtection(
+			await withEncryption([
+				"http://www.idpf.org/2008/embedding",
+				"http://ns.adobe.com/pdf/enc#RC",
+			]),
+		),
+		false,
+	);
+	assert.equal(
+		await drmProtection(
+			await withEncryption([
+				"http://www.idpf.org/2008/embedding",
+				"http://www.w3.org/2001/04/xmlenc#aes128-cbc",
+			]),
+		),
+		true,
+	);
+	assert.equal(
+		await drmProtection(await withEncryption([], "META-INF/license.lcpl")),
+		true,
+	);
+	// Kobo: pages that are not HTML
+	const kobo = await withEncryption([]);
+	for (const name of Object.keys(kobo.files)) {
+		if (/\.x?html?$/.test(name)) {
+			kobo.file(name, new Uint8Array([0x93, 0x11, 0xfe, 0x02, 0x7a, 0x00]));
+		}
+	}
+	assert.equal(await drmProtection(kobo), true);
+	assert.match(DRM_MESSAGE, /DRM-protected and can't be opened/);
 });

@@ -19,7 +19,9 @@ import type { ParagraphBreaks } from "./bilingual-epub.ts";
 import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
 
 export {
+	DRM_MESSAGE,
 	describeEpub,
+	drmProtection,
 	footnotesToInline,
 	inlineToFootnotes,
 	isReaderHtml,
@@ -32,6 +34,68 @@ const XHTML_NS = "http://www.w3.org/1999/xhtml";
 const NOTE_FILE = /\.bitextual-notes\.[^./]+$/u;
 const BREAK_SPAN =
 	/<span class="bitextual-paragraph-break"(?:\s[^>]*)?>[\s\S]*?<\/span>|<span class="bitextual-paragraph-break"(?:\s[^>]*)?\/>/gu;
+
+const DRM_MESSAGE = "This book is DRM-protected and can't be opened.";
+
+/** Font obfuscation, which DRM-free books use too: not protection. */
+const FONT_OBFUSCATION = new Set([
+	"http://www.idpf.org/2008/embedding",
+	"http://ns.adobe.com/pdf/enc#RC",
+]);
+
+/**
+ * Whether the EPUB's text is locked by DRM (Adobe ADEPT, Apple FairPlay,
+ * Readium LCP, Kobo): its content files encrypted, as META-INF/encryption.xml
+ * lists, or a licence file beside them, or the first page not readable as
+ * HTML. Obfuscated fonts alone are fine.
+ */
+async function drmProtection(zip: JSZip): Promise<boolean> {
+	if (zip.file("META-INF/sinf.xml") || zip.file("META-INF/license.lcpl")) {
+		return true;
+	}
+	const encryption = await zip.file("META-INF/encryption.xml")?.async("text");
+	if (encryption != null) {
+		const algorithms = [
+			...encryption.matchAll(
+				/<(?:[\w-]+:)?EncryptionMethod\b[^>]*\bAlgorithm\s*=\s*["']([^"']+)["']/gu,
+			),
+		].map((match) => (match[1] ?? "").trim());
+		if (algorithms.some((algorithm) => !FONT_OBFUSCATION.has(algorithm))) {
+			return true;
+		}
+	}
+	// Kobo's own: no encryption.xml, but the pages are ciphertext.
+	try {
+		const opfPath = await rootPath(zip);
+		const opf = (await zip.file(opfPath)?.async("text")) ?? "";
+		const first = opf.match(
+			/<itemref\b[^>]*\bidref\s*=\s*["']([^"']+)["']/u,
+		)?.[1];
+		const item = [...opf.matchAll(/<item\b[^>]*>/gu)]
+			.map((match) => match[0])
+			.find((tag) =>
+				new RegExp(
+					`\\bid\\s*=\\s*["']${escapeRegExp(first ?? "")}["']`,
+					"u",
+				).test(tag),
+			);
+		const href = first && item?.match(/\bhref\s*=\s*["']([^"']+)["']/u)?.[1];
+		const page = href ? zip.file(resolve(opfPath, href)) : null;
+		if (page) {
+			const head = (await page.async("uint8array")).slice(0, 2048);
+			// any encoding (UTF-16 too): only the tag letters matter
+			const text = new TextDecoder("latin1").decode(head).replaceAll("\0", "");
+			return !/<(?:\?xml|!DOCTYPE|html|body|head)\b/iu.test(text);
+		}
+	} catch {
+		// an odd package: let the book's own reading say what's wrong
+	}
+	return false;
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+}
 
 type EpubDescription = {
 	/** "footnotes" or "inline" for a bilingual EPUB; undefined otherwise. */

@@ -215,7 +215,6 @@ test(
 		const trialCount = Number(trial.match(/(\d+) paragraphs? translated/)?.[1]);
 		assert.ok(trialCount > 0 && trialCount <= 30, trial);
 
-		await page.click('#output-seg [data-value="footnotes"]');
 		await page.click("#make");
 		await page.waitForSelector(
 			"#result-box:not([hidden]), #error:not([hidden])",
@@ -592,6 +591,294 @@ test(
 			return r.top < innerHeight && r.bottom > 0;
 		});
 		assert.ok(top);
+		assert.deepEqual(problems, []);
+	},
+);
+
+/** The EPUB with an encryption.xml listing this algorithm for a page. */
+async function withEncryption(
+	epub: Buffer,
+	algorithm: string,
+): Promise<Buffer> {
+	const zip = await JSZip.loadAsync(epub);
+	const page = Object.keys(zip.files).find((name) => /\.x?html?$/.test(name));
+	zip.file(
+		"META-INF/encryption.xml",
+		`<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="${algorithm}"/><enc:CipherData><enc:CipherReference URI="${page}"/></enc:CipherData></enc:EncryptedData></encryption>`,
+	);
+	return Buffer.from(await zip.generateAsync({ type: "uint8array" }));
+}
+
+/** The reading place saved for the one book in My books. */
+function savedPlace(page: Page): Promise<string> {
+	return page.evaluate(() => {
+		const key = Object.keys(localStorage).find((k) => k.endsWith(":pos"));
+		return key ? (localStorage.getItem(key) ?? "") : "";
+	});
+}
+
+test(
+	"any EPUB: read as it is, kept as uploaded, a translation added later",
+	{ skip: !chrome && "no Chromium", timeout: 300_000 },
+	async () => {
+		const french = await readFile(fixturePath("bovary.french.epub"));
+		const { page, problems } = await openPage();
+		let googled = 0;
+		await page
+			.context()
+			.route(/^https:\/\/translate\.googleapis\.com\//, (route) => {
+				googled += 1;
+				return route.fulfill({
+					contentType: "application/json",
+					headers: { "access-control-allow-origin": "*" },
+					body: JSON.stringify([
+						[["In English, from Google", "x", null, null]],
+					]),
+				});
+			});
+
+		// DRM-protected: refused, with a plain message
+		await page.setInputFiles("#lib-open", {
+			name: "locked.epub",
+			mimeType: "application/epub+zip",
+			buffer: await withEncryption(
+				french,
+				"http://www.w3.org/2001/04/xmlenc#aes128-cbc",
+			),
+		});
+		await page.waitForFunction(() =>
+			/DRM-protected and can't be opened/.test(
+				document.getElementById("lib-message")?.textContent ?? "",
+			),
+		);
+		assert.equal((await page.$$("#lib-list .book")).length, 0);
+
+		// a plain EPUB opens into My books and reads at once
+		await page.setInputFiles("#lib-open", fixturePath("bovary.french.epub"));
+		await page.waitForSelector("#lib-list .book");
+		assert.match(
+			(await page.textContent("#lib-list .book")) ?? "",
+			/Bovary[\s\S]*French · no translation/,
+		);
+		await page.click("#lib-list .book button:has-text('Read')");
+		const frame = page.frameLocator("#reader-frame");
+		await frame.locator(".pair").first().waitFor();
+		assert.ok((await frame.locator(".pair").count()) > 1000);
+		assert.equal(await frame.locator(".tgt:not(.none)").count(), 0);
+		assert.equal(await frame.locator("html").getAttribute("data-plain"), "");
+		assert.equal(
+			await frame.locator('.bar .seg[aria-label="Layout"]').isVisible(),
+			false,
+		);
+
+		// a selection, with no translation in the book and no model: Google's,
+		// once asked for
+		const id = await frame
+			.locator(".pair")
+			.evaluateAll(
+				(pairs) =>
+					pairs
+						.slice(100)
+						.find((pair) =>
+							Array.from(pair.querySelector(".src")?.childNodes ?? []).some(
+								(node) =>
+									node.nodeType === 3 && (node.nodeValue ?? "").length > 30,
+							),
+						)?.id ?? "",
+			);
+		await frame.locator(`#${id} .src`).evaluate((source) => {
+			const text = Array.from(source.childNodes).find(
+				(node) => node.nodeType === 3 && (node.nodeValue ?? "").length > 30,
+			) as Text;
+			source.scrollIntoView({ block: "center" });
+			const range = document.createRange();
+			range.setStart(text, 0);
+			range.setEnd(text, 25);
+			getSelection()?.removeAllRanges();
+			getSelection()?.addRange(range);
+		});
+		await frame.locator("#lk button:has-text('Translate with Google')").click();
+		await frame.locator("#lk:has-text('In English, from Google')").waitFor();
+		assert.equal(googled, 1);
+		await frame
+			.locator("main")
+			.evaluate(() => getSelection()?.removeAllRanges());
+
+		// read a while, so there is a place to keep
+		await frame
+			.locator(".pair")
+			.nth(1500)
+			.evaluate((pair) => pair.scrollIntoView());
+		await page.waitForTimeout(800);
+		const before = await savedPlace(page);
+		assert.match(before, /^p\d+$/);
+		const beforeText = (
+			(await frame.locator(`#${before} .src`).textContent()) ?? ""
+		)
+			.replace(/\s+/g, " ")
+			.trim()
+			.slice(0, 40);
+		await page.click("#close-reader");
+
+		// the original, as uploaded
+		const original = async () => {
+			await page.click("#lib-list .book button:has-text('Download')");
+			await page.selectOption("#lib-list .book-download select", "original");
+			const [download] = await Promise.all([
+				page.waitForEvent("download"),
+				page.click("#lib-list .book-download button"),
+			]);
+			return readFile((await download.path()) as string);
+		};
+		assert.ok((await original()).equals(french));
+
+		// add a translation: paired with the published one, in place
+		await page.click("#lib-list .book button:has-text('Add translation')");
+		await page.waitForSelector("#into:not([hidden])");
+		assert.equal(await page.isHidden("#drop-original"), true);
+		assert.match((await page.textContent("#make")) ?? "", /Save into/);
+		await page.setInputFiles(
+			"#translation",
+			fixturePath("bovary.english.epub"),
+		);
+		await page.click("#make");
+		await page.waitForSelector(
+			"#result-box:not([hidden]), #error:not([hidden])",
+			{ timeout: 240_000 },
+		);
+		assert.match((await page.textContent("#saved")) ?? "", /Saved into/);
+		assert.equal(await page.isHidden("#into"), true);
+		await page.waitForFunction(() =>
+			/French → English/.test(
+				document.querySelector("#lib-list .book")?.textContent ?? "",
+			),
+		);
+		assert.equal((await page.$$("#lib-list .book")).length, 1);
+		const remapped = await savedPlace(page);
+		await page.click("#lib-list .book button:has-text('Read')");
+		await frame.locator(".pair .tgt:not(.none)").first().waitFor();
+		assert.ok((await frame.locator(".pair .tgt:not(.none)").count()) > 1000);
+		// the place: the same paragraph, under its new id
+		assert.notEqual(remapped, before);
+		assert.ok(
+			((await frame.locator(`#${remapped} .src`).textContent()) ?? "")
+				.replace(/\s+/g, " ")
+				.includes(beforeText),
+			beforeText,
+		);
+		await page.click("#close-reader");
+		// the original is still the file uploaded
+		assert.ok((await original()).equals(french));
+
+		// a book with a translation: machine translation fills its gaps
+		let requests = 0;
+		await page
+			.context()
+			.route("https://openrouter.ai/api/v1/chat/completions", async (route) => {
+				requests += 1;
+				const body = JSON.parse(route.request().postData() ?? "{}");
+				const user = JSON.parse(body.messages.at(-1).content) as {
+					items: Array<{ id: string }>;
+				};
+				await route.fulfill({
+					contentType: "application/json",
+					headers: { "access-control-allow-origin": "*" },
+					body: JSON.stringify({
+						choices: [
+							{
+								message: {
+									content: JSON.stringify({
+										translations: user.items.map(({ id }) => ({
+											id,
+											text: `MT ${id}`,
+										})),
+										story_so_far: "",
+										new_terms: [],
+									}),
+								},
+							},
+						],
+						usage: { cost: 0.0001 },
+					}),
+				});
+			});
+		await page.click("#lib-list .book button:has-text('Add translation')");
+		await page.waitForSelector("#into:not([hidden])");
+		await page.click('#source-seg [data-value="machine"]');
+		assert.equal(await page.isVisible("#gaps-box"), true);
+		assert.equal(await page.isHidden("#chapters-box"), true);
+		await page.selectOption("#gaps-which", "all");
+		await page.fill("#key", "sk-or-test");
+		await page.press("#key", "Tab");
+		await page.click("#make");
+		await page.waitForSelector(
+			"#result-box:not([hidden]), #error:not([hidden])",
+			{ timeout: 240_000 },
+		);
+		assert.equal(await page.isHidden("#error"), true);
+		assert.match((await page.textContent("#saved")) ?? "", /Saved into/);
+		assert.match(
+			(await page.textContent("#summary")) ?? "",
+			/machine-translated/,
+		);
+		assert.ok(requests > 0);
+		await page.waitForFunction(() =>
+			/machine translation/.test(
+				document.querySelector("#lib-list .book")?.textContent ?? "",
+			),
+		);
+		assert.equal((await page.$$("#lib-list .book")).length, 1);
+		assert.ok((await original()).equals(french));
+		assert.deepEqual(problems, []);
+	},
+);
+
+test(
+	"with keeping books off: files are read, books made and downloaded",
+	{ skip: !chrome && "no Chromium", timeout: 300_000 },
+	async () => {
+		const { page, problems } = await openPage();
+		page.on("dialog", (dialog) => void dialog.accept());
+		await page.click("#lib-keep");
+		await page.waitForFunction(
+			() => !(document.getElementById("lib-keep") as HTMLInputElement).checked,
+		);
+		// a plain EPUB opens straight in the reader
+		await page.setInputFiles("#lib-open", fixturePath("bovary.french.epub"));
+		const frame = page.frameLocator("#reader-frame");
+		await frame.locator(".pair").first().waitFor();
+		assert.equal((await page.$$("#lib-list .book")).length, 0);
+		await page.click("#close-reader");
+
+		await page.setInputFiles("#original", fixturePath("bovary.french.epub"));
+		await page.setInputFiles(
+			"#translation",
+			fixturePath("bovary.english.epub"),
+		);
+		await page.click("#make");
+		await page.waitForSelector("#result-box:not([hidden])", {
+			timeout: 240_000,
+		});
+		assert.match((await page.textContent("#saved")) ?? "", /Not kept/);
+		assert.equal((await page.$$("#lib-list .book")).length, 0);
+		await page.selectOption("#result-format", "inline");
+		const [download] = await Promise.all([
+			page.waitForEvent("download"),
+			page.click("#download"),
+		]);
+		assert.match(download.suggestedFilename(), /\.inline\.epub$/);
+		const inline = await JSZip.loadAsync(
+			await readFile((await download.path()) as string),
+		);
+		let translations = 0;
+		for (const name of Object.keys(inline.files)) {
+			const text = (await inline.file(name)?.async("string")) ?? "";
+			translations += (text.match(/bitextual-inline-translation/g) ?? [])
+				.length;
+		}
+		assert.ok(translations > 1000, `${translations} inline translations`);
+		await page.click("#open-reader");
+		await frame.locator(".pair .tgt:not(.none)").first().waitFor();
 		assert.deepEqual(problems, []);
 	},
 );

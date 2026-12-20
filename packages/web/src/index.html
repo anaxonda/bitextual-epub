@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark light">
 <meta http-equiv="Content-Security-Policy" content="__CSP__">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="description" content="Turn an EPUB into a bilingual edition for Kobo, KOReader or your browser, in your browser.">
+<meta name="description" content="Read any EPUB in your browser, and turn it into a bilingual edition for Kobo, KOReader or the web, in your browser.">
 <title>bitextual-epub: bilingual books for e-readers</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -26,7 +26,7 @@
 <main>
 <section class="hero">
 	<h1>Read a book with its translation one tap away</h1>
-	<p>Turn an EPUB into a bilingual edition for Kobo, KOReader or your browser. Pair it with a published translation, or have a language model translate it. It all happens on this page: your books are never uploaded.</p>
+	<p>Turn an EPUB into a bilingual edition for Kobo, KOReader or your browser. Pair it with a published translation, or have a language model translate it. Or just open any EPUB and read it here. It all happens on this page: your books are never uploaded.</p>
 	<a class="example" href="examples/candide.html">See an example: Voltaire's <i>Candide</i>, in French with its English translation →</a>
 </section>
 
@@ -36,7 +36,7 @@
 		<label class="button secondary small file-button">Open a file<input type="file" id="lib-open" accept=".epub,.html,.htm,.zip,application/epub+zip,text/html,application/zip" multiple></label>
 	</div>
 	<ul id="lib-list"></ul>
-	<p id="lib-empty" class="hint" hidden>Books you make below are kept here, on this device only, to read here or download again in any format. You can also open a bilingual EPUB or web reader file made before.</p>
+	<p id="lib-empty" class="hint" hidden>Open any EPUB to read it here, or make a bilingual book below. Books are kept here, on this device only, to read, add a translation to, or download again in any format.</p>
 	<p id="lib-message" class="hint" role="status" aria-live="polite"></p>
 	<p id="lib-warning" class="hint warn" hidden>On iPhone and iPad, Safari can clear a site's saved books after a few weeks without a visit. To keep them, add this page to your Home Screen (Share → Add to Home Screen), and keep a downloaded copy.</p>
 	<div class="lib-foot">
@@ -48,6 +48,10 @@
 <form id="app" novalidate>
 	<section class="step">
 		<h2><span class="num">1</span>Book</h2>
+		<div id="into" class="into" hidden>
+			<span>Adding a translation to <strong id="into-title"></strong>, from My books</span>
+			<button type="button" class="link" id="into-cancel">Cancel</button>
+		</div>
 		<label class="drop" id="drop-original">
 			<input type="file" id="original" accept=".epub,application/epub+zip">
 			<strong>Choose the book</strong>
@@ -121,6 +125,16 @@
 		</div>
 
 		<div id="machine-panel" hidden>
+			<div id="gaps-box" hidden>
+				<label class="check"><span>The book already has a translation. Have a model translate what it lacks:
+					<select id="gaps-which" class="inline-select" aria-label="What to translate">
+						<option value="passages">footnotes and passages it lacks, like a preface (recommended)</option>
+						<option value="notes">only the book's own footnotes</option>
+						<option value="all">everything left untranslated, such as chapters not done yet</option>
+					</select></span>
+				</label>
+				<p class="hint">Marked as machine translation. Priced as it goes; usually well under a cent for notes and passages.</p>
+			</div>
 			<div id="chapters-box" hidden>
 				<div class="chapters-head">
 					<strong>Chapters</strong>
@@ -131,23 +145,6 @@
 				<ol id="chapters" aria-label="Chapters to translate"></ol>
 			</div>
 		</div>
-	</section>
-
-	<section class="step">
-		<h2><span class="num">3</span>Output</h2>
-		<div class="seg" role="radiogroup" aria-label="Output" id="output-seg">
-			<button type="button" role="radio" data-value="footnotes" aria-checked="true">Footnote EPUB</button>
-			<button type="button" role="radio" data-value="inline" aria-checked="false">Inline EPUB</button>
-			<button type="button" role="radio" data-value="reader" aria-checked="false">Web reader</button>
-		</div>
-		<p class="hint" id="output-hint"></p>
-		<label class="check" id="breaks-row"><span>Where the translation splits a paragraph into several:
-			<select id="breaks" class="inline-select" aria-label="Paragraph breaks in translations">
-				<option value="lines">each on its own line</option>
-				<option value="slash">joined by " / "</option>
-				<option value="none">one continuous paragraph</option>
-			</select></span>
-		</label>
 	</section>
 
 	<div class="actions">
@@ -173,12 +170,26 @@
 	<h2>Ready</h2>
 	<ul id="summary"></ul>
 	<p id="saved" class="hint" role="status"></p>
-	<div class="buttons">
-		<a class="button primary" id="download" download>Download</a>
-		<button type="button" class="secondary" id="open-reader" hidden>Read it here</button>
+	<div class="buttons result-buttons">
+		<button type="button" class="primary" id="open-reader" hidden>Read it here</button>
 	</div>
+	<div class="result-download">
+		<select id="result-format" aria-label="Format">
+			<option value="footnotes">Footnote EPUB (Kobo, KOReader)</option>
+			<option value="inline">Inline EPUB</option>
+			<option value="reader">Web reader (.html)</option>
+		</select>
+		<select id="result-breaks" aria-label="Paragraph breaks in translations">
+			<option value="lines">Breaks: new lines</option>
+			<option value="slash">Breaks: shown as /</option>
+			<option value="none">Breaks: run together</option>
+		</select>
+		<button type="button" class="secondary" id="download">Download</button>
+	</div>
+	<p class="hint" id="result-hint"></p>
 	<details>
 		<summary>Getting it onto your e-reader</summary>
+		<p><b>Footnote EPUB:</b> tap ↔ after a paragraph to see its translation. <b>Inline EPUB:</b> each paragraph is followed by its translation. You can download it again in any format from My books.</p>
 		<p><b>Kobo:</b> connect it by USB and copy the EPUB anywhere onto it. Tap ↔ after a paragraph to see its translation.</p>
 		<p><b>KOReader:</b> copy it over as for any book. To show one translation at a time at the bottom of the screen, turn on <i>Settings → Links → Show footnotes in popup</i>; to print all of a page's translations at its foot, use <i>Style tweaks → In-page footnotes</i>.</p>
 		<p><b>Web reader:</b> open the HTML file in any browser, on a phone too. It works offline.</p>

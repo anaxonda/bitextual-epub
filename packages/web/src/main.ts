@@ -5,8 +5,25 @@
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import type { GapKind } from "@bitextual/core/book.ts";
 import type { LlmConfig } from "@bitextual/core/translate.ts";
-import { initLibrary, keepBooks, readInOverlay, saveBook } from "./library.ts";
-import { libraryDelete, pendingPut, pendingTake } from "./store.ts";
+import {
+	initLibrary,
+	keepBooks,
+	onAddTranslation,
+	readInOverlay,
+	replaceBook,
+	saveBook,
+	saveFile,
+	withBookId,
+} from "./library.ts";
+import {
+	type LibraryBook,
+	libraryDelete,
+	libraryGet,
+	libraryGetOriginal,
+	libraryList,
+	pendingPut,
+	pendingTake,
+} from "./store.ts";
 import type { ChapterInfo, FromWorker, Output, ToWorker } from "./worker.ts";
 
 type Source = "published" | "machine";
@@ -23,7 +40,11 @@ const els = {
 	dropOriginal: $("drop-original"),
 	dropTranslation: $("drop-translation"),
 	sourceSeg: $("source-seg"),
-	outputSeg: $("output-seg"),
+	into: $("into"),
+	intoTitle: $("into-title"),
+	intoCancel: $("into-cancel"),
+	gapsBox: $("gaps-box"),
+	gapsWhich: $<HTMLSelectElement>("gaps-which"),
 	publishedPanel: $("published-panel"),
 	machinePanel: $("machine-panel"),
 	modelPanel: $("model-panel"),
@@ -53,9 +74,6 @@ const els = {
 	chapters: $<HTMLOListElement>("chapters"),
 	selectAll: $("select-all"),
 	selectNone: $("select-none"),
-	outputHint: $("output-hint"),
-	breaksRow: $("breaks-row"),
-	breaks: $<HTMLSelectElement>("breaks"),
 	estimate: $("estimate"),
 	needs: $("needs"),
 	modelTitle: $("model-title"),
@@ -68,7 +86,10 @@ const els = {
 	error: $("error"),
 	resultBox: $("result-box"),
 	summary: $("summary"),
-	download: $<HTMLAnchorElement>("download"),
+	download: $<HTMLButtonElement>("download"),
+	resultFormat: $<HTMLSelectElement>("result-format"),
+	resultBreaks: $<HTMLSelectElement>("result-breaks"),
+	resultHint: $("result-hint"),
 	openReader: $<HTMLButtonElement>("open-reader"),
 	overlay: $("reader-overlay"),
 	closeReader: $("close-reader"),
@@ -89,7 +110,12 @@ const OUTPUT_HINTS: Record<Output, string> = {
 
 const state = {
 	source: "published" as Source,
-	output: "footnotes" as Output,
+	/** The kept book a translation is being added to. */
+	into: undefined as LibraryBook | undefined,
+	/** The book just made: its footnote EPUB, every format is made from it. */
+	result: undefined as
+		| { master: Uint8Array; name: string; title: string; id?: string }
+		| undefined,
 	original: undefined as { name: string; bytes: ArrayBuffer } | undefined,
 	translation: undefined as { name: string; bytes: ArrayBuffer } | undefined,
 	chapters: [] as ChapterInfo[],
@@ -98,7 +124,6 @@ const state = {
 	keys: new Map<Provider, string>(),
 	prices: new Map<string, Prices>(),
 	busy: false,
-	urls: [] as string[],
 	reader: undefined as string | undefined,
 };
 
@@ -232,12 +257,13 @@ els.fillWhich.addEventListener("change", () => {
 	update();
 });
 
-segmented(els.outputSeg, (value) => {
-	state.output = value as Output;
-	els.outputHint.textContent = OUTPUT_HINTS[state.output];
-	update();
-});
-els.outputHint.textContent = OUTPUT_HINTS.footnotes;
+function showResultFormat() {
+	const format = els.resultFormat.value as Output;
+	els.resultBreaks.hidden = format === "reader";
+	els.resultHint.textContent = OUTPUT_HINTS[format];
+}
+els.resultFormat.addEventListener("change", showResultFormat);
+showResultFormat();
 
 function fileInput(
 	input: HTMLInputElement,
@@ -292,7 +318,12 @@ fileInput(els.translation, els.dropTranslation, (file) => {
 // ------------------------------------------------------------------ chapters
 
 async function inspect() {
-	if (!state.original || state.chapters.length > 0 || state.busy) {
+	if (
+		!state.original ||
+		state.chapters.length > 0 ||
+		state.busy ||
+		intoBilingual()
+	) {
 		return;
 	}
 	els.chaptersBox.hidden = false;
@@ -484,12 +515,22 @@ function minutes(seconds: number): string {
 
 function update() {
 	const machine = state.source === "machine";
-	// the web reader has its own button for this
-	els.breaksRow.hidden = machine || state.output === "reader";
+	// a book that has a translation: machine translation fills its gaps
+	const filling = machine && intoBilingual();
+	els.gapsBox.hidden = !filling;
+	if (filling) {
+		els.chaptersBox.hidden = true;
+	}
 	const provider = els.provider.value as Provider;
-	els.trial.hidden = !machine;
-	let ready = Boolean(state.original);
-	if (machine) {
+	els.trial.hidden = !machine || filling;
+	els.make.textContent = state.into
+		? `Save into “${short(state.into.title)}”`
+		: "Make bilingual book";
+	let ready = Boolean(state.original) || filling;
+	if (filling) {
+		els.estimate.textContent = "Priced as the gaps are translated";
+		ready &&= provider === "local" || Boolean(keyFor(provider));
+	} else if (machine) {
 		const chosen = state.chapters.filter((chapter) =>
 			state.selected.has(chapter.number),
 		);
@@ -526,17 +567,23 @@ function update() {
 		? "Model and API key"
 		: "Model and API key, for the gaps only (matching the books stays free)";
 	els.keyBox.classList.toggle("missing", keyMissing);
-	const needs = !state.original
-		? "Choose the book in step 1."
-		: !machine && !state.translation
-			? "Choose the translation in step 2."
-			: machine && state.chapters.length > 0 && state.selected.size === 0
-				? "Choose at least one chapter."
-				: keyMissing
-					? `${machine ? "Machine translation" : "Translating the gaps"} uses a language model: ${provider === "openrouter" ? "connect OpenRouter or paste an API key" : "paste your OpenAI API key"} in step 2.`
-					: usesModel && provider === "local" && !els.model.value.trim()
-						? "Enter the model name your local server runs."
-						: "";
+	const needs = filling
+		? keyMissing
+			? `Translating the gaps uses a language model: ${provider === "openrouter" ? "connect OpenRouter or paste an API key" : "paste your OpenAI API key"} in step 2.`
+			: provider === "local" && !els.model.value.trim()
+				? "Enter the model name your local server runs."
+				: ""
+		: !state.original
+			? "Choose the book in step 1."
+			: !machine && !state.translation
+				? "Choose the translation in step 2."
+				: machine && state.chapters.length > 0 && state.selected.size === 0
+					? "Choose at least one chapter."
+					: keyMissing
+						? `${machine ? "Machine translation" : "Translating the gaps"} uses a language model: ${provider === "openrouter" ? "connect OpenRouter or paste an API key" : "paste your OpenAI API key"} in step 2.`
+						: usesModel && provider === "local" && !els.model.value.trim()
+							? "Enter the model name your local server runs."
+							: "";
 	els.needs.textContent = needs;
 	els.needs.hidden = !needs || state.busy;
 	els.make.disabled = !ready || state.busy;
@@ -645,13 +692,13 @@ els.connect.addEventListener("click", async () => {
 		JSON.stringify({
 			model: els.model.value,
 			target: els.target.value,
-			output: state.output,
 			remember: els.remember.checked,
+			into: state.into?.id,
 			source: state.source,
 			fill: els.fill.checked ? els.fillWhich.value : "",
 		}),
 	);
-	if (state.original) {
+	if (state.original && !state.into) {
 		await pendingPut(state.original);
 	}
 	if (state.source === "published" && state.translation) {
@@ -682,7 +729,7 @@ async function finishConnect() {
 	) as {
 		model?: string;
 		target?: string;
-		output?: Output;
+		into?: string;
 		remember?: boolean;
 		source?: Source;
 		fill?: string;
@@ -704,14 +751,14 @@ async function finishConnect() {
 	if (settings.target) {
 		els.target.value = settings.target;
 	}
-	if (settings.output) {
-		els.outputSeg
-			.querySelector<HTMLButtonElement>(`[data-value="${settings.output}"]`)
-			?.click();
-	}
 	els.remember.checked = Boolean(settings.remember);
+	const into = settings.into
+		? (await libraryList()).find((book) => book.id === settings.into)
+		: undefined;
 	const book = await pendingTake();
-	if (book) {
+	if (into) {
+		await enterInto(into, false);
+	} else if (book) {
 		state.original = book;
 		markChosen(els.dropOriginal, book.name);
 		void inspect();
@@ -792,7 +839,8 @@ function modelId(): string {
 }
 
 async function run(trial: boolean) {
-	if (!state.original || state.busy) {
+	const filling = state.source === "machine" && intoBilingual();
+	if ((!state.original && !filling) || state.busy) {
 		return;
 	}
 	const usesModel =
@@ -810,37 +858,58 @@ async function run(trial: boolean) {
 	els.barFill.style.width = "0";
 	els.progressText.textContent = "Starting…";
 	started = Date.now();
+	const into = state.into;
+	const working =
+		filling && into ? await libraryGet(into.id).catch(() => undefined) : null;
 	const reply =
-		state.source === "published" && state.translation
-			? await ask({
-					type: "align",
-					original: state.original.bytes.slice(0),
-					translation: state.translation.bytes.slice(0),
-					output: state.output,
-					repair: els.repair.checked,
-					...(keepBooks() ? {} : { noStorage: true }),
-					paragraphBreaks: els.breaks.value as ParagraphBreaks,
-					...(els.fill.checked
-						? {
-								fill: {
-									which: els.fillWhich.value as GapKind,
-									llm: llmConfig(),
-									modelId: modelId(),
-								},
-							}
-						: {}),
-				})
-			: await ask({
-					type: "translate",
-					book: state.original.bytes.slice(0),
-					chapters: [...state.selected].sort((a, b) => a - b),
-					...(trial ? { limit: 30 } : {}),
-					output: state.output,
-					targetLanguage: els.target.value.trim() || "English",
-					llm: llmConfig(),
-					modelId: modelId(),
-					...(keepBooks() ? {} : { noStorage: true }),
-				});
+		filling && into
+			? working
+				? await ask(
+						{
+							type: "fill",
+							book: working.buffer as ArrayBuffer,
+							layout: into.layout === "inline" ? "inline" : "footnotes",
+							title: into.title,
+							fill: {
+								which: els.gapsWhich.value as GapKind,
+								llm: llmConfig(),
+								modelId: modelId(),
+							},
+						},
+						[working.buffer as ArrayBuffer],
+					)
+				: ({
+						type: "error",
+						id: 0,
+						message: "That book's file is missing from this browser's storage.",
+					} as const)
+			: state.source === "published" && state.translation && state.original
+				? await ask({
+						type: "align",
+						original: state.original.bytes.slice(0),
+						translation: state.translation.bytes.slice(0),
+						repair: els.repair.checked,
+						...(keepBooks() ? {} : { noStorage: true }),
+						...(els.fill.checked
+							? {
+									fill: {
+										which: els.fillWhich.value as GapKind,
+										llm: llmConfig(),
+										modelId: modelId(),
+									},
+								}
+							: {}),
+					})
+				: await ask({
+						type: "translate",
+						book: (state.original as { bytes: ArrayBuffer }).bytes.slice(0),
+						chapters: [...state.selected].sort((a, b) => a - b),
+						...(trial ? { limit: 30 } : {}),
+						targetLanguage: els.target.value.trim() || "English",
+						llm: llmConfig(),
+						modelId: modelId(),
+						...(keepBooks() ? {} : { noStorage: true }),
+					});
 	state.busy = false;
 	els.progressBox.hidden = true;
 	if (reply.type === "done") {
@@ -868,16 +937,12 @@ async function showResult(
 	reply: Extract<FromWorker, { type: "done" }>,
 	trial: boolean,
 ) {
-	for (const url of state.urls) {
-		URL.revokeObjectURL(url);
-	}
-	const fileUrl = URL.createObjectURL(
-		new Blob([reply.file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
-	);
-	state.urls = [fileUrl];
-	els.download.href = fileUrl;
-	els.download.download = reply.name;
-	els.download.textContent = `Download ${reply.name.endsWith(".html") ? "the web reader" : "the EPUB"}`;
+	const master = reply.master ?? reply.file;
+	state.result = {
+		master,
+		name: reply.name,
+		title: state.into?.title ?? reply.info?.title ?? "",
+	};
 	els.summary.replaceChildren(
 		...[
 			...reply.summary,
@@ -892,39 +957,197 @@ async function showResult(
 			return item;
 		}),
 	);
-	// Kept in the library (unless that's off, or this was a trial).
+	// Kept in the library (unless that's off, or this was a trial): a new
+	// book, or the book a translation was added to, updated in place.
 	els.saved.replaceChildren();
-	const savedId =
-		!trial && reply.master && reply.info
-			? await saveBook(reply.info, reply.master)
-			: undefined;
+	let savedId: string | undefined;
+	const into = state.into;
+	if (!trial && reply.info && into) {
+		const undo = await replaceBook(into, master, reply.info, reply.reader);
+		if (undo) {
+			savedId = into.id;
+			const button = undoButton(async () => {
+				await undo();
+				els.saved.textContent = `“${short(into.title)}” is as it was.`;
+			});
+			els.saved.append(
+				`Saved into “${short(into.title)}” in My books ✓ `,
+				button,
+			);
+			leaveInto();
+		}
+	} else if (!trial && reply.info) {
+		savedId = await saveBook(
+			reply.info,
+			master,
+			state.original
+				? { kind: "plain", bytes: new Uint8Array(state.original.bytes) }
+				: undefined,
+		);
+		if (savedId) {
+			const id = savedId;
+			els.saved.append(
+				"Saved to My books ✓ ",
+				undoButton(async () => {
+					await libraryDelete(id);
+					els.saved.textContent = "Removed from My books.";
+					window.dispatchEvent(new Event("pageshow"));
+				}),
+			);
+		} else if (!keepBooks()) {
+			els.saved.textContent =
+				"Not kept: keeping books in this browser is off. Download it to keep it.";
+		}
+	}
 	if (savedId) {
-		const undo = document.createElement("button");
-		undo.type = "button";
-		undo.className = "link";
-		undo.textContent = "Undo";
-		undo.addEventListener("click", async () => {
-			await libraryDelete(savedId);
-			els.saved.textContent = "Removed from My books.";
-			window.dispatchEvent(new Event("pageshow"));
-		});
-		els.saved.append("Saved to My books ✓ ", undo);
-	} else if (!trial && !keepBooks()) {
-		els.saved.textContent =
-			"Not kept: keeping books in this browser is off. Download it to keep it.";
+		state.result.id = savedId;
 	}
 	state.reader = reply.reader
 		? savedId
-			? reply.reader.replace(
-					/<html(\s|>)/u,
-					`<html data-book-id="${savedId}"$1`,
-				)
+			? withBookId(reply.reader, savedId)
 			: reply.reader
 		: undefined;
 	els.openReader.hidden = !state.reader;
 	els.resultBox.hidden = false;
 	els.resultBox.scrollIntoView({ behavior: "smooth", block: "start" });
 }
+
+function undoButton(onClick: () => Promise<void>): HTMLButtonElement {
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "link";
+	button.textContent = "Undo";
+	button.addEventListener("click", () => void onClick());
+	return button;
+}
+
+/** The book just made, in the format chosen. */
+async function downloadResult() {
+	const result = state.result;
+	if (!result || state.busy) {
+		return;
+	}
+	const output = els.resultFormat.value as Output;
+	const breaks = els.resultBreaks.value as ParagraphBreaks;
+	if (output === "footnotes" && breaks === "lines") {
+		saveFile(
+			new Blob([result.master.slice()], { type: "application/epub+zip" }),
+			result.name,
+		);
+		return;
+	}
+	els.download.disabled = true;
+	els.download.textContent = "Preparing…";
+	const book = result.master.slice().buffer;
+	const reply = await ask(
+		{
+			type: "convert",
+			book,
+			layout: "footnotes",
+			output,
+			paragraphBreaks: breaks,
+			title: result.title || result.name.replace(/\.epub$/u, ""),
+		},
+		[book],
+	);
+	els.download.disabled = false;
+	els.download.textContent = "Download";
+	if (reply.type !== "done") {
+		showError(
+			reply.type === "error" ? reply.message : "Couldn't make the file.",
+		);
+		return;
+	}
+	const file =
+		output === "reader" && reply.reader && result.id
+			? new TextEncoder().encode(withBookId(reply.reader, result.id))
+			: reply.file;
+	saveFile(
+		new Blob([file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
+		reply.name,
+	);
+}
+
+// ------------------------------------------------------------------ adding a translation to a kept book
+
+const published = els.sourceSeg.querySelector<HTMLButtonElement>(
+	'[data-value="published"]',
+) as HTMLButtonElement;
+const dropText = {
+	strong: els.dropOriginal.querySelector("strong")?.textContent ?? "",
+	small: els.dropOriginal.querySelector("small")?.textContent ?? "",
+};
+
+/** A translation is being added to a book that already has one. */
+function intoBilingual(): boolean {
+	return Boolean(state.into && state.into.layout !== "plain");
+}
+
+/**
+ * The form set up to add a translation to a book in My books: its original
+ * as the book in step 1, the result saved into it.
+ */
+async function enterInto(book: LibraryBook, scroll = true) {
+	if (state.busy) {
+		return;
+	}
+	const original =
+		book.original === "plain" ? await libraryGetOriginal(book) : undefined;
+	if (!original && book.layout === "plain") {
+		showError("This book's EPUB is missing from this browser's storage.");
+		return;
+	}
+	hideError();
+	els.resultBox.hidden = true;
+	state.into = book;
+	state.original = original
+		? { name: book.title, bytes: original.slice().buffer }
+		: undefined;
+	state.chapters = [];
+	els.chaptersBox.hidden = true;
+	els.intoTitle.textContent = book.title;
+	els.into.hidden = false;
+	els.dropOriginal.hidden = true;
+	// pairing needs the book without its translation
+	published.disabled = !original;
+	published.title = original
+		? ""
+		: "Pairing needs the book without a translation, and this one came with one.";
+	selectSource(original ? state.source : "machine");
+	if (scroll) {
+		els.form.scrollIntoView({ behavior: "smooth", block: "start" });
+	}
+}
+
+function leaveInto() {
+	state.into = undefined;
+	state.original = undefined;
+	state.chapters = [];
+	els.into.hidden = true;
+	els.dropOriginal.hidden = false;
+	els.dropOriginal.classList.remove("chosen");
+	const strong = els.dropOriginal.querySelector("strong");
+	const small = els.dropOriginal.querySelector("small");
+	if (strong) {
+		strong.textContent = dropText.strong;
+	}
+	if (small) {
+		small.textContent = dropText.small;
+	}
+	els.original.value = "";
+	published.disabled = false;
+	published.title = "";
+	els.chaptersBox.hidden = true;
+	update();
+}
+
+function short(title: string): string {
+	return title.length > 40 ? `${title.slice(0, 38)}…` : title;
+}
+
+onAddTranslation((book) => void enterInto(book));
+els.intoCancel.addEventListener("click", leaveInto);
+els.download.addEventListener("click", () => void downloadResult());
 
 function showError(message: string) {
 	els.error.textContent = message;

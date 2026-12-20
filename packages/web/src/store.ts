@@ -4,7 +4,9 @@
 // - pending: the book chosen before leaving for OpenRouter's sign-in, so it
 //   is still there on return;
 // - books and bookdata: the library, each book's details apart from its
-//   file, so listing the library doesn't load every book.
+//   file, so listing the library doesn't load every book;
+// - originals: the EPUB a book came from, as it was uploaded, once the
+//   book's own copy differs from it (until then the book is the original).
 
 import type { BatchResult } from "@bitextual/core/translate.ts";
 import type { BookInfo } from "./worker.ts";
@@ -15,8 +17,11 @@ export {
 	cachePut,
 	libraryDelete,
 	libraryGet,
+	libraryGetOriginal,
 	libraryList,
 	libraryPut,
+	libraryReplace,
+	libraryStoredOriginal,
 	libraryTouch,
 	pendingTake,
 	pendingPut,
@@ -28,6 +33,11 @@ type LibraryBook = BookInfo & {
 	added: number;
 	opened: number;
 	size: number;
+	/**
+	 * The book it came from is kept: a plain EPUB (a new translation can be
+	 * made from it) or a bilingual one. Unset for a web reader file.
+	 */
+	original?: "plain" | "bilingual";
 };
 
 type PendingBook = { name: string; bytes: ArrayBuffer };
@@ -36,9 +46,15 @@ let opened: Promise<IDBDatabase> | undefined;
 
 function db(): Promise<IDBDatabase> {
 	opened ??= new Promise((resolve, reject) => {
-		const request = indexedDB.open("bitextual-epub", 2);
+		const request = indexedDB.open("bitextual-epub", 3);
 		request.onupgradeneeded = () => {
-			for (const name of ["batches", "pending", "books", "bookdata"]) {
+			for (const name of [
+				"batches",
+				"pending",
+				"books",
+				"bookdata",
+				"originals",
+			]) {
 				if (!request.result.objectStoreNames.contains(name)) {
 					request.result.createObjectStore(name);
 				}
@@ -128,14 +144,88 @@ async function libraryGet(id: string): Promise<Uint8Array | undefined> {
 	return data ? new Uint8Array(data) : undefined;
 }
 
-async function libraryPut(book: LibraryBook, data: Uint8Array): Promise<void> {
+/** The EPUB the book came from, as uploaded. */
+async function libraryGetOriginal(
+	book: LibraryBook,
+): Promise<Uint8Array | undefined> {
+	if (!book.original) {
+		return undefined;
+	}
+	return (await libraryStoredOriginal(book.id)) ?? libraryGet(book.id);
+}
+
+/** The original only where it is kept apart from the book's own copy. */
+async function libraryStoredOriginal(
+	id: string,
+): Promise<Uint8Array | undefined> {
+	const data = await run<ArrayBuffer | undefined>(
+		"originals",
+		"readonly",
+		(store) => store.get(id),
+	);
+	return data ? new Uint8Array(data) : undefined;
+}
+
+/** Keeps a book, and the EPUB it came from when that differs from it. */
+async function libraryPut(
+	book: LibraryBook,
+	data: Uint8Array,
+	original?: Uint8Array,
+): Promise<void> {
 	const database = await db();
 	await new Promise<void>((resolve, reject) => {
 		const transaction = database.transaction(
-			["books", "bookdata"],
+			["books", "bookdata", "originals"],
 			"readwrite",
 		);
 		transaction.objectStore("bookdata").put(data.slice().buffer, book.id);
+		transaction.objectStore("books").put(book, book.id);
+		if (original) {
+			transaction
+				.objectStore("originals")
+				.put(original.slice().buffer, book.id);
+		}
+		transaction.oncomplete = () => resolve();
+		transaction.onerror = () => reject(transaction.error);
+		transaction.onabort = () => reject(transaction.error);
+	});
+}
+
+/**
+ * A book's copy replaced by a new one (a translation added), the copy it
+ * had kept as its original if it was the original until now.
+ */
+async function libraryReplace(
+	book: LibraryBook,
+	data: Uint8Array,
+): Promise<void> {
+	const database = await db();
+	await new Promise<void>((resolve, reject) => {
+		const transaction = database.transaction(
+			["books", "bookdata", "originals"],
+			"readwrite",
+		);
+		const originals = transaction.objectStore("originals");
+		const bookdata = transaction.objectStore("bookdata");
+		const write = () => bookdata.put(data.slice().buffer, book.id);
+		if (book.original) {
+			const has = originals.getKey(book.id);
+			has.onsuccess = () => {
+				if (has.result != null) {
+					write();
+					return;
+				}
+				const old = bookdata.get(book.id);
+				old.onsuccess = () => {
+					if (old.result) {
+						originals.put(old.result, book.id);
+					}
+					write();
+				};
+			};
+		} else {
+			write();
+		}
 		transaction.objectStore("books").put(book, book.id);
 		transaction.oncomplete = () => resolve();
 		transaction.onerror = () => reject(transaction.error);
@@ -147,10 +237,10 @@ async function libraryDelete(id?: string): Promise<void> {
 	const database = await db();
 	await new Promise<void>((resolve, reject) => {
 		const transaction = database.transaction(
-			["books", "bookdata"],
+			["books", "bookdata", "originals"],
 			"readwrite",
 		);
-		for (const name of ["books", "bookdata"]) {
+		for (const name of ["books", "bookdata", "originals"]) {
 			const store = transaction.objectStore(name);
 			if (id == null) {
 				store.clear();
