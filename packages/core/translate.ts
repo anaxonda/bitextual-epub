@@ -13,6 +13,7 @@ import type { AlignedParagraphPair } from "./align.ts";
 export {
 	createDeeplGlossary,
 	createDeeplTranslator,
+	createGoogleTranslator,
 	createLlmTranslator,
 	deeplTargetLanguage,
 	estimateTranslation,
@@ -814,6 +815,154 @@ function stripFence(text: string): string {
 
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// ------------------------------------------------- Google Translate (free)
+//
+// Google's free web endpoint, as used by translate.google.com's widgets: no
+// key, no cost, and it allows requests from web pages. It is unofficial and
+// rate-limited, so it suits articles and short books; a whole novel may run
+// into its limits (it then stops, and the cache resumes later). Like DeepL it
+// gets no story summary. Paragraphs travel together, separated by blank
+// lines, and are sent one by one if the reply doesn't split back cleanly.
+
+type GoogleConfig = {
+	/** An ISO code ("en") or a language name ("English"). */
+	targetLang: string;
+	sourceLang?: string;
+	fetchImpl?: typeof fetch;
+	retryDelayMs?: number;
+	/** Pause between requests, to stay under the rate limit. */
+	pauseMs?: number;
+};
+
+const GOOGLE_URL = "https://translate.googleapis.com/translate_a/single";
+const GOOGLE_MAX_CHARS = 4500;
+
+function googleLanguage(language: string): string {
+	const code = languageCode(language);
+	if (code === "und") {
+		throw new Error(
+			`Google Translate does not know the language "${language}"`,
+		);
+	}
+	return code;
+}
+
+function createGoogleTranslator(config: GoogleConfig): Translator {
+	const fetchImpl = config.fetchImpl ?? fetch;
+	const target = googleLanguage(config.targetLang);
+	const source = config.sourceLang ? googleLanguage(config.sourceLang) : "auto";
+	let lastRequest = 0;
+	const call = async (text: string): Promise<string> => {
+		for (let attempt = 0; ; attempt++) {
+			const wait = lastRequest + (config.pauseMs ?? 300) - Date.now();
+			if (wait > 0) {
+				await sleep(wait);
+			}
+			lastRequest = Date.now();
+			const response = await fetchImpl(
+				`${GOOGLE_URL}?client=gtx&sl=${source}&tl=${target}&dt=t`,
+				{
+					method: "POST",
+					headers: {
+						"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+					},
+					body: new URLSearchParams({ q: text }).toString(),
+					signal: AbortSignal.timeout(60_000),
+				},
+			);
+			if ((response.status === 429 || response.status >= 500) && attempt < 4) {
+				await sleep((config.retryDelayMs ?? 3000) * 2 ** attempt);
+				continue;
+			}
+			if (response.status === 429) {
+				throw new FatalLlmError(
+					"Google Translate's free limit was reached; try again later (finished paragraphs are kept), or use a model",
+				);
+			}
+			if (!response.ok) {
+				throw new Error(`Google Translate HTTP ${response.status}`);
+			}
+			const data = (await response.json()) as [Array<[string]> | null];
+			return (data[0] ?? []).map((segment) => segment[0] ?? "").join("");
+		}
+	};
+	// a paragraph longer than one request goes in pieces, split at sentences
+	const pieces = (text: string): string[] => {
+		if (text.length <= GOOGLE_MAX_CHARS) {
+			return [text];
+		}
+		const out: string[] = [];
+		let current = "";
+		for (const sentence of text.match(
+			/[^.!?…]+[.!?…]+["»”’)\]]*\s*|.+$/gsu,
+		) ?? [text]) {
+			if (current && current.length + sentence.length > GOOGLE_MAX_CHARS) {
+				out.push(current);
+				current = "";
+			}
+			current += sentence;
+			while (current.length > GOOGLE_MAX_CHARS) {
+				out.push(current.slice(0, GOOGLE_MAX_CHARS));
+				current = current.slice(GOOGLE_MAX_CHARS);
+			}
+		}
+		if (current) {
+			out.push(current);
+		}
+		return out;
+	};
+	const single = async (text: string): Promise<string> => {
+		const parts: string[] = [];
+		for (const piece of pieces(text)) {
+			parts.push((await call(piece)).trim());
+		}
+		return parts.join(" ");
+	};
+	return async (request) => {
+		const results = new Map<string, string>();
+		// group paragraphs into requests of up to GOOGLE_MAX_CHARS
+		const groups: Array<Array<{ id: string; text: string }>> = [];
+		let group: Array<{ id: string; text: string }> = [];
+		let size = 0;
+		for (const item of request.items) {
+			const text = item.text.replaceAll(/\n{2,}/g, "\n");
+			if (group.length && size + text.length + 2 > GOOGLE_MAX_CHARS) {
+				groups.push(group);
+				group = [];
+				size = 0;
+			}
+			group.push({ id: item.id, text });
+			size += text.length + 2;
+		}
+		if (group.length) {
+			groups.push(group);
+		}
+		for (const items of groups) {
+			if (items.length > 1) {
+				const joined = await call(items.map((item) => item.text).join("\n\n"));
+				const parts = joined.split(/\n\s*\n/u).map((part) => part.trim());
+				if (parts.length === items.length) {
+					items.forEach((item, index) => {
+						results.set(item.id, parts[index] ?? "");
+					});
+					continue;
+				}
+			}
+			for (const item of items) {
+				results.set(item.id, await single(item.text));
+			}
+		}
+		return {
+			translations: request.items.map((item) => ({
+				id: item.id,
+				text: results.get(item.id) ?? "",
+			})),
+			storySoFar: "",
+			newTerms: [],
+		};
+	};
 }
 
 // ------------------------------------------------------------- DeepL client

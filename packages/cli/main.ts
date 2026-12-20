@@ -1,4 +1,5 @@
 import { mkdir, readFile } from "node:fs/promises";
+import { request as httpsRequest } from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,7 @@ import {
 	type BatchResult,
 	createDeeplGlossary,
 	createDeeplTranslator,
+	createGoogleTranslator,
 	createLlmTranslator,
 	deeplTargetLanguage,
 	deleteDeeplGlossary,
@@ -378,7 +380,10 @@ marked as machine translation.
 
 Options:
   --to LANGUAGE        language to translate into (default: English)
-  --provider NAME      openrouter (default), openai, compatible, or deepl
+  --provider NAME      openrouter (default), openai, compatible, deepl, or google
+                       (Google Translate's free web service: no key or cost;
+                       fine for articles and short books, rate-limited for long
+                       ones, and gets no story context)
   --model MODEL        any model the provider offers; default openai/gpt-6-luna
                        (openrouter), gpt-6-luna (openai). For deepl, the model
                        type: quality_optimized or latency_optimized
@@ -549,6 +554,12 @@ async function translateBook(
 			billedCharacters += result.billedCharacters ?? 0;
 			return result;
 		};
+	} else if (values.provider === "google") {
+		translator = createGoogleTranslator({
+			fetchImpl: nodeHttpsFetch,
+			targetLang: values.to,
+			...(values.from ? { sourceLang: values.from } : {}),
+		});
 	} else {
 		translator = createLlmTranslator(await llmConfig(values));
 	}
@@ -713,7 +724,7 @@ async function llmConfig(values: {
 		};
 	}
 	throw new Error(
-		`unknown --provider ${provider}: use openrouter, openai, compatible or deepl`,
+		`unknown --provider ${provider}: use openrouter, openai, compatible, deepl or google`,
 	);
 }
 
@@ -798,4 +809,48 @@ const currentFile = fileURLToPath(import.meta.url);
 const isDirectlyExecuted = currentFile === process.argv[1];
 if (isDirectlyExecuted) {
 	await main();
+}
+
+/**
+ * A minimal fetch over node:https. Google's free translation endpoint answers
+ * Node's built-in fetch with HTTP 429 (it seems to recognise the client), but
+ * not plain node:https requests.
+ */
+function nodeHttpsFetch(
+	input: string | URL | Request,
+	init?: RequestInit,
+): Promise<Response> {
+	return new Promise((resolve, reject) => {
+		const url = new URL(String(input));
+		const body = typeof init?.body === "string" ? init.body : undefined;
+		const headers: Record<string, string> = {
+			"User-Agent": "Mozilla/5.0",
+			...(init?.headers as Record<string, string> | undefined),
+		};
+		if (body !== undefined) {
+			headers["Content-Length"] = String(Buffer.byteLength(body));
+		}
+		const req = httpsRequest(
+			url,
+			{ method: init?.method ?? "GET", headers, timeout: 60_000 },
+			(res) => {
+				const chunks: Buffer[] = [];
+				res.on("data", (chunk: Buffer) => chunks.push(chunk));
+				res.on("end", () => {
+					resolve(
+						new Response(Buffer.concat(chunks), {
+							status: res.statusCode ?? 500,
+						}),
+					);
+				});
+				res.on("error", reject);
+			},
+		);
+		req.on("timeout", () => req.destroy(new Error("request timed out")));
+		req.on("error", reject);
+		if (body !== undefined) {
+			req.write(body);
+		}
+		req.end();
+	});
 }

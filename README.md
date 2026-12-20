@@ -197,10 +197,17 @@ node packages/cli/main.ts --translate "book.epub" --to English \
 - **Providers:** OpenRouter (default, key `OPENROUTER_API_KEY`), OpenAI
   (`--provider openai`, `OPENAI_API_KEY`), any OpenAI-compatible server such as a
   local Ollama (`--provider compatible --base-url http://localhost:11434/v1 --model …`),
-  or DeepL (`--provider deepl`, `DEEPL_API_KEY`; a Free key works). Keys come from the
+  DeepL (`--provider deepl`, `DEEPL_API_KEY`; a Free key works), or Google Translate's
+  free service (`--provider google`, no key). Keys come from the
   environment or from `--env-file`. The default model is `openai/gpt-6-luna`;
   `--model` picks any other the provider offers (for DeepL: `quality_optimized` or
   `latency_optimized`).
+- **Google Translate, free** (`--provider google`): no key and no cost. It's Google's
+  free web service, so it's rate-limited and unofficial: fine for articles and
+  short books (all of *Candide*, 412 paragraphs, took 85 seconds), but a long
+  novel may hit the limit. It then stops with a message; finished paragraphs are
+  kept, and running again later continues. Like DeepL it gets no story summary,
+  and the translations are more literal than a language model's.
 - **DeepL vs a language model:** DeepL translates sentence by sentence. It gets the
   passages just before each request as context, and a `--glossary` becomes a DeepL
   glossary, but it has no story summary and learns no terms, so names and forms of

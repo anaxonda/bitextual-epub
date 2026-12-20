@@ -5,6 +5,7 @@ import {
 	type BatchResult,
 	createDeeplGlossary,
 	createDeeplTranslator,
+	createGoogleTranslator,
 	deeplTargetLanguage,
 	FatalLlmError,
 	languageCode,
@@ -391,5 +392,73 @@ test("DeepL: language codes and glossaries", async () => {
 	assert.deepEqual(
 		[body.source_lang, body.target_lang, body.entries, body.entries_format],
 		["fr", "en", "Proviseur\tHeadmaster", "tsv"],
+	);
+});
+
+test("Google: paragraphs travel together and come back in order", async () => {
+	const calls: string[] = [];
+	const fetchImpl = (async (_url: string, init: RequestInit) => {
+		const q = new URLSearchParams(String(init.body)).get("q") ?? "";
+		calls.push(q);
+		// echo each line in upper case, as Google returns segments
+		const segments = q.split(/(?<=\n)/u).map((line) => [line.toUpperCase()]);
+		return new Response(JSON.stringify([segments]), { status: 200 });
+	}) as typeof fetch;
+	const translate = createGoogleTranslator({
+		targetLang: "English",
+		fetchImpl,
+		pauseMs: 0,
+	});
+	const result = await translate({
+		targetLanguage: "en",
+		storySoFar: "",
+		terms: [],
+		previous: [],
+		items: [
+			{ id: "1", text: "un" },
+			{ id: "2", text: "deux\n\n\ntrois" },
+		],
+	});
+	assert.deepEqual(
+		result.translations.map((item) => item.text),
+		["UN", "DEUX\nTROIS"],
+	);
+	assert.equal(calls.length, 1);
+});
+
+test("Google: a long paragraph goes in pieces; a lasting 429 stops", async () => {
+	const sizes: number[] = [];
+	const ok = (async (_url: string, init: RequestInit) => {
+		const q = new URLSearchParams(String(init.body)).get("q") ?? "";
+		sizes.push(q.length);
+		return new Response(JSON.stringify([[["x"]]]), { status: 200 });
+	}) as typeof fetch;
+	const long = "Une phrase assez longue pour remplir. ".repeat(300);
+	await createGoogleTranslator({ targetLang: "en", fetchImpl: ok, pauseMs: 0 })(
+		{
+			targetLanguage: "en",
+			storySoFar: "",
+			terms: [],
+			previous: [],
+			items: [{ id: "1", text: long }],
+		},
+	);
+	assert.ok(sizes.length >= 3 && Math.max(...sizes) <= 4500, String(sizes));
+	const limited = (async () =>
+		new Response("busy", { status: 429 })) as unknown as typeof fetch;
+	await assert.rejects(
+		createGoogleTranslator({
+			targetLang: "en",
+			fetchImpl: limited,
+			pauseMs: 0,
+			retryDelayMs: 1,
+		})({
+			targetLanguage: "en",
+			storySoFar: "",
+			terms: [],
+			previous: [],
+			items: [{ id: "1", text: "a" }],
+		}),
+		/free limit/,
 	);
 });
