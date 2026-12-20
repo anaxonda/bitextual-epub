@@ -270,6 +270,18 @@ test(
 		);
 		assert.equal(await page.isHidden("#model-panel"), true);
 		await page.check("#fill");
+		// a ticked box the browser restores on reload shows the settings too
+		await page.reload();
+		await page.evaluate(() => {
+			(document.getElementById("fill") as HTMLInputElement).checked = true;
+			window.dispatchEvent(new PageTransitionEvent("pageshow"));
+		});
+		assert.equal(await page.isVisible("#model-panel"), true);
+		await page.setInputFiles("#original", fixturePath("bovary.french.epub"));
+		await page.setInputFiles(
+			"#translation",
+			fixturePath("bovary.english.epub"),
+		);
 		assert.equal(await page.isVisible("#model-panel"), true);
 		assert.equal(await page.isHidden("#target-row"), true);
 		// no key yet: nothing to make

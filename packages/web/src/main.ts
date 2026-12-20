@@ -912,5 +912,13 @@ window.addEventListener("beforeunload", (event) => {
 	}
 });
 
+// Browsers restore ticked boxes and chosen options on reload or Back
+// without a change event: show the panels they call for.
+window.addEventListener("pageshow", () => {
+	showModelPanel();
+	update();
+});
+showModelPanel();
+update();
 renderKey();
 void finishConnect();
