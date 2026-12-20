@@ -109,15 +109,18 @@ node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/
 
 ![Madame Bovary in French and English in the web reader](docs/web-reader.png)
 
-Keys in the reader: ← and → move between chapters, T opens the contents, R
-switches to tap-to-reveal, / searches. The book's own footnotes are set apart,
+Layouts: side by side (also on phones, in two narrower columns), alternating,
+or tap-to-reveal. **Aa** opens the text settings: size, font (book, classic or
+sans), line spacing, width and theme (auto, dark, light or sepia), kept per
+book. Keys in the reader: ← and → move between chapters, T opens the contents,
+R switches to tap-to-reveal, + and − change the size, / searches. The book's own footnotes are set apart,
 and their markers open them in a popup by the text; links inside the book, such
 as a contents page, work.
 
 **Definitions and translations in the reader.** Both are off until used, and
 work in a downloaded file, in the website's preview and in the example:
 
-- **Definitions (Aa, or D):** with it on, rest the pointer on a word (on a
+- **Definitions (the translate icon, or D):** with it on, rest the pointer on a word (on a
   phone, tap it) and its definition shows in about half a second. It comes from
   English Wiktionary (free, no key), and an inflected form leads to its base
   word (*chassé* → *chasser*: to hunt, to chase, to drive off). With a model

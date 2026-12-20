@@ -364,6 +364,11 @@ test(
 				/<button id="define".*?<\/button><button id="lookup-settings".*?<\/button>/u,
 				"",
 			)
+			// older files had separate size and theme buttons
+			.replace(
+				/<button id="text-settings".*?<\/button>/u,
+				'<button id="font-down">A−</button><button id="font-up">A+</button><button id="theme">◐</button>',
+			)
 			.replace(/<title>[^<]*<\/title>/u, "<title>Older reader</title>");
 
 		const { page, problems } = await openPage();
@@ -429,7 +434,9 @@ test(
 		await page.click(
 			"#lib-list .book:has-text('Older reader') button:has-text('Read')",
 		);
-		await frame.locator("#define").waitFor();
+		await frame.locator("#define svg").waitFor();
+		await frame.locator("#text-settings").waitFor();
+		assert.equal(await frame.locator("#font-down, #theme").count(), 0);
 		await page.click("#close-reader");
 
 		// everything as one file, opened in another browser

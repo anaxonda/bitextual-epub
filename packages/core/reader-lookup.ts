@@ -65,6 +65,7 @@ function modelReady(){return cfg.provider==="local"?Boolean(modelName()):Boolean
 function endpoint(){return cfg.provider==="openai"?"https://api.openai.com/v1/chat/completions":cfg.provider==="openrouter"?"https://openrouter.ai/api/v1/chat/completions":cfg.base.replace(/\/$/,"")+"/chat/completions"}
 
 var defBtn=d.getElementById("define"),setBtn=d.getElementById("lookup-settings");
+if(defBtn&&!defBtn.querySelector("svg"))defBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.87 15.07l-2.54-2.51.03-.03c1.74-1.94 2.98-4.17 3.71-6.53H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg>';
 function setDefine(on){cfg.define=on;sset(P+"define",on?"1":null);b.classList.toggle("define-on",on);defBtn.classList.toggle("on",on);defBtn.setAttribute("aria-pressed",on?"true":"false");
  defBtn.title=on?"Definitions on: rest the pointer on a word (D)":"Definitions: off (D)";if(!on)hide()}
 defBtn.onclick=function(){setDefine(!cfg.define)};

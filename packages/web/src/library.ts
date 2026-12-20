@@ -382,6 +382,9 @@ window.addEventListener("pagehide", () => {
 					"fs",
 					"theme",
 					"breaks",
+					"font",
+					"lh",
+					"width",
 				]) {
 					localStorage.removeItem(`bt:lib:${id}:${suffix}`);
 				}

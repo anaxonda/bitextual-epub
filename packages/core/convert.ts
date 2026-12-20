@@ -408,16 +408,17 @@ function upgradeReaderHtml(html: string): string {
 		],
 		[
 			'id="define"',
-			'<button id="define" title="Definitions: off (D)" aria-label="Definitions" aria-pressed="false">Aa</button><button id="lookup-settings" title="Definitions and translations: settings" aria-label="Definitions and translations: settings">⚙</button>',
+			'<button id="define" title="Definitions: off (D)" aria-label="Definitions" aria-pressed="false"></button><button id="lookup-settings" title="Definitions and translations: settings" aria-label="Definitions and translations: settings">⚙</button>',
 		],
 	]
 		.filter(([id]) => !out.includes(id as string))
 		.map(([, button]) => button)
 		.join("");
 	if (missing) {
+		// before the text buttons: A− in older files, Aa in newer ones
 		out = out.replace(
-			'<button id="font-down"',
-			() => `${missing}<button id="font-down"`,
+			/<button id="(font-down|text-settings)"/u,
+			(found) => `${missing}${found}`,
 		);
 	}
 	if (!out.includes("data-source-code=")) {
