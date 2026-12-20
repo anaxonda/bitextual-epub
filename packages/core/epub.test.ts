@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { epubToText } from "./epub.ts";
@@ -34,3 +34,25 @@ const epubToTextEpub3 = (expected: string) => async () => {
 	const text = await epubToText(arr);
 	assert.strictEqual(text.text, expected);
 };
+
+test("every bundled dictionary is named <target>-<source> with real language codes", async () => {
+	const dir = new URL("./dictionaries/", import.meta.url);
+	// ISO 639-3 codes franc reports for the languages we ship dictionaries for
+	const known = new Set(["eng", "spa", "fra", "deu", "ita", "tur"]);
+	for (const name of await readdir(dir)) {
+		const match = /^([a-z]{3})-([a-z]{3})\.dic$/.exec(name);
+		assert.ok(match, `${name}: not <target>-<source>.dic`);
+		assert.ok(
+			known.has(match[1] as string),
+			`${name}: unknown code ${match[1]}`,
+		);
+		assert.ok(
+			known.has(match[2] as string),
+			`${name}: unknown code ${match[2]}`,
+		);
+		const first = (await readFile(new URL(name, dir), "utf8"))
+			.split("\n")
+			.find((line) => /^[a-z]{3,} @ [a-z]{3,}$/.test(line));
+		assert.ok(first, `${name}: no "word @ word" lines`);
+	}
+});
