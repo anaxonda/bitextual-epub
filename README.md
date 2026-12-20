@@ -163,7 +163,7 @@ node packages/cli/main.ts --translate "book.epub" --to English \
 - **Resuming:** finished requests are kept in a cache
   (`~/.cache/bitextual-epub/`, or `--cache PATH`), so an interrupted run picks up
   where it stopped and a second run costs nothing.
-- **Trying it out:** `--limit 40` translates only the first 40 passages.
+- **Trying it out:** `--limit 40` translates only the first 40 passages (of the chosen chapters, with `--chapters`).
 - **Choosing chapters:** `--list-chapters` lists the book's chapters with their
   paragraph counts and estimated cost; `--chapters 1-3,7` translates only those,
   and the rest of the book stays as it is. Translating more chapters later reuses

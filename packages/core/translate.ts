@@ -102,8 +102,9 @@ const SHORT_MIN_CHARS = 60;
  */
 async function translatePassages(
 	passages: string[],
-	options: TranslateOptions,
+	givenOptions: TranslateOptions,
 ): Promise<AlignedParagraphPair[]> {
+	const options = limitToOnly(passages, givenOptions);
 	const pieces = passages.map((passage) =>
 		splitLongPassage(passage, MAX_PASSAGE_CHARS),
 	);
@@ -118,14 +119,10 @@ async function translatePassages(
 			firstPiece.set(index, flatIndex);
 		}
 	}
-	const limit = options.limit;
 	const only = options.only;
 	const breaks = options.batchBreaks;
 	const translated = await translateWholePassages(pieces.flat(), {
 		...options,
-		...(limit === undefined
-			? {}
-			: { limit: owner.filter((index) => index < limit).length }),
 		...(only
 			? {
 					only: new Set(
@@ -153,6 +150,32 @@ async function translatePassages(
 		const joined = parts.every((part) => part) ? parts.join("\n") : "";
 		return [[passage], joined ? [joined] : []];
 	});
+}
+
+/**
+ * `limit` means the first N passages that would be translated (of the chosen
+ * chapters, leaving out skipped ones), so a trial run always translates
+ * something. It is turned into an `only` set here.
+ */
+function limitToOnly(
+	passages: string[],
+	options: TranslateOptions,
+): TranslateOptions {
+	if (options.limit === undefined) {
+		return options;
+	}
+	const { limit, ...rest } = options;
+	const chosen = passages
+		.map((text, index) => ({ index, text: text.trim() }))
+		.filter(
+			({ index, text }) =>
+				(!options.only || options.only.has(index)) &&
+				needsTranslation(text) &&
+				!options.skipPattern?.test(text),
+		)
+		.slice(0, limit)
+		.map(({ index }) => index);
+	return { ...rest, only: new Set(chosen) };
 }
 
 /** Splits at line breaks, then sentence ends, into pieces of at most `max`. */
@@ -436,16 +459,15 @@ function planBatches(
 ): Array<Array<{ index: number; text: string }>> {
 	const maxItems = options.maxItems ?? MAX_ITEMS;
 	const maxChars = options.maxChars ?? MAX_CHARS;
-	const limit = Math.min(options.limit ?? passages.length, passages.length);
 	const toTranslate = passages
-		.slice(0, limit)
 		.map((text, index) => ({ index, text: text.trim() }))
 		.filter(
 			({ index, text }) =>
 				(!options.only || options.only.has(index)) &&
 				needsTranslation(text) &&
 				!options.skipPattern?.test(text),
-		);
+		)
+		.slice(0, options.limit ?? passages.length);
 	const breaks = [...(options.batchBreaks ?? [])].sort((a, b) => a - b);
 	const batches: Array<typeof toTranslate> = [];
 	let current: typeof toTranslate = [];

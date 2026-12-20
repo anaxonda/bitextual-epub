@@ -200,6 +200,15 @@ test(
 			/^3 of \d+ chapters · \d+ paragraphs/,
 		);
 
+		// a trial translates the start of the chosen chapters, not of the book
+		await page.click("#trial");
+		await page.waitForSelector("#result-box:not([hidden])", {
+			timeout: 240_000,
+		});
+		const trial = (await page.textContent("#summary")) ?? "";
+		const trialCount = Number(trial.match(/(\d+) paragraphs? translated/)?.[1]);
+		assert.ok(trialCount > 0 && trialCount <= 30, trial);
+
 		await page.click('#output-seg [data-value="footnotes"]');
 		await page.click("#make");
 		await page.waitForSelector(

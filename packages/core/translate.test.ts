@@ -60,7 +60,8 @@ test("leaves numbers and ornaments alone, and stops at the limit", async () => {
 	const pairs = await translatePassages(passages, {
 		targetLanguage: "English",
 		translator: echoTranslator(),
-		limit: 4,
+		// the limit counts passages that get translated: Hola and CIVIL
+		limit: 2,
 	});
 	assert.deepEqual(
 		pairs.map(([, target]) => target),

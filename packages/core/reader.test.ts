@@ -81,3 +81,28 @@ test("the reader pairs each paragraph with its translation", async () => {
 	assert.match(html, /<nav id="toc"/);
 	assert.doesNotMatch(html, /<script[^>]+src=|src="https?:/);
 });
+
+test("a limit counts the chosen passages, not the book's first ones", async () => {
+	const { translatePassages } = await import("./translate.ts");
+	const passages = Array.from(
+		{ length: 80 },
+		(_, i) => `Paragraph number ${i} of the book.`,
+	);
+	const seen: string[] = [];
+	const pairs = await translatePassages(passages, {
+		targetLanguage: "English",
+		only: new Set(Array.from({ length: 20 }, (_, i) => 50 + i)),
+		limit: 5,
+		translator: async (request) => {
+			seen.push(...request.items.map((item) => item.text));
+			return {
+				translations: request.items.map(({ id }) => ({ id, text: `T${id}` })),
+				storySoFar: "",
+				newTerms: [],
+			};
+		},
+	});
+	assert.equal(seen.length, 5);
+	assert.match(seen[0] ?? "", /number 50 /);
+	assert.equal(pairs.filter(([, target]) => target.length > 0).length, 5);
+});
