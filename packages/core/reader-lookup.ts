@@ -72,8 +72,8 @@ setDefine(cfg.define);
 
 // ---- caches: memory, and this browser's storage for definitions
 var mem=new Map();
-function cached(k){if(mem.has(k))return mem.get(k);var s=sget(P+"c2:"+k);if(s){try{var v=JSON.parse(s);mem.set(k,v);return v}catch(e){}}return undefined}
-function keep(k,v){mem.set(k,v);try{localStorage.setItem(P+"c2:"+k,JSON.stringify(v))}catch(e){}}
+function cached(k){if(mem.has(k))return mem.get(k);var s=sget(P+"c4:"+k);if(s){try{var v=JSON.parse(s);mem.set(k,v);return v}catch(e){}}return undefined}
+function keep(k,v){mem.set(k,v);try{localStorage.setItem(P+"c4:"+k,JSON.stringify(v))}catch(e){}}
 var inflight=new Map();
 function once(k,make){if(inflight.has(k))return inflight.get(k);var p=make().finally(function(){inflight.delete(k)});inflight.set(k,p);return p}
 
@@ -85,17 +85,28 @@ function plain(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>"
 function formOf(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>","text/html");if(!t.querySelector(".form-of-definition"))return null;
  var a=t.querySelector(".form-of-definition-link a")||[].slice.call(t.querySelectorAll(".form-of-definition a[href^='/wiki/']")).filter(function(x){return!/^\/wiki\/[^#]*:/.test(x.getAttribute("href"))}).pop();
  if(!a)return null;var m=(a.getAttribute("href")||"").match(/^\/wiki\/([^#?]+)/);return m?decodeURIComponent(m[1]).replace(/_/g," "):null}
-function wiktFetch(word){return fetch("https://en.wiktionary.org/api/rest_v1/page/definition/"+encodeURIComponent(word.replace(/ /g,"_"))).then(function(r){return r.ok?r.json():null}).catch(function(){return null})}
-function wiktParse(json,lang){var entries=(json&&json[lang])||[],out=[],base=null,form="";
- entries.forEach(function(e){var defs=[];(e.definitions||[]).forEach(function(x){if(!x.definition)return;var t=plain(x.definition);if(!t)return;var f=formOf(x.definition);if(f&&!base){base=f;form=t}defs.push(t)});
-  if(defs.length)out.push({pos:e.partOfSpeech||"",defs:defs.slice(0,4)})});return {senses:out,base:base,form:form}}
+// 404 means the word has no entry; a rate limit (429) or a network error is
+// retried once after a pause and then reported, never cached as "not found".
+function wiktFetch(word,retry){return fetch("https://en.wiktionary.org/api/rest_v1/page/definition/"+encodeURIComponent(word.replace(/ /g,"_")))
+ .then(function(r){if(r.ok)return r.json();if(r.status===404)return null;throw new Error("HTTP "+r.status)})
+ .catch(function(e){if(retry)throw e;return new Promise(function(ok){setTimeout(ok,700)}).then(function(){return wiktFetch(word,true)})})}
+// Not followed to another word: notes on spelling and usage, not inflections.
+var NOT_A_BASE=/^(misspelling|ellipsis|eye dialect|nonstandard|obsolete|archaic|dated|rare|pronunciation spelling|abbreviation|initialism|acronym|clipping|contraction|synonym)\b/i;
+// Translingual entries (symbols, codes) are left out.
+function wiktParse(json,lang){var entries=((json&&json[lang])||[]).filter(function(e){return e.language!=="Translingual"}),out=[],base=null,form="",formFirst=false,formPos="";
+ entries.forEach(function(e,ei){var defs=[],own=0;(e.definitions||[]).forEach(function(x,xi){if(!x.definition)return;var t=plain(x.definition);if(!t)return;var f=formOf(x.definition);
+   if(f&&!NOT_A_BASE.test(t)){if(!base){base=f;form=t;formPos=e.partOfSpeech||"";formFirst=out.length===0&&defs.length===0}}else own++;defs.push(t)});
+  if(defs.length)out.push({pos:e.partOfSpeech||"",defs:defs.slice(0,4),own:own>0})});return {senses:out,base:base,form:form,formFirst:formFirst,formPos:formPos}}
 function wiktionary(word,lang){var k="w:"+lang+":"+word,c=cached(k);if(c!==undefined)return Promise.resolve(c);
  return once(k,function(){
   return wiktFetch(word).then(function(j){var r=wiktParse(j,lang);
    if(!r.senses.length&&word!==word.toLowerCase())return wiktFetch(word.toLowerCase()).then(function(j2){return {r:wiktParse(j2,lang),w:word.toLowerCase()}});return {r:r,w:word}})
-  .then(function(x){var r=x.r,res={word:x.w,senses:r.senses,base:null,form:r.form,baseSenses:[]};
-   if(r.base&&r.base.toLowerCase()!==x.w.toLowerCase()){return wiktFetch(r.base).then(function(j3){var rb=wiktParse(j3,lang);res.base=r.base;res.baseSenses=rb.senses;keep(k,res);return res})}
+  .then(function(x){var r=x.r,res={word:x.w,senses:r.senses,base:null,form:r.form,formFirst:r.formFirst,baseSenses:[]};
+   if(r.base&&r.base.toLowerCase()!==x.w.toLowerCase()){return wiktFetch(r.base).then(function(j3){res.base=r.base;// the base word's senses with the inflection's part of speech first
+     var bs=wiktParse(j3,lang).senses;res.baseSenses=bs.filter(function(x){return x.pos===r.formPos}).concat(bs.filter(function(x){return x.pos!==r.formPos}));keep(k,res);return res})}
    keep(k,res);return res})});}
+
+window.bitextualLookup={wiktionary:wiktionary};
 
 // ---- the model, streamed
 // Lookups ask for no reasoning: with gpt-6-luna that brings the first words
@@ -138,11 +149,14 @@ function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
  var useModel=cfg.source==="model"&&modelReady();
  {
   wiktionary(w.word,lang).then(function(r){if(lkFor!==w.key)return;body.textContent="";
-   if(r.base){body.appendChild(el("div","form",r.form||("form of "+r.base)));if(r.baseSenses.length){body.appendChild(el("div","hw",r.base));renderSenses(body,r.baseSenses,2)}
-    var other=r.senses.filter(function(s){return s.defs.every(function(t){return t!==r.form})});if(other.length){body.appendChild(el("div","muted","Also: "+other.map(function(s){return s.pos.toLowerCase()+", "+s.defs[0]}).join("; ")))}}
-   else if(r.senses.length){renderSenses(body,r.senses,3)}
+   // the word's own senses, and an inflection's base word: whichever the
+   // dictionary lists first comes first
+   var own=r.senses.filter(function(s){return s.own}).map(function(s){return {pos:s.pos,defs:s.defs.filter(function(t){return t!==r.form})}}).filter(function(s){return s.defs.length});
+   function showBase(){body.appendChild(el("div","form",r.form||("form of "+r.base)));if(r.baseSenses.length){body.appendChild(el("div","hw",r.base));renderSenses(body,r.baseSenses,2)}}
+   if(r.base&&(r.formFirst||!own.length)){showBase();if(own.length)body.appendChild(el("div","muted","Also: "+own.map(function(s){return s.pos.toLowerCase()+", "+s.defs[0]}).join("; ")))}
+   else if(own.length||r.senses.length){renderSenses(body,own.length?own:r.senses,3);if(r.base){body.appendChild(el("div","muted","Also: "+r.form))}}
    else body.appendChild(el("div","muted","Not in Wiktionary."+(modelReady()?"":" Add a model in ⚙ for the meaning in this sentence.")));
-   var a=el("a","src-link","Wiktionary ↗");a.href="https://en.wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word)+"#"+encodeURIComponent((SRC&&lang===wikiLang(root.getAttribute("data-source-code"))?SRC:TGT).replace(/ /g,"_"));a.target="_blank";a.rel="noopener";body.appendChild(a);place(w.rect)})}
+   var a=el("a","src-link","Wiktionary ↗");a.href="https://en.wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word)+"#"+encodeURIComponent((SRC&&lang===wikiLang(root.getAttribute("data-source-code"))?SRC:TGT).replace(/ /g,"_"));a.target="_blank";a.rel="noopener";body.appendChild(a);place(w.rect)}).catch(function(){if(lkFor!==w.key)return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));place(w.rect)})}
  if(useModel){var ai=el("div","ai");ai.appendChild(el("div","lbl","In this sentence"));var t=el("div",null,"…");ai.appendChild(t);pop.appendChild(ai);
   inContext(w.word,w.sentence,w.lang,function(x){if(lkFor===w.key){t.textContent=x;place(w.rect)}}).catch(function(e){if(lkFor===w.key){t.className="err";t.textContent=e.message}})}}
 
