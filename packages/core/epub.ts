@@ -106,7 +106,7 @@ class Epub {
 		const sections: EpubSpineDocument[] = [];
 		let sectionIndex = 1;
 		for await (const [path, html] of this.spineDocuments()) {
-			const text = normalizeSectionText(htmlToText(html));
+			const text = normalizeSectionText(htmlToText(expandSelfClosing(html)));
 			if (!isMeaningfulSectionText(text)) {
 				continue;
 			}
@@ -284,6 +284,39 @@ function mkManifestMap(manifest: Element): Map<string, string> {
 		.filter((item): item is [string, string] => item !== null);
 	const itemMap = new Map(itemPairs);
 	return itemMap;
+}
+
+const VOID_ELEMENTS = new Set([
+	"area",
+	"base",
+	"br",
+	"col",
+	"embed",
+	"hr",
+	"img",
+	"input",
+	"link",
+	"meta",
+	"param",
+	"source",
+	"track",
+	"wbr",
+]);
+
+/**
+ * EPUB pages are XHTML, where an empty element may be written `<pre/>`.
+ * The HTML text converter reads that as an opening tag left open, so an
+ * empty `<pre/>` would keep every line break after it (Gutenberg's
+ * Candide has one). Written out as a pair, it means what XHTML means.
+ */
+function expandSelfClosing(html: string): string {
+	return html.replace(
+		/<([A-Za-z][\w:.-]*)(\s[^<>]*?)?\s*\/>/g,
+		(whole, tag: string, attributes = "") =>
+			VOID_ELEMENTS.has(tag.toLowerCase())
+				? whole
+				: `<${tag}${attributes}></${tag}>`,
+	);
 }
 
 function normalizeSectionText(text: string): string {

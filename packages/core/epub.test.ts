@@ -56,3 +56,29 @@ test("every bundled dictionary is named <target>-<source> with real language cod
 		assert.ok(first, `${name}: no "word @ word" lines`);
 	}
 });
+
+test("an empty <pre/> does not keep later line breaks", async () => {
+	const { default: JSZip } = await import("jszip");
+	const { epubSections } = await import("./epub.ts");
+	const zip = new JSZip();
+	zip.file("mimetype", "application/epub+zip");
+	zip.file(
+		"META-INF/container.xml",
+		`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+	);
+	zip.file(
+		"book.opf",
+		`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+	);
+	zip.file(
+		"a.xhtml",
+		`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>T</title></head><body><pre/><p>Candide walked\na long while<br/>without knowing where.</p></body></html>`,
+	);
+	const [section] = await epubSections(
+		await zip.generateAsync({ type: "arraybuffer" }),
+	);
+	assert.equal(
+		section?.text,
+		"Candide walked a long while\nwithout knowing where.",
+	);
+});
