@@ -10,6 +10,7 @@ import {
 	describeEpub,
 	drmProtection,
 	footnotesToInline,
+	footnotesToPlain,
 	isReaderHtml,
 	upgradeReaderHtml,
 	withParagraphBreaks,
@@ -211,4 +212,25 @@ test("DRM: encrypted content is refused, obfuscated fonts are not", async () => 
 	}
 	assert.equal(await drmProtection(kobo), true);
 	assert.match(DRM_MESSAGE, /DRM-protected and can't be opened/);
+});
+
+test("a footnote EPUB without its translations is the plain book", async () => {
+	const { footnotes } = await both();
+	const plain = await footnotesToPlain(footnotes);
+	assert.equal((await describeEpub(plain)).layout, undefined);
+	const zip = await JSZip.loadAsync(plain);
+	const names = Object.keys(zip.files);
+	assert.ok(!names.some((name) => name.includes(".bitextual-notes.")));
+	for (const name of names) {
+		const text = (await zip.file(name)?.async("text")) ?? "";
+		assert.ok(!/bitextual-(note-ref|translation-note)/u.test(text), name);
+	}
+	const original = await readBookForTranslation(
+		await readFile(fixturePath("bovary.french.epub")),
+	);
+	const again = await readBookForTranslation(plain);
+	assert.deepEqual(
+		again.units.map((unit) => unit.text),
+		original.units.map((unit) => unit.text),
+	);
 });

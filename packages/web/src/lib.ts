@@ -1,0 +1,830 @@
+// bitextual.js: the browser bundle. One ES module with a small API for
+// other sites (epub-tools) to make bilingual books with: describe, pair,
+// translate, estimate, convert, read, and keep books. EPUBs go in and come
+// out as Uint8Arrays. It runs in a module Worker or on the page, touches no
+// DOM, and fetches its WebAssembly and word lists relative to its own URL.
+// The work is done by engine.ts, the same code the website's worker runs.
+// See docs/bundle-api.md.
+
+import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
+import type { GapKind } from "@bitextual/core/book.ts";
+import { describeEpub as describeBilingual } from "@bitextual/core/convert.ts";
+import type { ResizeImage } from "@bitextual/core/reader.ts";
+import { languageName } from "@bitextual/core/reader.ts";
+import {
+	type BatchResult,
+	createDeeplTranslator,
+	createGoogleTranslator,
+	createLlmTranslator,
+	deeplTargetLanguage,
+	estimateTranslation,
+	type GlossaryTerm,
+	languageCode,
+	parseGlossary,
+	type Translator,
+} from "@bitextual/core/translate.ts";
+import {
+	BitextualError,
+	type BookInfo,
+	convertBook,
+	type ErrorCode,
+	exportLibrary,
+	type Fill,
+	friendlyError,
+	inspectBook,
+	isZip,
+	openFile,
+	pairBooks,
+	readerInfo,
+	refuseDrm,
+	resizeImage,
+	translateBook,
+} from "./engine.ts";
+import { createStore, type LibraryBook, type Store } from "./store.ts";
+
+export {
+	BitextualError,
+	convert,
+	describe,
+	describeEpub,
+	estimate,
+	library,
+	openLibrary,
+	pair,
+	readerHtml,
+	translate,
+	version,
+};
+export type {
+	BookDescription,
+	BookKind,
+	ConvertOptions,
+	ErrorCode,
+	Estimate,
+	EstimateOptions,
+	GlossaryTerm,
+	Library,
+	LibraryBookData,
+	LibraryEntry,
+	PairOptions,
+	Progress,
+	Provider,
+	ReaderOptions,
+	RunOptions,
+	TranslateOptions,
+	TranslatorOptions,
+};
+
+declare const __BITEXTUAL_VERSION__: string | undefined;
+
+/** The git commit the bundle was built from ("dev" when not built). */
+const version: string =
+	typeof __BITEXTUAL_VERSION__ === "string" ? __BITEXTUAL_VERSION__ : "dev";
+
+type Bytes = Uint8Array | ArrayBuffer;
+
+/** How far a long call is: done of total (0 of 0 while a step can't be counted), and what it's doing. */
+type Progress = (
+	done: number,
+	total: number,
+	message: string,
+	/** For translating: US dollars spent so far, where the provider says. */
+	dollars?: number,
+) => void;
+
+type RunOptions = {
+	onProgress?: Progress;
+	signal?: AbortSignal;
+	/** What was done, in plain sentences (e.g. "1,412 of 1,500 passages matched…"). */
+	onReport?: (lines: string[]) => void;
+};
+
+type BookKind = "plain" | "footnote" | "inline" | "reader-html";
+
+type BookDescription = {
+	title: string;
+	author: string;
+	/** The book's language code ("fr"), when known. */
+	language: string;
+	/** Empty for a web reader. Numbers are what `translate`'s `chapters` takes. */
+	chapters: { number: number; title: string; paragraphs: number }[];
+	kind: BookKind;
+	/** The translations' language code, for a bilingual book. */
+	translationLanguage?: string;
+	/** Some or all translations are machine-made. */
+	machine?: boolean;
+};
+
+type Provider = "google" | "openrouter" | "openai" | "compatible" | "deepl";
+
+type TranslatorOptions = {
+	/**
+	 * google: Google Translate's free web endpoint (no key; rate-limited);
+	 * openrouter, openai: a key; compatible: any OpenAI-compatible server
+	 * at baseUrl (Ollama, LM Studio…); deepl: a DeepL key (DeepL refuses
+	 * requests from web pages, so give a `fetch` that goes through a proxy).
+	 */
+	provider: Provider;
+	key?: string;
+	/** Defaults: openrouter "openai/gpt-6-luna", openai "gpt-6-luna". */
+	model?: string;
+	/** compatible: the server's base URL, e.g. http://localhost:11434/v1 */
+	baseUrl?: string;
+	/**
+	 * Finished batches kept and reused (a stopped run resumes for free):
+	 * true (the default) keeps them in IndexedDB where there is one; false
+	 * keeps nothing; or a Map of your own.
+	 */
+	cache?: boolean | Map<string, BatchResult>;
+	/** Replaces the global fetch for the provider's requests. */
+	fetch?: typeof fetch;
+	/** OpenRouter: the app name and address it shows on its activity page. */
+	appName?: string;
+	appUrl?: string;
+};
+
+type TranslateOptions = TranslatorOptions &
+	RunOptions & {
+		/** A language name ("English") or code ("en"). */
+		targetLanguage: string;
+		/** 1-based chapter numbers (see describeEpub); all when unset. */
+		chapters?: number[];
+		/** Only the first N paragraphs, to try a model out. */
+		limit?: number;
+		/** Terms the translation must use: "source = target" lines, or pairs. */
+		glossary?: string | GlossaryTerm[];
+	};
+
+type PairOptions = RunOptions & {
+	/** Restore chapter headings the original lacks from the translation (default true). */
+	repair?: boolean;
+	/** Machine-translate what the published translation lacks (default "none"). */
+	fillGaps?: "none" | GapKind;
+	/** The provider for fillGaps. */
+	translator?: TranslatorOptions;
+	paragraphBreaks?: ParagraphBreaks;
+	/** Where hunalign.wasm's word lists are; the bundle's own folder by default. */
+	assetsUrl?: string | URL;
+};
+
+type EstimateOptions = {
+	chapters?: number[];
+	limit?: number;
+	provider?: Provider;
+	/** US dollars per token, for `dollars`. */
+	prices?: { input: number; output: number };
+};
+
+type Estimate = {
+	paragraphs: number;
+	characters: number;
+	requests: number;
+	inputTokens: number;
+	outputTokens: number;
+	minutes: number;
+	/** With prices, or 0 for Google's free endpoint. */
+	dollars?: number;
+};
+
+type ReaderOptions = {
+	/** A banner under the reader's toolbar. */
+	banner?: { text: string; href: string };
+	/** Makes large pictures smaller; by default with OffscreenCanvas where there is one. false keeps them. */
+	resizeImage?: ResizeImage | false;
+};
+
+type ConvertOptions = ReaderOptions & {
+	to: "footnote" | "inline" | "plain" | "reader-html";
+	/** How a translation's paragraphs are separated (default "lines"). */
+	paragraphBreaks?: ParagraphBreaks;
+};
+
+// ------------------------------------------------------------ describing
+
+/** What a book is: its title, chapters, and whether it is bilingual. */
+async function describeEpub(input: Bytes | string): Promise<BookDescription> {
+	return guard(async () => {
+		const bytes = toBytes(input);
+		if (!isZip(bytes)) {
+			const html = new TextDecoder().decode(bytes);
+			const opened = await openFile(bytes, "book.html");
+			const info = opened[0]?.info ?? readerInfo(html);
+			return {
+				title: info.title,
+				author: info.author,
+				language: info.sourceLang,
+				chapters: [],
+				kind: "reader-html",
+				machine: info.machine,
+			};
+		}
+		const [described, inspected] = await Promise.all([
+			refuseDrm(bytes).then(() => describeBilingual(bytes)),
+			inspectBook(bytes),
+		]);
+		return {
+			title: described.title || inspected.title,
+			author: described.author,
+			language: described.sourceLang,
+			chapters: inspected.chapters.map(({ number, title, paragraphs }) => ({
+				number,
+				title,
+				paragraphs,
+			})),
+			kind: kindOf(described.layout ?? "plain"),
+			...(described.targetLang
+				? { translationLanguage: described.targetLang }
+				: {}),
+			machine: described.machine,
+		};
+	});
+}
+
+// --------------------------------------------------------------- pairing
+
+/**
+ * An original and its published translation, aligned paragraph by
+ * paragraph (hunalign, in WebAssembly), as a footnote EPUB: each
+ * paragraph's translation one tap away.
+ */
+async function pair(
+	original: Bytes,
+	translation: Bytes,
+	options: PairOptions = {},
+): Promise<Uint8Array> {
+	return guard(async () => {
+		const which = options.fillGaps ?? "none";
+		let fill: Fill | undefined;
+		if (which !== "none") {
+			if (!options.translator) {
+				throw new BitextualError(
+					"Filling gaps needs a translator: choose a provider.",
+					"key",
+				);
+			}
+			const made = await translatorFor(options.translator, "", options.signal);
+			fill = { which, ...made };
+		}
+		const assets = options.assetsUrl ?? new URL("./", import.meta.url);
+		const made = await pairBooks(toBytes(original), toBytes(translation), {
+			loadDictionary: async (target, source) => {
+				const response = await fetch(
+					new URL(`dictionaries/${target}-${source}.dic`, assets),
+					options.signal ? { signal: options.signal } : {},
+				);
+				return response.ok
+					? new Uint8Array(await response.arrayBuffer())
+					: undefined;
+			},
+			...(options.repair == null ? {} : { repair: options.repair }),
+			...(options.paragraphBreaks
+				? { paragraphBreaks: options.paragraphBreaks }
+				: {}),
+			...(fill ? { fill } : {}),
+			...progressFor(options),
+		});
+		options.onReport?.(made.summary);
+		return made.epub;
+	});
+}
+
+// ----------------------------------------------------------- translating
+
+/** A book machine-translated, as a footnote EPUB marked as machine translation. */
+async function translate(
+	original: Bytes,
+	options: TranslateOptions,
+): Promise<Uint8Array> {
+	return guard(async () => {
+		const { name, code } = language(options.targetLanguage);
+		const made = await translatorFor(options, name, options.signal);
+		const glossary =
+			typeof options.glossary === "string"
+				? parseGlossary(options.glossary)
+				: options.glossary;
+		const book = await translateBook(toBytes(original), {
+			targetLanguage: name,
+			languageCode: code,
+			...made,
+			...(options.chapters ? { chapters: options.chapters } : {}),
+			...(options.limit ? { limit: options.limit } : {}),
+			...(glossary?.length ? { glossary } : {}),
+			...progressFor(options),
+		});
+		options.onReport?.(book.summary);
+		return book.epub;
+	});
+}
+
+/** What translating would take: paragraphs, requests, minutes, and dollars at given prices. */
+async function estimate(
+	original: Bytes,
+	options: EstimateOptions = {},
+): Promise<Estimate> {
+	return guard(async () => {
+		const { book } = await inspectBook(toBytes(original));
+		let only: Set<number> | undefined;
+		if (options.chapters) {
+			only = new Set();
+			for (const number of options.chapters) {
+				const chapter = book.chapters[number - 1];
+				for (let i = chapter?.start ?? 0; i < (chapter?.end ?? 0); i += 1) {
+					only.add(i);
+				}
+			}
+		}
+		if (options.limit) {
+			const all = [...(only ?? book.units.map((_, index) => index))].sort(
+				(a, b) => a - b,
+			);
+			only = new Set(all.slice(0, options.limit));
+		}
+		const result = estimateTranslation(
+			book.units.map((unit) => unit.text),
+			{ batchBreaks: book.chapterStarts, ...(only ? { only } : {}) },
+			options.prices,
+		);
+		return {
+			paragraphs: result.paragraphs,
+			characters: result.characters,
+			requests: result.requests,
+			inputTokens: result.inputTokens,
+			outputTokens: result.outputTokens,
+			minutes: Math.max(1, Math.ceil(result.seconds / 60)),
+			...(options.provider === "google"
+				? { dollars: 0 }
+				: result.cost == null
+					? {}
+					: { dollars: result.cost }),
+		};
+	});
+}
+
+/** The provider's translator, the model's identity (for the cache) and the cache. */
+async function translatorFor(
+	options: TranslatorOptions,
+	targetLanguage: string,
+	signal?: AbortSignal,
+): Promise<{
+	translator: Translator;
+	modelId: string;
+	cache: Map<string, BatchResult>;
+	onResult?: (key: string, result: BatchResult) => Promise<void>;
+}> {
+	// the global fetch looked up at each request, so a page can replace it
+	const fetchImpl: typeof fetch =
+		options.fetch ?? ((input, init) => fetch(input, init));
+	const needsKey = (provider: string) => {
+		if (!options.key) {
+			throw new BitextualError(
+				`${provider} needs an API key: add one in the settings.`,
+				"key",
+			);
+		}
+		return options.key;
+	};
+	const fromSignal = signal ? { signal } : {};
+	let translator: Translator;
+	let model = options.model ?? "";
+	if (options.provider === "google") {
+		translator = perLanguage(targetLanguage, (targetLang) =>
+			createGoogleTranslator({ targetLang, fetchImpl, ...fromSignal }),
+		);
+		model = "free";
+	} else if (options.provider === "deepl") {
+		const apiKey = needsKey("DeepL");
+		translator = perLanguage(targetLanguage, (language) =>
+			createDeeplTranslator({
+				apiKey,
+				targetLang: deeplTargetLanguage(language),
+				fetchImpl,
+				...fromSignal,
+			}),
+		);
+	} else if (options.provider === "openrouter") {
+		model ||= "openai/gpt-6-luna";
+		translator = createLlmTranslator({
+			url: "https://openrouter.ai/api/v1/chat/completions",
+			apiKey: needsKey("OpenRouter"),
+			model,
+			reportCost: true,
+			headers: {
+				...(options.appUrl || globalThis.location
+					? {
+							"HTTP-Referer":
+								options.appUrl ??
+								`${globalThis.location.origin}${globalThis.location.pathname}`,
+						}
+					: {}),
+				"X-Title": options.appName ?? "bitextual-epub",
+			},
+			fetchImpl,
+			...fromSignal,
+		});
+	} else if (options.provider === "openai") {
+		model ||= "gpt-6-luna";
+		translator = createLlmTranslator({
+			url: "https://api.openai.com/v1/chat/completions",
+			apiKey: needsKey("OpenAI"),
+			model,
+			headers: {},
+			fetchImpl,
+			...fromSignal,
+		});
+	} else if (options.provider === "compatible") {
+		if (!options.baseUrl) {
+			throw new BitextualError(
+				"An OpenAI-compatible server needs its address (baseUrl).",
+			);
+		}
+		translator = createLlmTranslator({
+			url: `${options.baseUrl.trim().replace(/\/$/, "")}/chat/completions`,
+			apiKey: options.key || "none",
+			model,
+			headers: {},
+			fetchImpl,
+			...fromSignal,
+		});
+	} else {
+		throw new BitextualError(
+			`Unknown translation provider "${String(options.provider)}".`,
+		);
+	}
+	const modelId = `${options.provider}:${model}:${options.provider === "compatible" ? (options.baseUrl ?? "") : ""}`;
+	if (options.cache instanceof Map) {
+		return { translator, modelId, cache: options.cache };
+	}
+	if (options.cache === false || typeof indexedDB === "undefined") {
+		return { translator, modelId, cache: new Map() };
+	}
+	const store = defaultStore();
+	return {
+		translator,
+		modelId,
+		cache: new Map(await store.cacheGetAll()),
+		onResult: store.cachePut,
+	};
+}
+
+/**
+ * A translator fixed to one language (Google, DeepL), made for the
+ * language each request asks for when it isn't known beforehand (filling
+ * gaps: the language of the book's translations).
+ */
+function perLanguage(
+	known: string,
+	make: (language: string) => Translator,
+): Translator {
+	const made = new Map<string, Translator>();
+	return (request) => {
+		const language = known || request.targetLanguage;
+		let translator = made.get(language);
+		if (translator == null) {
+			translator = make(language);
+			made.set(language, translator);
+		}
+		return translator(request);
+	};
+}
+
+/** A language name for the model and a code for the book, from either. */
+function language(given: string): { name: string; code: string } {
+	const trimmed = given.trim();
+	const code = languageCode(trimmed);
+	const isCode = /^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(trimmed);
+	return { name: isCode ? languageName(trimmed) : trimmed, code };
+}
+
+// ------------------------------------------------------------ converting
+
+/** A bilingual book in another layout, or as the web reader's HTML. */
+async function convert(
+	book: Bytes | string,
+	options: ConvertOptions,
+): Promise<Uint8Array | string> {
+	return guard(async () => {
+		const bytes = toBytes(book);
+		let layout: BookInfo["layout"] = "reader";
+		if (isZip(bytes)) {
+			await refuseDrm(bytes);
+			layout = (await describeBilingual(bytes)).layout ?? "plain";
+		} else {
+			await openFile(bytes, "book.html"); // says what's wrong if it isn't a reader
+		}
+		const to = options.to;
+		return convertBook(
+			bytes,
+			layout,
+			to === "footnote" ? "footnotes" : to === "reader-html" ? "reader" : to,
+			{
+				...(options.paragraphBreaks
+					? { paragraphBreaks: options.paragraphBreaks }
+					: {}),
+				resizeImage:
+					options.resizeImage === false
+						? undefined
+						: (options.resizeImage ?? resizeImage),
+				...(options.banner ? { banner: options.banner } : {}),
+			},
+		);
+	});
+}
+
+/** The web reader: one HTML file, the book with its translations a tap away. */
+async function readerHtml(
+	epub: Bytes | string,
+	options: ReaderOptions = {},
+): Promise<string> {
+	return (await convert(epub, { ...options, to: "reader-html" })) as string;
+}
+
+// --------------------------------------------------------------- library
+
+type LibraryEntry = {
+	id: string;
+	title: string;
+	kind: BookKind;
+	/** When it was saved and last opened (ms since 1970). */
+	added: number;
+	opened: number;
+	/** The book's size in bytes. */
+	size: number;
+	/** An original EPUB is kept with it. */
+	hasOriginal: boolean;
+	/** Whatever was given to put(). */
+	meta: Record<string, unknown>;
+};
+
+type LibraryBookData = LibraryEntry & {
+	master: Uint8Array;
+	original?: Uint8Array;
+};
+
+type Library = {
+	/** Saved books, the most recently opened first. */
+	list(): Promise<LibraryEntry[]>;
+	get(id: string): Promise<LibraryBookData | undefined>;
+	/** Saves a book (replacing the one with this id); returns its id. */
+	put(book: {
+		id?: string;
+		title: string;
+		/** The footnote EPUB (or any EPUB, or a web reader's HTML). */
+		master: Bytes | string;
+		/** The EPUB it was made from, kept beside it. */
+		original?: Bytes;
+		meta?: Record<string, unknown>;
+	}): Promise<string>;
+	remove(id: string): Promise<void>;
+	/** Marks a book opened now (it moves to the top of list()). */
+	touch(id: string): Promise<void>;
+	/** Every book in one zip, the website's "save all books" format. */
+	exportAll(): Promise<Uint8Array>;
+	/** Books from exportAll's zip (or the website's), or one EPUB; returns their ids. */
+	importAll(zip: Bytes): Promise<string[]>;
+};
+
+type StoredBook = LibraryBook & { meta?: Record<string, unknown> };
+
+let store: Store | undefined;
+
+function defaultStore(): Store {
+	store ??= createStore("bitextual-lib");
+	return store;
+}
+
+/**
+ * The saved books, in IndexedDB. The default `library` uses its own
+ * database ("bitextual-lib"); name another to keep books elsewhere (the
+ * bitextual-epub website's is "bitextual-epub", on its own origin).
+ */
+function openLibrary(database = "bitextual-lib"): Library {
+	const books = (): Store =>
+		database === "bitextual-lib" ? defaultStore() : createStore(database);
+	let opened: Store | undefined;
+	const db = () => {
+		opened ??= books();
+		return opened;
+	};
+	const entry = (book: StoredBook, hasOriginal: boolean): LibraryEntry => ({
+		id: book.id,
+		title: book.title,
+		kind: kindOf(book.layout),
+		added: book.added,
+		opened: book.opened,
+		size: book.size,
+		hasOriginal,
+		meta: book.meta ?? {},
+	});
+	const put: Library["put"] = (book) =>
+		guard(async () => {
+			const master = toBytes(book.master);
+			const original = book.original ? toBytes(book.original) : undefined;
+			const info: BookInfo = isZip(master)
+				? ((await openFile(master, book.title))[0]?.info ?? {
+						...readerInfo(""),
+						layout: "plain",
+					})
+				: readerInfo(new TextDecoder().decode(master), book.title);
+			const id =
+				book.id ??
+				(typeof crypto.randomUUID === "function"
+					? crypto.randomUUID()
+					: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+			const now = Date.now();
+			const kept: StoredBook = {
+				...info,
+				title: book.title || info.title,
+				id,
+				added: now,
+				opened: now,
+				size: master.byteLength,
+				...(original
+					? {
+							original:
+								(await describeBilingual(original)).layout == null
+									? "plain"
+									: "bilingual",
+						}
+					: {}),
+				meta: book.meta ?? {},
+			};
+			await db().libraryDelete(id);
+			await db().libraryPut(kept, master, original);
+			return id;
+		});
+	return {
+		list: async () => {
+			const all = (await db().libraryList()) as StoredBook[];
+			return all.map((book) => entry(book, book.original != null));
+		},
+		get: async (id) => {
+			const book = (await db().libraryList()).find((b) => b.id === id) as
+				| StoredBook
+				| undefined;
+			const master = book && (await db().libraryGet(id));
+			if (!book || !master) {
+				return undefined;
+			}
+			const original = await db().libraryStoredOriginal(id);
+			return {
+				...entry(book, original != null),
+				master,
+				...(original ? { original } : {}),
+			};
+		},
+		put,
+		remove: (id) => db().libraryDelete(id),
+		touch: (id) => db().libraryTouch(id),
+		exportAll: () =>
+			guard(async () => {
+				const books = [];
+				for (const book of await db().libraryList()) {
+					const data = await db().libraryGet(book.id);
+					if (!data) {
+						continue;
+					}
+					const original = await db().libraryStoredOriginal(book.id);
+					books.push({
+						info: book,
+						book: data,
+						...(original ? { original } : {}),
+					});
+				}
+				return exportLibrary(books);
+			}),
+		importAll: (zip) =>
+			guard(async () => {
+				const ids: string[] = [];
+				for (const opened of await openFile(toBytes(zip), "library.zip")) {
+					const meta = (opened.info as StoredBook).meta;
+					ids.push(
+						await put({
+							title: opened.info.title,
+							master: opened.book,
+							...(opened.originalBook ? { original: opened.originalBook } : {}),
+							...(meta ? { meta } : {}),
+						}),
+					);
+				}
+				return ids;
+			}),
+	};
+}
+
+const library: Library = openLibrary();
+
+// ------------------------------------------------------------- describing the API
+
+/** The functions and their options, for an About page. */
+function describe() {
+	return {
+		name: "bitextual",
+		version,
+		homepage: "https://github.com/anaxonda/bitextual-epub",
+		docs: "https://github.com/anaxonda/bitextual-epub/blob/main/docs/bundle-api.md",
+		functions: [
+			{
+				name: "describeEpub",
+				summary:
+					"What a book is: title, author, language, chapters, and kind (plain, footnote, inline or reader-html).",
+				options: {},
+			},
+			{
+				name: "pair",
+				summary:
+					"An original and its published translation aligned into a footnote EPUB.",
+				options: {
+					repair: "restore chapter headings from the translation (true)",
+					fillGaps:
+						"machine-translate what the translation lacks: none, notes, passages, all",
+					translator: "the provider for fillGaps",
+					paragraphBreaks: "lines, slash or none",
+				},
+			},
+			{
+				name: "translate",
+				summary: "A book machine-translated into a footnote EPUB.",
+				options: {
+					provider: "google, openrouter, openai, compatible, deepl",
+					key: "the provider's API key (sent only to the provider)",
+					model: "the model",
+					baseUrl: "compatible: the server's address",
+					targetLanguage: "a language name or code",
+					chapters: "1-based chapter numbers (all)",
+					limit: "only the first N paragraphs",
+					glossary: "terms to use, 'source = target' lines",
+					cache: "reuse finished batches (true)",
+				},
+			},
+			{
+				name: "estimate",
+				summary:
+					"Paragraphs, requests, minutes and dollars a translation takes.",
+				options: { chapters: "", limit: "", prices: "dollars per token" },
+			},
+			{
+				name: "convert",
+				summary:
+					"A bilingual EPUB as footnote, inline, plain (translations removed) or reader-html.",
+				options: {
+					to: "footnote, inline, plain, reader-html",
+					paragraphBreaks: "lines, slash or none",
+				},
+			},
+			{
+				name: "readerHtml",
+				summary:
+					"The web reader: one HTML file with the book and its translations.",
+				options: {
+					banner: "{ text, href }",
+					resizeImage: "false keeps pictures",
+				},
+			},
+			{
+				name: "library",
+				summary:
+					"Saved books in IndexedDB: list, get, put, remove, touch, exportAll, importAll.",
+				options: {},
+			},
+		],
+	};
+}
+
+// --------------------------------------------------------------- helpers
+
+function kindOf(layout: BookInfo["layout"]): BookKind {
+	return layout === "footnotes"
+		? "footnote"
+		: layout === "reader"
+			? "reader-html"
+			: layout;
+}
+
+function toBytes(input: Bytes | string): Uint8Array {
+	if (typeof input === "string") {
+		return new TextEncoder().encode(input);
+	}
+	return input instanceof Uint8Array ? input : new Uint8Array(input);
+}
+
+function progressFor(options: RunOptions) {
+	const { onProgress, signal } = options;
+	return {
+		...(signal ? { signal } : {}),
+		...(onProgress
+			? {
+					onProgress: (phase: string, done = 0, total = 0, cost = 0) =>
+						onProgress(done, total, phase, cost),
+				}
+			: {}),
+	};
+}
+
+/** Every failure as a BitextualError with a plain message and, where it matters, a code. */
+async function guard<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (error) {
+		throw friendlyError(error);
+	}
+}

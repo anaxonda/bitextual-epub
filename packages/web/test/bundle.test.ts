@@ -1,0 +1,398 @@
+// The browser bundle (dist/lib/bitextual.js), loaded from a local server
+// into a plain page and into a module Worker, in a headless Chromium: the
+// same routine runs in both, through the public API only. Translation
+// goes to a stand-in fetch; nothing leaves the machine.
+
+import { strict as assert } from "node:assert";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import { dirname, extname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { fixturePath } from "@bitextual/test/util.ts";
+import JSZip from "jszip";
+import { type Browser, chromium } from "playwright-core";
+import type * as Bitextual from "../src/lib.ts";
+
+const dist = join(dirname(dirname(fileURLToPath(import.meta.url))), "dist");
+const chrome = [
+	process.env["CHROME_PATH"],
+	"/usr/bin/chromium",
+	"/usr/bin/chromium-browser",
+	"/usr/bin/google-chrome",
+].find((path) => path && existsSync(path));
+
+type Outcome = Awaited<ReturnType<typeof routine>>;
+
+/**
+ * Runs in the browser (its source is served as a module): every call of
+ * the API, the books returned as base64 for checking here.
+ */
+async function routine(lib: typeof Bitextual) {
+	const get = async (name: string) =>
+		new Uint8Array(await (await fetch(`/fixtures/${name}`)).arrayBuffer());
+	const base64 = (bytes: Uint8Array) => {
+		let text = "";
+		for (let i = 0; i < bytes.length; i += 0x8000) {
+			text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+		}
+		return btoa(text);
+	};
+	const code = async (run: () => Promise<unknown>) => {
+		try {
+			await run();
+			return "none";
+		} catch (error) {
+			return `${(error as { code?: string }).code}: ${(error as Error).message}`;
+		}
+	};
+	const french = await get("bovary.french.epub");
+	const english = await get("bovary.english.epub");
+
+	const description = await lib.describeEpub(french);
+
+	const phases: string[] = [];
+	let report: string[] = [];
+	const paired = await lib.pair(french, english, {
+		onProgress: (_done, _total, message) => phases.push(message),
+		onReport: (lines) => {
+			report = lines;
+		},
+	});
+	const pairedDescription = await lib.describeEpub(paired);
+
+	// a stand-in for OpenRouter: each paragraph "translated" as its id
+	const requests: string[] = [];
+	const stub: typeof fetch = async (input, init) => {
+		requests.push(String(input));
+		const asked = JSON.parse(String(init?.body)) as {
+			messages: { content: string }[];
+		};
+		const items = (
+			JSON.parse(asked.messages[1]?.content ?? "{}") as {
+				items: { id: string; text: string }[];
+			}
+		).items;
+		const content = JSON.stringify({
+			translations: items.map((item) => ({
+				id: item.id,
+				text: `Stub translation ${item.id}.`,
+			})),
+			story_so_far: "",
+			new_terms: [],
+		});
+		return new Response(
+			JSON.stringify({
+				choices: [{ message: { content } }],
+				usage: { cost: 0.001 },
+			}),
+			{ headers: { "Content-Type": "application/json" } },
+		);
+	};
+	let costs = 0;
+	const translated = await lib.translate(french, {
+		provider: "openrouter",
+		key: "test-key",
+		targetLanguage: "en",
+		limit: 3,
+		cache: false,
+		fetch: stub,
+		onProgress: (_done, _total, _message, dollars) => {
+			costs = Math.max(costs, dollars ?? 0);
+		},
+	});
+	const translatedDescription = await lib.describeEpub(translated);
+	const estimate = await lib.estimate(french, {
+		chapters: [1, 2],
+		prices: { input: 1e-6, output: 2e-6 },
+	});
+
+	const inline = (await lib.convert(paired, { to: "inline" })) as Uint8Array;
+	const plain = (await lib.convert(inline, { to: "plain" })) as Uint8Array;
+	const reader = await lib.readerHtml(paired);
+	const readerAgain = (await lib.convert(reader, {
+		to: "reader-html",
+	})) as string;
+
+	const id = await lib.library.put({
+		title: "Bovary (bundle test)",
+		master: paired,
+		original: french,
+		meta: { from: "test" },
+	});
+	const listed = (await lib.library.list()).find((book) => book.id === id);
+	const got = await lib.library.get(id);
+	const exported = await lib.library.exportAll();
+	await lib.library.remove(id);
+	const gone = (await lib.library.list()).some((book) => book.id === id);
+	const imported = await lib.library.importAll(exported);
+	const back = await lib.library.get(imported[0] ?? "");
+	for (const each of imported) {
+		await lib.library.remove(each);
+	}
+
+	const aborted = new AbortController();
+	aborted.abort();
+	return {
+		version: lib.version,
+		functions: lib.describe().functions.map((f) => f.name),
+		description: {
+			title: description.title,
+			kind: description.kind,
+			language: description.language,
+			chapters: description.chapters.length,
+			paragraphs: description.chapters.reduce((n, c) => n + c.paragraphs, 0),
+		},
+		phases,
+		report,
+		paired: base64(paired),
+		pairedDescription,
+		requests: requests.length,
+		requestUrl: requests[0],
+		costs,
+		translated: base64(translated),
+		translatedDescription,
+		estimate,
+		inlineKind: (await lib.describeEpub(inline)).kind,
+		plainKind: (await lib.describeEpub(plain)).kind,
+		readerKind: (await lib.describeEpub(reader)).kind,
+		reader: {
+			length: reader.length,
+			pairs: (reader.match(/class="pair/g) ?? []).length,
+			same: readerAgain === reader,
+		},
+		library: {
+			listed,
+			gotSize: got?.master.length,
+			gotOriginal: got?.original?.length,
+			matches: got?.master.length === paired.length,
+			gone,
+			imported: imported.length,
+			back: back && {
+				title: back.title,
+				kind: back.kind,
+				meta: back.meta,
+				hasOriginal: back.hasOriginal,
+			},
+		},
+		errors: {
+			drm: await code(async () => lib.describeEpub(await get("locked.epub"))),
+			cancelled: await code(() =>
+				lib.pair(french, english, { signal: aborted.signal }),
+			),
+			key: await code(() =>
+				lib.translate(french, {
+					provider: "openrouter",
+					targetLanguage: "English",
+				}),
+			),
+			format: await code(() =>
+				lib.describeEpub(new TextEncoder().encode("<p>not a book</p>")),
+			),
+		},
+	};
+}
+
+let server: Server;
+let base = "";
+let browser: Browser;
+let locked: Uint8Array;
+
+before(async () => {
+	if (!chrome) {
+		return;
+	}
+	locked = await withEncryption(
+		await readFile(fixturePath("bovary.french.epub")),
+	);
+	const routineModule = `export const run = ${routine.toString()};`;
+	const pages: Record<string, [string, string]> = {
+		"/page.html": [
+			"text/html",
+			'<!doctype html><meta charset="utf-8"><title>bundle test</title>',
+		],
+		"/routine.js": ["text/javascript", routineModule],
+		"/worker.js": [
+			"text/javascript",
+			`import * as lib from "/lib/bitextual.js";
+import { run } from "/routine.js";
+self.onmessage = async () => {
+	try {
+		self.postMessage({ ok: await run(lib) });
+	} catch (error) {
+		self.postMessage({ error: String(error && error.stack || error) });
+	}
+};`,
+		],
+	};
+	server = createServer(async (request, response) => {
+		const path = new URL(request.url ?? "/", "http://x").pathname;
+		const own = pages[path];
+		if (own) {
+			response.writeHead(200, { "Content-Type": own[0] }).end(own[1]);
+			return;
+		}
+		try {
+			const body =
+				path === "/fixtures/locked.epub"
+					? locked
+					: path.startsWith("/fixtures/")
+						? await readFile(fixturePath(path.slice("/fixtures/".length)))
+						: path.startsWith("/lib/")
+							? await readFile(join(dist, path))
+							: undefined;
+			if (body == null) {
+				throw new Error("not found");
+			}
+			const types: Record<string, string> = {
+				".js": "text/javascript",
+				".wasm": "application/wasm",
+			};
+			response.writeHead(200, {
+				"Content-Type": types[extname(path)] ?? "application/octet-stream",
+			});
+			response.end(body);
+		} catch {
+			response.writeHead(404).end();
+		}
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}/`;
+	browser = await chromium.launch({ executablePath: chrome });
+});
+
+after(async () => {
+	await browser?.close();
+	server?.close();
+});
+
+async function withEncryption(epub: Uint8Array): Promise<Uint8Array> {
+	const zip = await JSZip.loadAsync(epub);
+	const page = Object.keys(zip.files).find((name) => /\.x?html?$/.test(name));
+	zip.file(
+		"META-INF/encryption.xml",
+		`<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/><enc:CipherData><enc:CipherReference URI="${page}"/></enc:CipherData></enc:EncryptedData></encryption>`,
+	);
+	return zip.generateAsync({ type: "uint8array" });
+}
+
+async function notes(base64: string): Promise<string[]> {
+	const zip = await JSZip.loadAsync(Buffer.from(base64, "base64"));
+	const found: string[] = [];
+	for (const name of Object.keys(zip.files).sort()) {
+		if (name.includes(".bitextual-notes.")) {
+			const text = (await zip.file(name)?.async("string")) ?? "";
+			found.push(...(text.match(/<aside[\s\S]*?<\/aside>/g) ?? []));
+		}
+	}
+	return found;
+}
+
+async function check(outcome: Outcome): Promise<void> {
+	assert.match(outcome.version, /^[0-9a-f]{40}$|^\d+\.\d+\.\d+$/);
+	assert.deepEqual(outcome.functions, [
+		"describeEpub",
+		"pair",
+		"translate",
+		"estimate",
+		"convert",
+		"readerHtml",
+		"library",
+	]);
+	assert.equal(outcome.description.kind, "plain");
+	assert.equal(outcome.description.language, "fr");
+	assert.match(outcome.description.title, /Bovary/);
+	assert.ok(outcome.description.chapters > 10);
+	assert.ok(outcome.description.paragraphs > 1000);
+
+	assert.ok(outcome.phases.includes("Reading both books"));
+	assert.match(outcome.report[0] ?? "", /passages matched with a translation/);
+	const paired = await notes(outcome.paired);
+	assert.ok(paired.length > 1000, `${paired.length} translations`);
+	assert.equal(outcome.pairedDescription.kind, "footnote");
+	assert.equal(outcome.pairedDescription.translationLanguage, "en");
+	assert.equal(outcome.pairedDescription.machine, false);
+
+	assert.equal(
+		outcome.requestUrl,
+		"https://openrouter.ai/api/v1/chat/completions",
+	);
+	assert.equal(outcome.requests, 1);
+	assert.equal(outcome.costs, 0.001);
+	const translated = await notes(outcome.translated);
+	assert.equal(translated.length, 3);
+	assert.ok(translated.every((note) => /Stub translation/.test(note)));
+	assert.equal(outcome.translatedDescription.machine, true);
+	assert.equal(outcome.translatedDescription.translationLanguage, "en");
+	assert.ok(outcome.estimate.paragraphs > 0);
+	assert.ok(outcome.estimate.minutes >= 1);
+	assert.ok((outcome.estimate.dollars ?? 0) > 0);
+
+	assert.equal(outcome.inlineKind, "inline");
+	assert.equal(outcome.plainKind, "plain");
+	assert.equal(outcome.readerKind, "reader-html");
+	assert.ok(outcome.reader.pairs > 1000);
+	assert.ok(outcome.reader.same);
+
+	const { library } = outcome;
+	assert.equal(library.listed?.kind, "footnote");
+	assert.equal(library.listed?.hasOriginal, true);
+	assert.deepEqual(library.listed?.meta, { from: "test" });
+	assert.ok(library.matches);
+	assert.ok((library.gotOriginal ?? 0) > 0);
+	assert.equal(library.gone, false);
+	assert.equal(library.imported, 1);
+	assert.deepEqual(library.back, {
+		title: "Bovary (bundle test)",
+		kind: "footnote",
+		meta: { from: "test" },
+		hasOriginal: true,
+	});
+
+	assert.match(outcome.errors.drm, /^drm: This book is DRM-protected/);
+	assert.match(outcome.errors.cancelled, /^cancelled: /);
+	assert.match(outcome.errors.key, /^key: OpenRouter needs an API key/);
+	assert.match(outcome.errors.format, /^format: /);
+}
+
+test(
+	"the bundle on a page",
+	{ skip: !chrome && "no Chromium", timeout: 600_000 },
+	async () => {
+		const page = await browser.newPage();
+		const problems: string[] = [];
+		page.on("pageerror", (error) => problems.push(error.message));
+		await page.goto(`${base}page.html`);
+		const outcome = (await page.evaluate(async () => {
+			const lib = await import("/lib/bitextual.js" as string);
+			const { run } = await import("/routine.js" as string);
+			return run(lib);
+		})) as Outcome;
+		await check(outcome);
+		assert.deepEqual(problems, []);
+		await page.close();
+	},
+);
+
+test(
+	"the bundle in a module Worker",
+	{ skip: !chrome && "no Chromium", timeout: 600_000 },
+	async () => {
+		const page = await browser.newPage();
+		await page.goto(`${base}page.html`);
+		const result = (await page.evaluate(
+			() =>
+				new Promise((resolve) => {
+					const worker = new Worker("/worker.js", { type: "module" });
+					worker.onmessage = (event) => resolve(event.data);
+					worker.onerror = (event) => resolve({ error: event.message });
+					worker.postMessage("go");
+				}),
+		)) as { ok?: Outcome; error?: string };
+		assert.equal(result.error, undefined);
+		await check(result.ok as Outcome);
+		await page.close();
+	},
+);

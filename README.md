@@ -309,6 +309,10 @@ you download it, as often as you like.
 - **DRM:** an EPUB locked by DRM (Adobe, Apple, Readium LCP, Kobo) can't be read,
   and the page says so. Obfuscated fonts, which DRM-free books use too, are fine.
 
+Other web pages can do all of this too: the site publishes a browser bundle,
+[`lib/bitextual.js`](https://anaxonda.github.io/bitextual-epub/lib/bitextual.js),
+one ES module; see [docs/bundle-api.md](docs/bundle-api.md).
+
 ### My books
 
 Books you make, and any EPUB you open, are kept in **My books** on the page, in

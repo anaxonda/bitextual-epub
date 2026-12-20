@@ -1,9 +1,13 @@
 // Builds the website into dist/: the page and its worker as bundles, the
-// aligner's WebAssembly and word lists beside them, and index.html with a
-// Content-Security-Policy that names exactly what the site may load.
+// aligner's WebAssembly beside them, and index.html with a
+// Content-Security-Policy that names exactly what the site may load. Also
+// the browser bundle for other sites, dist/lib/bitextual.js, with its own
+// copy of the WebAssembly and the word lists (lib/dictionaries/, which the
+// site's worker uses too).
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { READER_CSS, READER_SCRIPT } from "@bitextual/core/reader-assets.ts";
@@ -33,7 +37,20 @@ const CSP = [
 ].join("; ");
 
 await rm(dist, { recursive: true, force: true });
-await mkdir(join(dist, "dictionaries"), { recursive: true });
+await mkdir(join(dist, "lib", "dictionaries"), { recursive: true });
+
+/** The commit built, for the bundle's `version` (the package's version outside git). */
+function commit(): string {
+	try {
+		return execFileSync("git", ["rev-parse", "HEAD"], {
+			cwd: root,
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+		}).trim();
+	} catch {
+		return "0.1.0";
+	}
+}
 
 const common: BuildOptions = {
 	bundle: true,
@@ -58,23 +75,30 @@ await Promise.all([
 		entryPoints: [join(root, "src/worker.ts")],
 		outfile: join(dist, "worker.js"),
 	}),
+	build({
+		...common,
+		entryPoints: [join(root, "src/lib.ts")],
+		outfile: join(dist, "lib/bitextual.js"),
+		define: { __BITEXTUAL_VERSION__: JSON.stringify(commit()) },
+	}),
 ]);
 
 const html = await readFile(join(root, "src/index.html"), "utf8");
 await writeFile(join(dist, "index.html"), html.replace("__CSP__", CSP));
 await cp(join(root, "src/style.css"), join(dist, "style.css"));
 await cp(join(root, "static"), dist, { recursive: true });
-await cp(
-	fileURLToPath(import.meta.resolve("@bitextual/hunalign/hunalign.wasm")),
-	join(dist, "hunalign.wasm"),
+const wasm = fileURLToPath(
+	import.meta.resolve("@bitextual/hunalign/hunalign.wasm"),
 );
+await cp(wasm, join(dist, "hunalign.wasm"));
+await cp(wasm, join(dist, "lib/hunalign.wasm"));
 await cp(
 	dirname(
 		fileURLToPath(
 			import.meta.resolve("@bitextual/core/dictionaries/eng-spa.dic"),
 		),
 	),
-	join(dist, "dictionaries"),
+	join(dist, "lib/dictionaries"),
 	{ recursive: true },
 );
 // The service worker: the site's own files kept for offline use, as one
@@ -104,4 +128,5 @@ await writeFile(
 );
 // GitHub Pages: serve files as they are
 await writeFile(join(dist, ".nojekyll"), "");
-console.log(`built ${dist}`);
+const size = (await stat(join(dist, "lib/bitextual.js"))).size;
+console.log(`built ${dist} (lib/bitextual.js: ${Math.round(size / 1024)} KB)`);

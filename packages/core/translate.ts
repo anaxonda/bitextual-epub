@@ -647,6 +647,9 @@ type LlmConfig = {
 	minIntervalMs?: number;
 	/** Extra request headers; set in a browser, which sends its own User-Agent. */
 	headers?: Record<string, string>;
+	/** Stops the requests (and so the run). */
+	signal?: AbortSignal;
+	fetchImpl?: typeof fetch;
 };
 
 class FatalLlmError extends Error {}
@@ -732,7 +735,7 @@ function createLlmTranslator(config: LlmConfig): Translator {
 			nextAt = Date.now() + (config.minIntervalMs ?? 200);
 			let response: Response;
 			try {
-				response = await fetch(config.url, {
+				response = await (config.fetchImpl ?? fetch)(config.url, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
@@ -740,10 +743,10 @@ function createLlmTranslator(config: LlmConfig): Translator {
 						...(config.headers ?? { "User-Agent": "bitextual-epub" }),
 					},
 					body: JSON.stringify(body),
-					signal: AbortSignal.timeout(config.timeoutMs ?? 300_000),
+					signal: withTimeout(config.timeoutMs ?? 300_000, config.signal),
 				});
 			} catch (error) {
-				if (attempt < 4) {
+				if (attempt < 4 && !config.signal?.aborted) {
 					await sleep(2000 * 2 ** attempt);
 					continue;
 				}
@@ -817,6 +820,22 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** A request's signal: aborted after ms, or when the caller's signal is. */
+function withTimeout(ms: number, signal?: AbortSignal): AbortSignal {
+	const timeout = AbortSignal.timeout(ms);
+	if (signal == null) {
+		return timeout;
+	}
+	if (typeof AbortSignal.any === "function") {
+		return AbortSignal.any([signal, timeout]);
+	}
+	const controller = new AbortController();
+	const abort = (from: AbortSignal) => () => controller.abort(from.reason);
+	signal.addEventListener("abort", abort(signal), { once: true });
+	timeout.addEventListener("abort", abort(timeout), { once: true });
+	return controller.signal;
+}
+
 // ------------------------------------------------- Google Translate (free)
 //
 // Google's free web endpoint, as used by translate.google.com's widgets: no
@@ -834,6 +853,8 @@ type GoogleConfig = {
 	retryDelayMs?: number;
 	/** Pause between requests, to stay under the rate limit. */
 	pauseMs?: number;
+	/** Stops the requests (and so the run). */
+	signal?: AbortSignal;
 };
 
 const GOOGLE_URL = "https://translate.googleapis.com/translate_a/single";
@@ -869,7 +890,7 @@ function createGoogleTranslator(config: GoogleConfig): Translator {
 						"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
 					},
 					body: new URLSearchParams({ q: text }).toString(),
-					signal: AbortSignal.timeout(60_000),
+					signal: withTimeout(60_000, config.signal),
 				},
 			);
 			if ((response.status === 429 || response.status >= 500) && attempt < 4) {
@@ -982,6 +1003,8 @@ type DeeplConfig = {
 	modelType?: string;
 	fetchImpl?: typeof fetch;
 	retryDelayMs?: number;
+	/** Stops the requests (and so the run). */
+	signal?: AbortSignal;
 };
 
 const DEEPL_TARGETS: Record<string, string> = {
@@ -1065,7 +1088,7 @@ function createDeeplTranslator(config: DeeplConfig): Translator {
 					"User-Agent": "bitextual-epub",
 				},
 				body: JSON.stringify(body),
-				signal: AbortSignal.timeout(120_000),
+				signal: withTimeout(120_000, config.signal),
 			});
 			const text = await response.text();
 			if (response.status === 403) {

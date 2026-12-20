@@ -27,6 +27,7 @@ export {
 	describeEpub,
 	drmProtection,
 	footnotesToInline,
+	footnotesToPlain,
 	inlineToFootnotes,
 	isReaderHtml,
 	upgradeReaderHtml,
@@ -238,7 +239,14 @@ async function footnotesToInline(bytes: Uint8Array): Promise<Uint8Array> {
 		zip.file(name, serialize(document, html));
 	}
 
-	// the note files go, from the archive and from the package
+	await removeNoteFiles(zip, parser);
+	// a book made before books were EPUB 3
+	await upgradeToEpub3(zip, await rootPath(zip));
+	return generate(zip);
+}
+
+/** The note files go, from the archive and from the package. */
+async function removeNoteFiles(zip: JSZip, parser: DOMParser): Promise<void> {
 	const opfPath = await rootPath(zip);
 	const opfText = await zip.file(opfPath)?.async("text");
 	if (opfText != null) {
@@ -263,7 +271,52 @@ async function footnotesToInline(bytes: Uint8Array): Promise<Uint8Array> {
 			zip.remove(name);
 		}
 	}
-	// a book made before books were EPUB 3
+}
+
+/**
+ * A footnote EPUB without its translations: the ↔ links and the note
+ * files removed, the book as it was before translations were added.
+ */
+async function footnotesToPlain(bytes: Uint8Array): Promise<Uint8Array> {
+	const zip = await JSZip.loadAsync(bytes);
+	const parser = new DOMParser();
+	for (const name of Object.keys(zip.files)) {
+		if (!/\.(x?html?)$/iu.test(name) || NOTE_FILE.test(name)) {
+			continue;
+		}
+		const html = await zip.file(name)?.async("text");
+		if (html == null || !html.includes("bitextual-")) {
+			continue;
+		}
+		const document = parser.parseFromString(html, MIME_TYPE.XML_APPLICATION);
+		for (const reference of Array.from(
+			document.getElementsByTagName("a"),
+		).filter((a) => hasClass(a, "bitextual-note-ref"))) {
+			removeReference(reference);
+		}
+		// notes kept in the chapter itself, and their section
+		for (const aside of Array.from(
+			document.getElementsByTagName("aside"),
+		).filter((a) => hasClass(a, "bitextual-translation-note"))) {
+			aside.parentNode?.removeChild(aside);
+		}
+		for (const section of Array.from(
+			document.getElementsByTagName("section"),
+		).filter(
+			(a) =>
+				hasClass(a, "bitextual-footnotes") &&
+				a.getElementsByTagName("aside").length === 0,
+		)) {
+			section.parentNode?.removeChild(section);
+		}
+		for (const style of Array.from(document.getElementsByTagName("style"))) {
+			if ((style.textContent ?? "").includes(".bitextual-note-ref")) {
+				style.parentNode?.removeChild(style);
+			}
+		}
+		zip.file(name, serialize(document, html));
+	}
+	await removeNoteFiles(zip, parser);
 	await upgradeToEpub3(zip, await rootPath(zip));
 	return generate(zip);
 }
