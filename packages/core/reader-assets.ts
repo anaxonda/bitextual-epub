@@ -41,7 +41,7 @@ body.toc-open #toc{transform:none}
 main{max-width:var(--main);margin:0 auto;padding:24px 24px 80px}
 .titlepage{text-align:center;padding:56px 0 40px;border-bottom:1px solid var(--line);margin-bottom:32px}
 .made-with{font-size:.8em;color:var(--muted);margin-top:1.4em}.made-with a{color:inherit}
-.banner{display:block;text-align:center;padding:10px 16px;background:var(--panel);color:var(--accent);border-bottom:1px solid var(--line);text-decoration:none;font-family:system-ui,sans-serif;font-size:15px}
+.banner{display:block;text-align:center;padding:10px 16px;margin:0 0 28px;background:var(--panel);color:var(--accent);border:1px solid var(--line);border-radius:10px;text-decoration:none;font-family:system-ui,sans-serif;font-size:15px}
 .banner:hover{text-decoration:underline}
 @media print{.banner,.made-with{display:none}}
 .titlepage h1{font-size:2.2em;line-height:1.15;margin:0 0 .3em;font-weight:500}
