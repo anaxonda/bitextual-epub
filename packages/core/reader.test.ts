@@ -106,3 +106,48 @@ test("a limit counts the chosen passages, not the book's first ones", async () =
 	assert.match(seen[0] ?? "", /number 50 /);
 	assert.equal(pairs.filter(([, target]) => target.length > 0).length, 5);
 });
+
+test("links inside the book point at the reader's own anchors", async () => {
+	const { default: JSZip } = await import("jszip");
+	const zip = new JSZip();
+	zip.file("mimetype", "application/epub+zip");
+	zip.file(
+		"META-INF/container.xml",
+		`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+	);
+	zip.file(
+		"OEBPS/book.opf",
+		`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Links</dc:title><dc:language>fr</dc:language></metadata><manifest><item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="text/b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+	);
+	const page = (body: string) =>
+		`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>${body}</body></html>`;
+	zip.file(
+		"OEBPS/text/a.xhtml",
+		page(
+			`<p><a href="b.xhtml#two">Chapitre deux</a></p><p><a href="b.xhtml">Début de b</a></p><p><a href="https://example.org/">Site</a> <a href="javascript:alert(1)">Piège</a> <a href="missing.xhtml#x">Perdu</a></p>`,
+		),
+	);
+	zip.file(
+		"OEBPS/text/b.xhtml",
+		page(
+			`<p>Premier paragraphe de b.</p><h2 id="two">Chapitre deux</h2><p>Texte du chapitre deux.</p>`,
+		),
+	);
+	const html = await createReaderHtml(
+		await zip.generateAsync({ type: "uint8array" }),
+	);
+	const idOf = (text: string) =>
+		html.match(new RegExp(`id="([a-z]\\d+)">${text}`))?.[1] ?? "none";
+	const linkTo = (id: string, label: string) =>
+		`<a class="inlink" href="#${id}">${label}</a>`;
+	assert.ok(html.includes(linkTo(idOf("Chapitre deux</h2>"), "Chapitre deux")));
+	assert.ok(html.includes(linkTo(idOf("Premier paragraphe"), "Début de b")));
+	assert.match(
+		html,
+		/<a href="https:\/\/example\.org\/" rel="noopener noreferrer">Site<\/a>/,
+	);
+	assert.doesNotMatch(html, /javascript:/);
+	assert.match(html, /Piège/);
+	assert.match(html, /Piège Perdu</);
+	assert.doesNotMatch(html, /[\uE000\uE001]/);
+});

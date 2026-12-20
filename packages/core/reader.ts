@@ -12,7 +12,7 @@ import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
 
 export { createReaderHtml, READER_SCRIPT };
 
-type Block =
+type Block = (
 	| {
 			kind: "pair";
 			source: string;
@@ -21,7 +21,11 @@ type Block =
 			tag: string;
 	  }
 	| { kind: "text"; html: string; tag: string }
-	| { kind: "image"; src: string; alt: string };
+	| { kind: "image"; src: string; alt: string }
+) & { anchors?: string[] };
+
+/** Links inside the book: each kept link's target, by its marker number. */
+type LinkContext = { base: string; keys: string[] };
 
 type Section = { title: string; depth: number; blocks: Block[] };
 
@@ -141,6 +145,22 @@ async function createReaderHtml(
 	const sections: Section[] = [{ title: "", depth: 0, blocks: [] }];
 	let targetLang = "";
 	let machine = false;
+	const links: string[] = [];
+	// Ids met since the last block; they all point at the next block.
+	let pending: string[] = [];
+	const push = (block: Block) => {
+		block.anchors = pending;
+		pending = [];
+		(sections.at(-1) as Section).blocks.push(block);
+	};
+	const idsWithin = (element: Element, path: string) => {
+		for (const inner of Array.from(element.getElementsByTagName("*"))) {
+			const innerId = inner.getAttribute("id");
+			if (innerId) {
+				pending.push(`${path}#${innerId}`);
+			}
+		}
+	};
 
 	const startSection = (entry: TocEntry) => {
 		const last = sections.at(-1);
@@ -162,6 +182,8 @@ async function createReaderHtml(
 		if (!body) {
 			continue;
 		}
+		pending.push(path);
+		const ctx: LinkContext = { base: path, keys: links };
 		const entriesHere = toc.filter((entry) => entry.path === path);
 		const byFragment = new Map(
 			entriesHere.filter((e) => e.fragment).map((e) => [e.fragment, e]),
@@ -181,10 +203,13 @@ async function createReaderHtml(
 				startSection(entry);
 				byFragment.delete(id ?? "");
 			}
+			if (id) {
+				pending.push(`${path}#${id}`);
+			}
 			if (tag === "img" || tag === "image") {
 				const src = imageRef(element, path);
 				if (src) {
-					current().blocks.push({
+					push({
 						kind: "image",
 						src,
 						alt: element.getAttribute("alt") ?? "",
@@ -202,9 +227,10 @@ async function createReaderHtml(
 					machine ||= note.machine;
 				}
 				pushImages(element, path);
-				current().blocks.push({
+				idsWithin(element, path);
+				push({
 					kind: "pair",
-					source: inlineHtml(element, ref),
+					source: inlineHtml(element, ref, ctx),
 					target: note?.html ?? "",
 					machine: note?.machine ?? false,
 					tag: /^h[1-6]$/.test(tag) ? tag : "p",
@@ -213,9 +239,10 @@ async function createReaderHtml(
 			}
 			if (BLOCK_TAGS.has(tag) && !hasBlockChild(element)) {
 				pushImages(element, path);
-				const html = inlineHtml(element);
+				idsWithin(element, path);
+				const html = inlineHtml(element, undefined, ctx);
 				if (html.replace(/<[^>]+>/g, "").trim()) {
-					current().blocks.push({
+					push({
 						kind: "text",
 						html,
 						tag: /^h[1-6]$/.test(tag) ? tag : "p",
@@ -227,7 +254,6 @@ async function createReaderHtml(
 				visit(child);
 			}
 		};
-		const current = () => sections.at(-1) as Section;
 		const pushImages = (element: Element, base: string) => {
 			for (const img of [
 				...Array.from(element.getElementsByTagName("img")),
@@ -235,7 +261,7 @@ async function createReaderHtml(
 			]) {
 				const src = imageRef(img, base);
 				if (src) {
-					current().blocks.push({
+					push({
 						kind: "image",
 						src,
 						alt: img.getAttribute("alt") ?? "",
@@ -260,6 +286,7 @@ async function createReaderHtml(
 		targetLang,
 		machine,
 		sections: finalSections,
+		links,
 	});
 }
 
@@ -305,7 +332,11 @@ function hasBlockChild(element: Element): boolean {
 }
 
 /** The element's contents as safe inline HTML: emphasis kept, the rest as text. */
-function inlineHtml(element: Element, skip?: Element): string {
+function inlineHtml(
+	element: Element,
+	skip?: Element,
+	ctx?: LinkContext,
+): string {
 	let out = "";
 	for (let child = element.firstChild; child; child = child.nextSibling) {
 		if (child === skip) {
@@ -326,13 +357,46 @@ function inlineHtml(element: Element, skip?: Element): string {
 		if (tag === "img" || tag === "image") {
 			continue;
 		}
-		const inner = inlineHtml(child as Element, skip);
+		const inner = inlineHtml(child as Element, skip, ctx);
+		if (tag === "a") {
+			out += linkHtml(child as Element, inner, ctx);
+			continue;
+		}
 		out += KEEP_INLINE.has(tag) ? `<${tag}>${inner}</${tag}>` : inner;
 	}
 	return out
 		.replace(/\s+/g, " ")
 		.replace(/\s*<br>\s*/g, "<br>")
 		.trim();
+}
+
+const LINK_START = "\uE000";
+const LINK_END = "\uE001";
+
+/**
+ * A link inside the book becomes a marker, swapped for the reader's own
+ * anchor once every block has one; web links are kept as they are.
+ */
+function linkHtml(element: Element, inner: string, ctx?: LinkContext): string {
+	const href = (element.getAttribute("href") ?? "").trim();
+	if (!ctx || !href || !inner) {
+		return inner;
+	}
+	if (/^https?:\/\//i.test(href)) {
+		return `<a href="${escapeAttr(href)}" rel="noopener noreferrer">${inner}</a>`;
+	}
+	if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+		return inner;
+	}
+	const [file = "", fragment = ""] = href.split("#");
+	let path = ctx.base;
+	try {
+		path = file ? resolve(ctx.base, decodeURIComponent(file)) : ctx.base;
+	} catch {
+		return inner;
+	}
+	ctx.keys.push(fragment ? `${path}#${fragment}` : path);
+	return `<a href="${LINK_START}${ctx.keys.length - 1}${LINK_END}">${inner}</a>`;
 }
 
 /** A placeholder "zip:<path>" for the image, embedded later. */
@@ -460,24 +524,54 @@ function renderHtml(book: {
 	targetLang: string;
 	machine: boolean;
 	sections: Section[];
+	links?: string[];
 }): string {
+	// Every block's id, then where each in-book link lands.
+	const blockIds = new Map<Block, string>();
+	const anchorIds = new Map<string, string>();
+	let counter = 0;
+	for (const section of book.sections) {
+		for (const block of section.blocks) {
+			const id =
+				block.kind === "pair"
+					? `p${++counter}`
+					: `${block.kind === "image" ? "f" : "s"}${blockIds.size + 1}`;
+			blockIds.set(block, id);
+			for (const anchor of block.anchors ?? []) {
+				if (!anchorIds.has(anchor)) {
+					anchorIds.set(anchor, id);
+				}
+			}
+		}
+	}
+	const links = book.links ?? [];
+	const markers = new RegExp(
+		`<a href="${LINK_START}(\\d+)${LINK_END}">(.*?)</a>`,
+		"gs",
+	);
+	const fixLinks = (html: string) =>
+		html.replace(markers, (_, n: string, inner: string) => {
+			const id = anchorIds.get(links[Number(n)] ?? "");
+			return id ? `<a class="inlink" href="#${id}">${inner}</a>` : inner;
+		});
 	let pairIndex = 0;
 	const sectionsHtml = book.sections
 		.map((section, index) => {
 			const blocks = section.blocks
 				.map((block) => {
+					const id = blockIds.get(block) ?? "";
 					if (block.kind === "image") {
-						return `<figure class="img"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy"></figure>`;
+						return `<figure class="img" id="${id}"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy"></figure>`;
 					}
 					if (block.kind === "text") {
-						return `<${block.tag} class="solo">${block.html}</${block.tag}>`;
+						return `<${block.tag} class="solo" id="${id}">${fixLinks(block.html)}</${block.tag}>`;
 					}
 					pairIndex += 1;
 					const heading = block.tag !== "p" ? ` heading ${block.tag}` : "";
 					const target = block.target
 						? `<div class="tgt" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
 						: `<div class="tgt none"></div>`;
-					return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${block.source}</div>${target}</div>`;
+					return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${fixLinks(block.source)}</div>${target}</div>`;
 				})
 				.join("\n");
 			return `<section class="chapter" id="c${index + 1}" data-title="${escapeAttr(section.title || `Part ${index + 1}`)}">\n${blocks}\n</section>`;
