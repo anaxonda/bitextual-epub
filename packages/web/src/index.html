@@ -52,14 +52,16 @@
 			<p class="hint">Free: the two books are matched paragraph by paragraph on your device.</p>
 			<label class="check"><input type="checkbox" id="fill"> <span>Have a model translate what the published translation lacks:
 				<select id="fill-which" class="inline-select" aria-label="What to translate">
-					<option value="notes">the book's own footnotes (recommended)</option>
-					<option value="all">everything left untranslated (mostly noise: contents pages, title lines)</option>
+					<option value="passages">footnotes and passages it lacks, like a preface (recommended)</option>
+					<option value="notes">only the book's own footnotes</option>
+					<option value="all">everything left untranslated (adds contents pages, title lines)</option>
 				</select></span>
 			</label>
 			<p class="hint" id="fill-hint" hidden>An edition's notes are its editor's, so the translation rarely has them. These are marked as machine translation. Usually well under a cent; set the model and key below.</p>
 		</div>
 
 		<div id="model-panel" hidden>
+			<p class="model-title" id="model-title">Model and API key</p>
 			<div class="fields">
 				<label>Provider
 					<select id="provider">
@@ -130,6 +132,7 @@
 
 	<div class="actions">
 		<p id="estimate" aria-live="polite"></p>
+		<p id="needs" class="needs" aria-live="polite" hidden></p>
 		<div class="buttons">
 			<button type="button" class="secondary" id="trial" hidden>Try 30 paragraphs</button>
 			<button type="submit" class="primary" id="make" disabled>Make bilingual book</button>

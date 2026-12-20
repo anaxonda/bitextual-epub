@@ -284,11 +284,20 @@ test(
 		);
 		assert.equal(await page.isVisible("#model-panel"), true);
 		assert.equal(await page.isHidden("#target-row"), true);
-		// no key yet: nothing to make
+		// no key yet: nothing to make, and the page says why
 		assert.equal(await page.isDisabled("#make"), true);
+		assert.match(
+			(await page.textContent("#needs")) ?? "",
+			/uses a language model: connect OpenRouter or paste an API key/,
+		);
+		assert.equal(
+			await page.$eval("#key-box", (box) => box.classList.contains("missing")),
+			true,
+		);
 		await page.selectOption("#fill-which", "all");
 		await page.fill("#key", "sk-or-test");
 		await page.press("#key", "Tab");
+		assert.equal(await page.isHidden("#needs"), true);
 		await page.click("#make");
 		await page.waitForSelector(
 			"#result-box:not([hidden]), #error:not([hidden])",

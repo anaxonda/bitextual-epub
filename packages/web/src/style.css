@@ -170,3 +170,7 @@ footer a { color: var(--muted); }
 #model-panel { margin-top: 16px; }
 .example { display: inline-block; margin-top: 14px; color: var(--accent); text-decoration: none; font-size: 15px; }
 .example:hover { text-decoration: underline; }
+.model-title { font-size: 14px; color: var(--muted); margin: 0 0 10px; }
+.needs { color: var(--accent); font-size: 14px; margin: 0; flex-basis: 100%; }
+.key.missing { border-top-color: var(--accent); }
+.key.missing #key { border-color: var(--accent); }

@@ -294,7 +294,7 @@ test(
 		assert.equal(filled.links, filled.asides.length);
 		await assert.rejects(
 			go([...args, "--fill-gaps", "some"]),
-			/"all" or "notes"/,
+			/"notes", "passages" or "all"/,
 		);
 	},
 );

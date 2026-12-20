@@ -1,6 +1,6 @@
 // Builds the website's example (static/examples/candide.html): Candide in
 // French with its 1918 English translation, from Project Gutenberg, the
-// French editor's notes machine-translated (--fill-gaps notes).
+// French editor's notes and preface machine-translated (--fill-gaps passages).
 //
 //   node packages/web/tools/example.ts candide-fr.epub candide-en.epub [--env-file .env] [--cache FILE]
 //
@@ -23,7 +23,7 @@ const epub = await go([
 	french,
 	english,
 	"--fill-gaps",
-	"notes",
+	"passages",
 	...rest,
 ]);
 const html = await createReaderHtml(epub, {

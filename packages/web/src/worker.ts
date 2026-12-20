@@ -11,6 +11,7 @@ import {
 import {
 	type BookForTranslation,
 	findGaps,
+	type GapKind,
 	readBookForTranslation,
 } from "@bitextual/core/book.ts";
 import {
@@ -54,7 +55,7 @@ type ToWorker =
 			repair: boolean;
 			paragraphBreaks?: ParagraphBreaks;
 			/** Machine-translate what the published translation lacks. */
-			fill?: { which: "all" | "notes"; llm: LlmConfig; modelId: string };
+			fill?: { which: GapKind; llm: LlmConfig; modelId: string };
 	  }
 	| {
 			type: "translate";
@@ -168,7 +169,7 @@ async function align(message: Extract<ToWorker, { type: "align" }>) {
 		summary.push(
 			message.fill.which === "notes"
 				? "The book has no footnotes of its own to translate."
-				: "Nothing was left without a translation.",
+				: "Nothing the translation lacks needed translating.",
 		);
 		await finish(message.id, message.output, epub, books.title, summary);
 		return;

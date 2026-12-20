@@ -12,8 +12,14 @@ import {
 import { toArrayBuffer } from "./pipeline.ts";
 import { languageName } from "./reader.ts";
 
-export { findGaps, gapIndexes, gutenbergBody, readBookForTranslation };
-export type { Gaps };
+export {
+	findGaps,
+	GAP_KINDS,
+	gapIndexes,
+	gutenbergBody,
+	readBookForTranslation,
+};
+export type { GapKind, Gaps };
 export type { BookForTranslation };
 
 type BookForTranslation = {
@@ -65,17 +71,89 @@ function gutenbergBody<T extends { text: string }>(units: T[]): T[] {
  * The paragraphs a bilingual book still lacks a translation for: all of
  * them, or only the book's own notes.
  */
-function gapIndexes(
-	units: Array<{ covered: boolean; footnote: boolean }>,
-	which: "all" | "notes",
-): Set<number> {
+/**
+ * What filling the gaps translates:
+ * - notes: the book's own footnotes;
+ * - passages: those, and passages the translation lacks (a preface, an
+ *   afterword, a missing scene): paragraphs that read as prose, with the
+ *   heading before them; not contents entries or title-page lines;
+ * - all: everything left without a translation.
+ */
+type GapKind = "notes" | "passages" | "all";
+
+const GAP_KINDS: GapKind[] = ["notes", "passages", "all"];
+
+function gapIndexes(units: TranslationUnit[], which: GapKind): Set<number> {
 	const gaps = new Set<number>();
+	const missing = which === "passages" ? missingPassages(units) : new Set();
 	units.forEach((unit, index) => {
-		if (!unit.covered && (which === "all" || unit.footnote)) {
+		if (unit.covered) {
+			return;
+		}
+		if (which === "all" || unit.footnote) {
 			gaps.add(index);
+		} else if (which === "passages" && missing.has(index) && isProse(unit)) {
+			gaps.add(index);
+			// its heading, and any headings just above it
+			for (let i = index - 1; i >= 0; i--) {
+				const before = units[i];
+				if (!before?.heading || before.covered || before.contents) {
+					break;
+				}
+				gaps.add(i);
+			}
 		}
 	});
 	return gaps;
+}
+
+/**
+ * Paragraphs in a stretch the translation lacks: a run of at least three
+ * untranslated paragraphs in a row, or a page where nothing is translated
+ * (a preface, a dedication, a blurb). A lone untranslated paragraph between
+ * translated ones is usually one the matcher merged into its neighbour's
+ * translation; filling it would show it twice.
+ */
+function missingPassages(units: TranslationUnit[]): Set<number> {
+	const body = (unit: TranslationUnit) => !unit.footnote;
+	const translatedPages = new Set(
+		units.filter((unit) => unit.covered).map((unit) => unit.documentIndex),
+	);
+	const missing = new Set<number>();
+	let run: number[] = [];
+	const close = () => {
+		if (run.length >= 3) {
+			for (const index of run) {
+				missing.add(index);
+			}
+		}
+		run = [];
+	};
+	units.forEach((unit, index) => {
+		if (!body(unit)) {
+			return;
+		}
+		if (!translatedPages.has(unit.documentIndex)) {
+			missing.add(index);
+		}
+		if (unit.covered) {
+			close();
+		} else {
+			run.push(index);
+		}
+	});
+	close();
+	return missing;
+}
+
+/** Reads as prose: eight words or more, ending like a sentence. */
+function isProse(unit: TranslationUnit): boolean {
+	if (unit.contents || unit.heading) {
+		return false;
+	}
+	const text = unit.text.trim();
+	const words = text.split(/\s+/).filter((word) => /\p{L}/u.test(word));
+	return words.length >= 8 && /[.!?:;…»"”’)\]]$/u.test(text);
 }
 
 type Gaps = {
@@ -94,7 +172,7 @@ type Gaps = {
  */
 async function findGaps(
 	epub: Uint8Array | ArrayBuffer,
-	which: "all" | "notes",
+	which: GapKind,
 ): Promise<Gaps> {
 	const book = await readBookForTranslation(epub);
 	const language = notesLanguage(book.spine) ?? "en";

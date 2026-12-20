@@ -3,6 +3,7 @@
 // work happens in worker.ts.
 
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
+import type { GapKind } from "@bitextual/core/book.ts";
 import type { LlmConfig } from "@bitextual/core/translate.ts";
 import { pendingPut, pendingTake } from "./store.ts";
 import type { ChapterInfo, FromWorker, Output, ToWorker } from "./worker.ts";
@@ -55,6 +56,8 @@ const els = {
 	breaksRow: $("breaks-row"),
 	breaks: $<HTMLSelectElement>("breaks"),
 	estimate: $("estimate"),
+	needs: $("needs"),
+	modelTitle: $("model-title"),
 	trial: $<HTMLButtonElement>("trial"),
 	make: $<HTMLButtonElement>("make"),
 	progressBox: $("progress-box"),
@@ -511,6 +514,26 @@ function update() {
 			ready &&= provider === "local" || Boolean(keyFor(provider));
 		}
 	}
+	// Say what is missing, rather than only greying out the button.
+	const usesModel = machine || els.fill.checked;
+	const keyMissing = usesModel && provider !== "local" && !keyFor(provider);
+	els.modelTitle.textContent = machine
+		? "Model and API key"
+		: "Model and API key, for the gaps only (matching the books stays free)";
+	els.keyBox.classList.toggle("missing", keyMissing);
+	const needs = !state.original
+		? "Choose the book in step 1."
+		: !machine && !state.translation
+			? "Choose the translation in step 2."
+			: machine && state.chapters.length > 0 && state.selected.size === 0
+				? "Choose at least one chapter."
+				: keyMissing
+					? `${machine ? "Machine translation" : "Translating the gaps"} uses a language model: ${provider === "openrouter" ? "connect OpenRouter or paste an API key" : "paste your OpenAI API key"} in step 2.`
+					: usesModel && provider === "local" && !els.model.value.trim()
+						? "Enter the model name your local server runs."
+						: "";
+	els.needs.textContent = needs;
+	els.needs.hidden = !needs || state.busy;
 	els.make.disabled = !ready || state.busy;
 	els.trial.disabled = !ready || state.busy;
 }
@@ -794,7 +817,7 @@ async function run(trial: boolean) {
 					...(els.fill.checked
 						? {
 								fill: {
-									which: els.fillWhich.value === "all" ? "all" : "notes",
+									which: els.fillWhich.value as GapKind,
 									llm: llmConfig(),
 									modelId: modelId(),
 								},

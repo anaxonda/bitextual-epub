@@ -29,9 +29,9 @@ translation your API key goes only to the provider you choose. See [Website](#we
 
 **The [example](https://anaxonda.github.io/bitextual-epub/examples/candide.html)** is
 Voltaire's *Candide* in the web reader: the French original with the 1918 English
-translation, both from Project Gutenberg. The French edition's 50 editor's notes,
-which the English has no counterpart for, were machine-translated with
-`--fill-gaps notes` (marked MT; $0.008). It is built by
+translation, both from Project Gutenberg. The French edition's 50 editor's notes and its
+preface, which the English has no counterpart for, were machine-translated with
+`--fill-gaps passages` (marked MT; $0.009). It is built by
 `packages/web/tools/example.ts`.
 
 ## Ways to read
@@ -114,23 +114,35 @@ switches to tap-to-reveal, / searches. The book's own footnotes are set apart,
 and their markers open them in a popup by the text; links inside the book, such
 as a contents page, work.
 
-**Filling the gaps with machine translation.** The published translation
-rarely has the original's own footnotes (an edition's notes are its editor's),
-and some passages find no match. `--fill-gaps notes` (recommended) has a model
-translate the book's own notes. `--fill-gaps all` also translates every other
-paragraph left without a translation, which is mostly noise: contents pages,
-title-page lines, publisher's matter. On Candide it added 60 paragraphs, about
-two thirds of them noise, the rest an editor's preface the English edition
-lacks. Use it only for material like that. Translations are marked as machine
-translation, in the EPUB and in the web reader. The model's settings are those of [machine translation](#machine-translation)
-(`--provider`, `--model`, `--env-file`, ...):
+**Filling the gaps with machine translation.** A published translation rarely
+has the original's own footnotes (an edition's notes are its editor's), and may
+lack whole passages: a preface, a dedication, an epigraph. `--fill-gaps` has a
+model translate what is missing, and marks it as machine translation, in the
+EPUB and in the web reader:
+
+- `passages` (recommended): the footnotes, and passages the translation lacks.
+  A passage is a stretch of paragraphs that read as prose (eight words or more,
+  ending like a sentence), with its heading: at least three untranslated in a
+  row, or a page with nothing translated. Contents entries and title-page lines
+  are skipped, and so is a lone paragraph between translated ones: that is
+  usually one the matcher merged into its neighbour's translation.
+- `notes`: only the footnotes.
+- `all`: everything left without a translation, including contents pages and
+  title-page lines.
+
+On Candide, `passages` translates the 50 editor's notes and the 16-paragraph
+editor's preface ($0.009); `all` adds 45 contents entries and title lines. On
+the five other books tested it found a dedication letter, an epigraph, a scene
+the English edition lacks and two back-cover blurbs, and skipped every lone
+paragraph between translated ones. The model's settings are those of
+[machine translation](#machine-translation) (`--provider`, `--model`,
+`--env-file`, ...):
 
 ```sh
-node packages/cli/main.ts --epub "source.epub" "translation.epub" --fill-gaps notes > "book-footnotes.epub"
+node packages/cli/main.ts --epub "source.epub" "translation.epub" --fill-gaps passages > "book-footnotes.epub"
 ```
 
-For Candide, its 50 French editor's notes cost under a cent ($0.008); see the
-[example](https://anaxonda.github.io/bitextual-epub/examples/candide.html).
+See the [example](https://anaxonda.github.io/bitextual-epub/examples/candide.html).
 
 **Paragraph breaks in a translation.** Where the translation splits one of the
 original's paragraphs into several, `--paragraph-breaks` sets how the EPUB shows

@@ -187,6 +187,10 @@ type TranslationUnit = {
 	covered: boolean;
 	/** It is one of the book's own notes, or inside one. */
 	footnote: boolean;
+	/** An entry of a table of contents: a link, or inside a contents list. */
+	contents: boolean;
+	/** A heading (h1–h6). */
+	heading: boolean;
 };
 
 const NOTE_KINDS = /\b(foot|end|rear)notes?\b|\bdoc-(foot|end)notes?\b/i;
@@ -212,6 +216,35 @@ function insideFootnote(element: XmlElement): boolean {
 		}
 	}
 	return false;
+}
+
+const CONTENTS = /\b(toc|contents?|table-?of-?contents)\b/i;
+
+/**
+ * A table of contents entry: inside a link, a <nav> or an element marked as
+ * a table of contents, or text that is all one link.
+ */
+function isContentsEntry(element: XmlElement): boolean {
+	for (
+		let node: XmlNode | null = element;
+		node != null && node.nodeType === 1;
+		node = node.parentNode
+	) {
+		const el = node as XmlElement;
+		const tag = el.tagName.toLowerCase();
+		if (tag === "a" || tag === "nav") {
+			return true;
+		}
+		const marks = `${el.getAttribute("class") ?? ""} ${el.getAttribute("id") ?? ""} ${el.getAttribute("epub:type") ?? ""} ${el.getAttribute("role") ?? ""}`;
+		if (CONTENTS.test(marks) || /doc-toc/.test(marks)) {
+			return true;
+		}
+	}
+	const text = (element.textContent ?? "").replace(/\s+/g, "");
+	const links = Array.from(element.getElementsByTagName("a"))
+		.map((link) => (link.textContent ?? "").replace(/\s+/g, ""))
+		.join("");
+	return text.length > 0 && links.length >= text.length * 0.8;
 }
 
 /** Already translated: it has a note link, is an inline translation, or one follows it. */
@@ -265,6 +298,8 @@ function translationUnits(
 				text: textWithLineBreaks(candidate.element),
 				covered: hasTranslation(candidate.element),
 				footnote: insideFootnote(candidate.element),
+				contents: isContentsEntry(candidate.element),
+				heading: /^h[1-6]$/i.test(candidate.element.tagName),
 			});
 		}
 	}

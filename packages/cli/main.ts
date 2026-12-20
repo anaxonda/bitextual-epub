@@ -20,6 +20,8 @@ import {
 import {
 	type BookForTranslation,
 	findGaps,
+	GAP_KINDS,
+	type GapKind,
 	readBookForTranslation,
 } from "@bitextual/core/book.ts";
 import {
@@ -118,9 +120,11 @@ async function go(
 			`--paragraph-breaks takes "lines", "slash" or "none", not ${breaks}`,
 		);
 	}
-	const which = fill["fill-gaps"];
-	if (which !== undefined && which !== "all" && which !== "notes") {
-		throw new Error(`--fill-gaps takes "all" or "notes", not ${which}`);
+	const which = fill["fill-gaps"] as GapKind | undefined;
+	if (which !== undefined && !GAP_KINDS.includes(which)) {
+		throw new Error(
+			`--fill-gaps takes "notes", "passages" or "all", not ${which}`,
+		);
 	}
 
 	const [outFormat, sourcePath, targetPath] = args as [string, string, string];
@@ -163,7 +167,7 @@ async function go(
 async function fillGaps(
 	epub: Uint8Array,
 	mode: BilingualEpubMode,
-	which: "all" | "notes",
+	which: GapKind,
 	settings: Record<string, string>,
 	translatorOverride?: Translator,
 ): Promise<Uint8Array> {
