@@ -168,3 +168,5 @@ footer a { color: var(--muted); }
 
 .inline-select { width: auto; display: inline-block; padding: 2px 8px; margin: 4px 0 0; font-size: 14px; }
 #model-panel { margin-top: 16px; }
+.example { display: inline-block; margin-top: 14px; color: var(--accent); text-decoration: none; font-size: 15px; }
+.example:hover { text-decoration: underline; }

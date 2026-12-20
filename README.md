@@ -24,6 +24,16 @@ The website does everything the command line does, on your device: your books ar
 never uploaded, and for machine translation your API key goes only to the provider
 you choose. See [Website](#website).
 
+**See an example:** [Voltaire's *Candide* in the web reader](https://anaxonda.github.io/bitextual-epub/examples/candide.html),
+the French original with the 1918 English translation from Project Gutenberg.
+The French edition's 50 editor's notes, which the English has no counterpart
+for, were machine-translated with `--fill-gaps notes` (marked MT; $0.008). Made
+with:
+
+```sh
+node packages/cli/main.ts --html candide-fr.epub candide-en.epub --fill-gaps notes > candide.html
+```
+
 ## Ways to read
 
 All screenshots are KOReader showing *Madame Bovary* (French, with Eleanor
@@ -116,7 +126,8 @@ reader. The model's settings are those of [machine translation](#machine-transla
 node packages/cli/main.ts --epub "source.epub" "translation.epub" --fill-gaps notes > "book-footnotes.epub"
 ```
 
-For Candide, its 50 French editor's notes cost well under a cent.
+For Candide, its 50 French editor's notes cost under a cent ($0.008); see the
+[example](https://anaxonda.github.io/bitextual-epub/examples/candide.html).
 
 **Missing chapters are restored automatically.** When the original has lost its
 chapter headings and table of contents (common in converted EPUBs) and the

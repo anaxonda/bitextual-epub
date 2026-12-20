@@ -198,6 +198,10 @@ async function createReaderHtml(
 			const element = node as Element;
 			const tag = element.tagName.toLowerCase();
 			const footnote = inNote || isFootnote(element);
+			// Project Gutenberg's own header and licence
+			if ((element.getAttribute("class") ?? "").includes("pg-boilerplate")) {
+				return;
+			}
 			const id = element.getAttribute("id");
 			const entry = id ? byFragment.get(id) : undefined;
 			if (entry) {
@@ -277,8 +281,17 @@ async function createReaderHtml(
 		}
 	}
 
+	withoutGutenbergBoilerplate(sections);
 	// Without a usable table of contents, headings make the chapters.
 	const kept = sections.filter((section) => section.blocks.length > 0);
+	for (const section of kept) {
+		if (
+			!section.title &&
+			section.blocks.every((block) => block.kind === "image")
+		) {
+			section.title = "Cover";
+		}
+	}
 	const finalSections =
 		kept.length > 1 ? kept : splitAtHeadings(kept[0]?.blocks ?? []);
 	await embedImages(finalSections, zip);
@@ -291,6 +304,38 @@ async function createReaderHtml(
 		sections: finalSections,
 		links,
 	});
+}
+
+/**
+ * Leaves out Project Gutenberg's header and licence: everything up to its
+ * "*** START OF ..." line and from its "*** END OF ..." line. The book
+ * itself is in the public domain; the reader is not Gutenberg's edition.
+ */
+function withoutGutenbergBoilerplate(sections: Section[]): void {
+	const textOf = (block: Block) =>
+		block.kind === "image"
+			? ""
+			: plain(block.kind === "pair" ? block.source : block.html);
+	const all = sections.flatMap((section) =>
+		section.blocks.map((block) => ({ section, block })),
+	);
+	const start = all.findIndex(({ block }) =>
+		/\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(textOf(block)),
+	);
+	const end = all.findIndex(({ block }) =>
+		/\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(textOf(block)),
+	);
+	if (start < 0 && end < 0) {
+		return;
+	}
+	const drop = new Set(
+		all
+			.filter((_, index) => index <= start || (end >= 0 && index >= end))
+			.map(({ block }) => block),
+	);
+	for (const section of sections) {
+		section.blocks = section.blocks.filter((block) => !drop.has(block));
+	}
 }
 
 function splitAtHeadings(blocks: Block[]): Section[] {

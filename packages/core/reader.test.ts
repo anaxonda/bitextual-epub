@@ -197,3 +197,33 @@ test("the book's own notes: styled apart, markers open them", async () => {
 	assert.match(html, /Prix \[3\] sans note/);
 	assert.equal((html.match(/class="fnback"/g) ?? []).length, 2);
 });
+
+test("Project Gutenberg's header and licence are left out", async () => {
+	const { default: JSZip } = await import("jszip");
+	const zip = new JSZip();
+	zip.file("mimetype", "application/epub+zip");
+	zip.file(
+		"META-INF/container.xml",
+		`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+	);
+	zip.file(
+		"book.opf",
+		`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>PG</dc:title></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+	);
+	zip.file(
+		"a.xhtml",
+		`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>
+<p>The Project Gutenberg eBook of Old Book</p>
+<p>*** START OF THE PROJECT GUTENBERG EBOOK OLD BOOK ***</p>
+<p>Chapter text.</p>
+<p>*** END OF THE PROJECT GUTENBERG EBOOK OLD BOOK ***</p>
+<p>Licence paragraph.</p>
+<footer class="pg-boilerplate"><h2>THE FULL PROJECT GUTENBERG LICENSE</h2><p>More licence.</p></footer>
+</body></html>`,
+	);
+	const html = await createReaderHtml(
+		await zip.generateAsync({ type: "uint8array" }),
+	);
+	assert.match(html, /Chapter text\./);
+	assert.doesNotMatch(html, /Gutenberg|GUTENBERG|icence/);
+});
