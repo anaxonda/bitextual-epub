@@ -100,7 +100,23 @@ node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/
 ![Madame Bovary in French and English in the web reader](docs/web-reader.png)
 
 Keys in the reader: ← and → move between chapters, T opens the contents, R
-switches to tap-to-reveal, / searches.
+switches to tap-to-reveal, / searches. The book's own footnotes are set apart,
+and their markers open them in a popup by the text; links inside the book, such
+as a contents page, work.
+
+**Filling the gaps with machine translation.** The published translation
+rarely has the original's own footnotes (an edition's notes are its editor's),
+and some passages find no match. `--fill-gaps notes` has a model translate the
+book's own notes; `--fill-gaps all` also every other paragraph left without a
+translation. They are marked as machine translation, in the EPUB and in the web
+reader. The model's settings are those of [machine translation](#machine-translation)
+(`--provider`, `--model`, `--env-file`, ...):
+
+```sh
+node packages/cli/main.ts --epub "source.epub" "translation.epub" --fill-gaps notes > "book-footnotes.epub"
+```
+
+For Candide, its 50 French editor's notes cost well under a cent.
 
 **Missing chapters are restored automatically.** When the original has lost its
 chapter headings and table of contents (common in converted EPUBs) and the

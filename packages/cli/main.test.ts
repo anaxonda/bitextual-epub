@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { Translator } from "@bitextual/core/translate.ts";
 import { fixturePath } from "@bitextual/test/util.ts";
 import JSZip from "jszip";
 import { go, goTranslate } from "./main.ts";
@@ -232,3 +233,68 @@ test("--translate --html writes the reader", async () => {
 	assert.match(html, /class="mt-note"/);
 	assert.match(html, /class="tgt"[^>]*>MT \d+/);
 });
+
+test(
+	"--fill-gaps machine-translates what the published translation lacks",
+	{ timeout: 120_000 },
+	async () => {
+		const { mkdtemp } = await import("node:fs/promises");
+		const { tmpdir } = await import("node:os");
+		const dir = await mkdtemp(join(tmpdir(), "bitextual-fill-"));
+		const sent: string[] = [];
+		const translator: Translator = async (request) => {
+			sent.push(...request.items.map((item) => item.text));
+			return {
+				translations: request.items.map((item) => ({
+					id: item.id,
+					text: `MT ${item.id}`,
+				})),
+				storySoFar: "",
+				newTerms: [],
+			};
+		};
+		const args = [
+			"--epub",
+			fixturePath("bovary.french.epub"),
+			fixturePath("bovary.english.epub"),
+		];
+		const notesOf = async (epub: Uint8Array) => {
+			const zip = await JSZip.loadAsync(epub);
+			const asides: string[] = [];
+			let links = 0;
+			const ids = new Set<string>();
+			for (const name of Object.keys(zip.files)) {
+				const text = (await zip.file(name)?.async("string")) ?? "";
+				if (name.includes(".bitextual-notes.")) {
+					asides.push(...(text.match(/<aside [^>]*>/g) ?? []));
+					for (const id of text.matchAll(/<aside id="([^"]+)"/g)) {
+						ids.add(id[1] as string);
+					}
+				} else if (name.endsWith("html")) {
+					links += (text.match(/class="bitextual-note-ref"/g) ?? []).length;
+				}
+			}
+			return { asides, links, ids };
+		};
+		const plain = await notesOf(await go(args));
+		const filled = await notesOf(
+			await go(
+				[...args, "--fill-gaps", "all", "--cache", join(dir, "c.jsonl")],
+				translator,
+			),
+		);
+		const machine = filled.asides.filter((a) => a.includes("machine")).length;
+		// (a short translation is asked for again, so some are sent twice)
+		assert.ok(
+			machine > 0 && machine <= sent.length,
+			`${machine} of ${sent.length}`,
+		);
+		assert.equal(filled.asides.length, plain.asides.length + machine);
+		assert.equal(filled.ids.size, filled.asides.length, "every note id unique");
+		assert.equal(filled.links, filled.asides.length);
+		await assert.rejects(
+			go([...args, "--fill-gaps", "some"]),
+			/"all" or "notes"/,
+		);
+	},
+);

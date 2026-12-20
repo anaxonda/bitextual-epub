@@ -11,7 +11,7 @@ import {
 } from "./epub.ts";
 import { toArrayBuffer } from "./pipeline.ts";
 
-export { gutenbergBody, readBookForTranslation };
+export { gapIndexes, gutenbergBody, readBookForTranslation };
 export type { BookForTranslation };
 
 type BookForTranslation = {
@@ -57,4 +57,21 @@ function gutenbergBody<T extends { text: string }>(units: T[]): T[] {
 		return units;
 	}
 	return units.slice(start + 1, end < 0 ? units.length : end);
+}
+
+/**
+ * The paragraphs a bilingual book still lacks a translation for: all of
+ * them, or only the book's own notes.
+ */
+function gapIndexes(
+	units: Array<{ covered: boolean; footnote: boolean }>,
+	which: "all" | "notes",
+): Set<number> {
+	const gaps = new Set<number>();
+	units.forEach((unit, index) => {
+		if (!unit.covered && (which === "all" || unit.footnote)) {
+			gaps.add(index);
+		}
+	});
+	return gaps;
 }

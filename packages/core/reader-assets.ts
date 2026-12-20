@@ -37,6 +37,7 @@ main{max-width:1180px;margin:0 auto;padding:24px 24px 80px}
 .titlepage h1{font-size:2.2em;line-height:1.15;margin:0 0 .3em;font-weight:500}
 .author{font-size:1.15em;margin:0;color:var(--muted)}
 .langs{font:13px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:1.4em}
+.tgt.mt::before,.mt-tag{content:"MT";display:inline-block;font:600 10px system-ui,sans-serif;letter-spacing:.06em;color:var(--accent);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-right:.5em;vertical-align:.15em;font-style:normal}
 .mt-note{display:inline-block;font:13px system-ui,sans-serif;color:var(--accent);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
 .chapter{padding-top:8px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:40px;padding:6px 12px;margin:0 -12px;border-radius:8px}

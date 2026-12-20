@@ -658,6 +658,12 @@ function renderHtml(book: {
 			? ` <a class="fnback" href="#${ref}" aria-label="Back to the text">↩</a>`
 			: "";
 	};
+	// A published translation with some notes machine-translated: say which.
+	const allPairs = book.sections.flatMap((section) =>
+		section.blocks.filter((block) => block.kind === "pair" && block.target),
+	) as Array<Extract<Block, { kind: "pair" }>>;
+	const machinePairs = allPairs.filter((block) => block.machine).length;
+	const mixed = machinePairs > 0 && machinePairs < allPairs.length;
 	let pairIndex = 0;
 	const sectionsHtml = book.sections
 		.map((section, index) => {
@@ -680,7 +686,7 @@ function renderHtml(book: {
 							? ` heading ${block.tag}`
 							: "";
 					const target = block.target
-						? `<div class="tgt" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
+						? `<div class="tgt${mixed && block.machine ? " mt" : ""}" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
 						: `<div class="tgt none"></div>`;
 					return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${bodies.get(block) ?? ""}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
 				})
@@ -727,7 +733,13 @@ function renderHtml(book: {
 <h1>${escapeHtml(book.title)}</h1>
 ${book.author ? `<p class="author">${escapeHtml(book.author)}</p>` : ""}
 ${languages ? `<p class="langs">${escapeHtml(languages)}</p>` : ""}
-${book.machine ? `<p class="mt-note">The translation is machine-made: a reading aid, not a published translation.</p>` : ""}
+${
+	mixed
+		? `<p class="mt-note">Published translation; passages it lacks are machine-translated and marked <span class="mt-tag">MT</span>.</p>`
+		: book.machine
+			? `<p class="mt-note">The translation is machine-made: a reading aid, not a published translation.</p>`
+			: ""
+}
 </div>
 ${sectionsHtml}
 <div class="chapter-nav"><button id="prev-ch">← Previous chapter</button><button id="next-ch">Next chapter →</button></div>

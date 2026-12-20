@@ -16,7 +16,11 @@ import {
 	createTranslatedEpub,
 	repairSourceEpub,
 } from "@bitextual/core/bilingual-epub.ts";
-import { readBookForTranslation } from "@bitextual/core/book.ts";
+import {
+	type BookForTranslation,
+	gapIndexes,
+	readBookForTranslation,
+} from "@bitextual/core/book.ts";
 import {
 	type Chapter,
 	parseChapterSelection,
@@ -65,26 +69,73 @@ async function main() {
 	}
 }
 
-async function go(allArgs: string[]): Promise<Uint8Array> {
+const FILL_OPTIONS = [
+	"fill-gaps",
+	"provider",
+	"model",
+	"base-url",
+	"env-file",
+	"glossary",
+	"cache",
+];
+
+async function go(
+	allArgs: string[],
+	translatorOverride?: Translator,
+): Promise<Uint8Array> {
 	if (allArgs[0] === "--translate") {
 		return goTranslate(allArgs.slice(1));
 	}
 	const repair = !allArgs.includes("--no-repair");
-	const args = allArgs.filter((arg) => arg !== "--no-repair");
+	// --fill-gaps and the model's settings take a value each
+	const fill: Record<string, string> = {};
+	const args: string[] = [];
+	for (let i = 0; i < allArgs.length; i++) {
+		const arg = allArgs[i] as string;
+		const name = arg.replace(/^--/, "");
+		if (arg === "--no-repair") {
+			continue;
+		}
+		if (arg.startsWith("--") && FILL_OPTIONS.includes(name)) {
+			const value = allArgs[i + 1];
+			if (value === undefined) {
+				throw new Error(`${arg} needs a value`);
+			}
+			fill[name] = value;
+			i++;
+			continue;
+		}
+		args.push(arg);
+	}
 	if (args.length !== 3) {
 		throw new Error(`Invalid number of arguments: ${args.length}`);
 	}
+	const which = fill["fill-gaps"];
+	if (which !== undefined && which !== "all" && which !== "notes") {
+		throw new Error(`--fill-gaps takes "all" or "notes", not ${which}`);
+	}
 
 	const [outFormat, sourcePath, targetPath] = args as [string, string, string];
+	const withGaps = async (epub: Uint8Array, mode: BilingualEpubMode) =>
+		which ? fillGaps(epub, mode, which, fill, translatorOverride) : epub;
 	if (outFormat === "--html") {
-		const epub = await goEpub(sourcePath, targetPath, "footnotes", repair);
+		const epub = await withGaps(
+			await goEpub(sourcePath, targetPath, "footnotes", repair),
+			"footnotes",
+		);
 		return new TextEncoder().encode(await createReaderHtml(epub));
 	}
 	if (outFormat === "--epub") {
-		return goEpub(sourcePath, targetPath, "footnotes", repair);
+		return withGaps(
+			await goEpub(sourcePath, targetPath, "footnotes", repair),
+			"footnotes",
+		);
 	}
 	if (outFormat === "--inline-epub") {
-		return goEpub(sourcePath, targetPath, "inline", repair);
+		return withGaps(
+			await goEpub(sourcePath, targetPath, "inline", repair),
+			"inline",
+		);
 	}
 	if (outFormat === "--repair-epub") {
 		return goRepairEpub(sourcePath, targetPath);
@@ -95,6 +146,86 @@ async function go(allArgs: string[]): Promise<Uint8Array> {
 	}
 	throw new Error(`Invalid output format: ${outFormat}`);
 }
+
+/**
+ * Machine-translates what a bilingual book still lacks: the paragraphs the
+ * published translation had nothing for, or only the book's own notes.
+ * Those notes are marked as machine translation.
+ */
+async function fillGaps(
+	epub: Uint8Array,
+	mode: BilingualEpubMode,
+	which: "all" | "notes",
+	settings: Record<string, string>,
+	translatorOverride?: Translator,
+): Promise<Uint8Array> {
+	const book = await readBookForTranslation(epub);
+	const only = gapIndexes(book.units, which);
+	const lang = languageOfEpub(book.spine) ?? "en";
+	console.error(
+		`filling ${only.size} paragraph${only.size === 1 ? "" : "s"} the published translation lacks, by machine translation`,
+	);
+	if (only.size === 0) {
+		return epub;
+	}
+	const translations = await translateBook(
+		book,
+		{
+			to: LANGUAGE_NAMES_FOR_PROMPT[lang] ?? lang,
+			provider: settings["provider"] ?? "openrouter",
+			model: settings["model"],
+			"base-url": settings["base-url"],
+			"env-file": settings["env-file"],
+			glossary: settings["glossary"],
+			cache: settings["cache"],
+		},
+		{ only },
+		translatorOverride,
+	);
+	return createTranslatedEpub(
+		book.bytes,
+		book.spine,
+		book.units,
+		translations,
+		lang,
+		mode,
+		{ machineTranslation: true },
+	);
+}
+
+/** The language the notes are in, from the first note's lang attribute. */
+function languageOfEpub(spine: Array<{ html: string }>): string | undefined {
+	for (const document of spine) {
+		const at = document.html.search(
+			/bitextual-(translation-note|inline-translation)/,
+		);
+		const lang =
+			at < 0
+				? undefined
+				: document.html.slice(at, at + 400).match(/\slang="([^"]+)"/)?.[1];
+		if (lang) {
+			return lang;
+		}
+	}
+	return undefined;
+}
+
+const LANGUAGE_NAMES_FOR_PROMPT: Record<string, string> = {
+	en: "English",
+	eng: "English",
+	fr: "French",
+	fra: "French",
+	es: "Spanish",
+	spa: "Spanish",
+	de: "German",
+	deu: "German",
+	it: "Italian",
+	ita: "Italian",
+	pt: "Portuguese",
+	por: "Portuguese",
+	nl: "Dutch",
+	nld: "Dutch",
+};
 
 async function goRepairEpub(sourcePath: string, targetPath: string) {
 	const ctx = await alignmentContext(sourcePath, targetPath);
@@ -348,6 +479,60 @@ async function goTranslate(
 			}),
 		);
 	}
+	const limit = values.limit === undefined ? undefined : Number(values.limit);
+	if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) {
+		throw new Error(
+			`--limit must be a positive whole number, not ${values.limit}`,
+		);
+	}
+	const translations = await translateBook(
+		book,
+		values,
+		{
+			...(only ? { only } : {}),
+			...(limit === undefined ? {} : { limit }),
+			...(values.skip ? { skip: new RegExp(values.skip, "iu") } : {}),
+		},
+		translatorOverride,
+	);
+	const epub = await createTranslatedEpub(
+		bookBytes,
+		spine,
+		units,
+		translations,
+		languageCode(values.to),
+		values.inline && !values.html ? "inline" : "footnotes",
+		{ machineTranslation: true },
+	);
+	return values.html
+		? new TextEncoder().encode(await createReaderHtml(epub))
+		: epub;
+}
+
+type TranslateSettings = {
+	to: string;
+	provider: string;
+	from?: string | undefined;
+	model?: string | undefined;
+	"base-url"?: string | undefined;
+	"env-file"?: string | undefined;
+	glossary?: string | undefined;
+	cache?: string | undefined;
+};
+
+/**
+ * Machine-translates the chosen paragraphs of a book (all of them by
+ * default), with the cache and progress on stderr; one translation per
+ * paragraph, empty for those not chosen.
+ */
+async function translateBook(
+	book: BookForTranslation,
+	values: TranslateSettings,
+	choice: { only?: Set<number>; limit?: number; skip?: RegExp },
+	translatorOverride?: Translator,
+): Promise<string[]> {
+	const units = book.units;
+	const passages = units.map((unit) => unit.text);
 	const glossary = values.glossary
 		? parseGlossary(await readFile(values.glossary, "utf8"))
 		: [];
@@ -400,23 +585,16 @@ async function goTranslate(
 		);
 	await mkdir(dirname(cachePath), { recursive: true });
 	const cache = await loadCache(cachePath);
-	const limit = values.limit === undefined ? undefined : Number(values.limit);
-	if (limit !== undefined && !(Number.isInteger(limit) && limit > 0)) {
-		throw new Error(
-			`--limit must be a positive whole number, not ${values.limit}`,
-		);
-	}
-	const skipPattern = values.skip ? new RegExp(values.skip, "iu") : undefined;
 	const started = Date.now();
 	const pairs = await translatePassages(passages, {
-		...(skipPattern ? { skipPattern } : {}),
-		...(only ? { only } : {}),
+		...(choice.skip ? { skipPattern: choice.skip } : {}),
+		...(choice.only ? { only: choice.only } : {}),
 		batchBreaks: book.chapterStarts,
 		onWarning: (message) => console.error(`warning: ${message}`),
 		targetLanguage: values.to,
 		translator,
 		glossary,
-		...(limit === undefined ? {} : { limit }),
+		...(choice.limit === undefined ? {} : { limit: choice.limit }),
 		cache,
 		onResult: cacheWriter(cachePath),
 		modelId,
@@ -435,18 +613,7 @@ async function goTranslate(
 	if (deeplGlossary) {
 		await deleteDeeplGlossary(deeplGlossary.apiKey, deeplGlossary.id);
 	}
-	const epub = await createTranslatedEpub(
-		bookBytes,
-		spine,
-		units,
-		pairs.map(([, translation]) => translation[0] ?? ""),
-		languageCode(values.to),
-		values.inline && !values.html ? "inline" : "footnotes",
-		{ machineTranslation: true },
-	);
-	return values.html
-		? new TextEncoder().encode(await createReaderHtml(epub))
-		: epub;
+	return pairs.map(([, translation]) => translation[0] ?? "");
 }
 
 /** US dollars per token for an OpenRouter model, from its public price list. */

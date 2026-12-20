@@ -178,7 +178,59 @@ type TranslationUnit = {
 	matchText: string;
 	/** Its text with line breaks kept (a poem's lines, a letter's address). */
 	text: string;
+	/** It already has a translation (a note, or an inline one after it). */
+	covered: boolean;
+	/** It is one of the book's own notes, or inside one. */
+	footnote: boolean;
 };
+
+const NOTE_KINDS = /\b(foot|end|rear)notes?\b|\bdoc-(foot|end)notes?\b/i;
+
+/** The book's own note: by class, epub:type or role (not one of ours). */
+function isFootnoteElement(element: XmlElement): boolean {
+	const kinds = [
+		element.getAttribute("class") ?? "",
+		element.getAttribute("epub:type") ?? "",
+		element.getAttribute("role") ?? "",
+	].join(" ");
+	return NOTE_KINDS.test(kinds) && !kinds.includes("bitextual");
+}
+
+function insideFootnote(element: XmlElement): boolean {
+	for (
+		let node: XmlNode | null = element;
+		node != null && node.nodeType === 1;
+		node = node.parentNode
+	) {
+		if (isFootnoteElement(node as XmlElement)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** Already translated: it has a note link, is an inline translation, or one follows it. */
+function hasTranslation(element: XmlElement): boolean {
+	const classOf = (node: XmlElement) => node.getAttribute("class") ?? "";
+	if (classOf(element).includes("bitextual-inline-translation")) {
+		return true;
+	}
+	if (
+		Array.from(element.getElementsByTagName("a")).some((a) =>
+			classOf(a).includes("bitextual-note-ref"),
+		)
+	) {
+		return true;
+	}
+	let next = element.nextSibling;
+	while (next != null && next.nodeType !== 1) {
+		next = next.nextSibling;
+	}
+	return (
+		next != null &&
+		classOf(next as XmlElement).includes("bitextual-inline-translation")
+	);
+}
 
 /**
  * The paragraphs of a book that can carry a translation note, in reading
@@ -190,6 +242,9 @@ function translationUnits(
 ): TranslationUnit[] {
 	const units: TranslationUnit[] = [];
 	for (const [documentIndex, spineDocument] of sourceSpineDocuments.entries()) {
+		if (spineDocument.path.includes(".bitextual-notes.")) {
+			continue;
+		}
 		const document = new DOMParser().parseFromString(
 			spineDocument.html,
 			MIME_TYPE.XML_APPLICATION,
@@ -203,6 +258,8 @@ function translationUnits(
 				documentIndex,
 				matchText: candidate.text,
 				text: textWithLineBreaks(candidate.element),
+				covered: hasTranslation(candidate.element),
+				footnote: insideFootnote(candidate.element),
 			});
 		}
 	}
@@ -272,8 +329,17 @@ async function createTranslatedEpub(
 			partIndex: 1,
 			partCount: 1,
 		};
+		// A book that already has notes here (filling the gaps a published
+		// translation left) gets new note ids, and its notes file gains them.
+		const notePath = spineDocument.path.replace(
+			/(\.[^.]+)$/u,
+			".bitextual-notes$1",
+		);
+		const existingNotes = await zip.file(notePath)?.async("string");
 		let html = injectSectionFootnotes(
-			spineDocument.id,
+			existingNotes == null && !spineDocument.html.includes("bitextual-")
+				? spineDocument.id
+				: `${spineDocument.id}-mt`,
 			part,
 			pairs,
 			targetLang,
@@ -284,11 +350,18 @@ async function createTranslatedEpub(
 			const externalized = externalizeFootnotes(html, spineDocument.path);
 			if (externalized != null) {
 				html = externalized.sourceHtml;
-				zip.file(externalized.notePath, externalized.noteHtml);
-				noteDocuments.push({
-					sourcePath: spineDocument.path,
-					notePath: externalized.notePath,
-				});
+				if (existingNotes == null) {
+					zip.file(externalized.notePath, externalized.noteHtml);
+					noteDocuments.push({
+						sourcePath: spineDocument.path,
+						notePath: externalized.notePath,
+					});
+				} else {
+					zip.file(
+						externalized.notePath,
+						mergeNoteDocuments(existingNotes, externalized.noteHtml),
+					);
+				}
 			}
 		}
 		zip.file(spineDocument.path, html);
@@ -301,6 +374,29 @@ async function createTranslatedEpub(
 		mimeType: "application/epub+zip",
 		compression: "DEFLATE",
 	});
+}
+
+/** The first notes document with the second's notes added to it. */
+function mergeNoteDocuments(existingHtml: string, addedHtml: string): string {
+	const parser = new DOMParser();
+	const existing = parser.parseFromString(
+		existingHtml,
+		MIME_TYPE.XML_APPLICATION,
+	);
+	const added = parser.parseFromString(addedHtml, MIME_TYPE.XML_APPLICATION);
+	const sectionOf = (document: XmlDocument) =>
+		Array.from(document.getElementsByTagName("section")).find((element) =>
+			(element.getAttribute("class") ?? "").includes("bitextual-footnotes"),
+		);
+	const into = sectionOf(existing);
+	const from = sectionOf(added);
+	if (into == null || from == null) {
+		return existingHtml;
+	}
+	for (const aside of Array.from(from.getElementsByTagName("aside"))) {
+		into.appendChild(existing.importNode(aside, true));
+	}
+	return serializeDocument(existing, existingHtml);
 }
 
 async function repairSourceEpub(
