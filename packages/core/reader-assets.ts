@@ -86,6 +86,7 @@ footer a{color:var(--muted)}
 .src a,.solo a,.tgt a{color:var(--accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
 .src a:hover,.solo a:hover{border-bottom-color:var(--accent)}
 :target{animation:flash 1.6s ease-out}@keyframes flash{from{background:var(--mark)}to{background:transparent}}
+@media (max-width:1100px){.bar-title{visibility:hidden}}
 @media (max-width:760px){
  .pair{grid-template-columns:1fr;gap:0}
  body.layout-side .tgt{padding-left:1em;border-left:2px solid var(--line)}

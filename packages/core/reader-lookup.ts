@@ -16,6 +16,7 @@
 export { LOOKUP_CSS, LOOKUP_SCRIPT };
 
 const LOOKUP_CSS = String.raw`
+#lk{max-height:min(26em,60vh);overflow:auto}
 #lk,#lkset{position:absolute;z-index:45;width:max-content;max-width:min(30em,calc(100vw - 16px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:.7em .95em .65em;font:14px/1.5 system-ui,sans-serif}
 #lk .hw{font:600 1.05em Georgia,'Noto Serif',serif}
 #lk .pos{font-style:italic;color:var(--muted);margin:.35em 0 .1em}
@@ -77,7 +78,10 @@ var inflight=new Map();
 function once(k,make){if(inflight.has(k))return inflight.get(k);var p=make().finally(function(){inflight.delete(k)});inflight.set(k,p);return p}
 
 // ---- Wiktionary: senses for the word's language; an inflected form leads to its base word
-function plain(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>","text/html");t.querySelectorAll("sup,.reference").forEach(function(x){x.remove()});return t.body.textContent.replace(/\s+/g," ").trim()}
+// A sense's own text: its sub-senses (nested lists, listed again as senses of
+// their own) and examples left out, and long ones shortened.
+function plain(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>","text/html");t.querySelectorAll("sup,.reference,ol,ul,dl").forEach(function(x){x.remove()});
+ var s=t.body.textContent.replace(/\s+/g," ").trim();return s.length>180?s.slice(0,s.lastIndexOf(" ",170))+"…":s}
 function formOf(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>","text/html");if(!t.querySelector(".form-of-definition"))return null;
  var a=t.querySelector(".form-of-definition-link a")||[].slice.call(t.querySelectorAll(".form-of-definition a[href^='/wiki/']")).filter(function(x){return!/^\/wiki\/[^#]*:/.test(x.getAttribute("href"))}).pop();
  if(!a)return null;var m=(a.getAttribute("href")||"").match(/^\/wiki\/([^#?]+)/);return m?decodeURIComponent(m[1]).replace(/_/g," "):null}
@@ -159,7 +163,8 @@ function wordAt(x,y){var c=caret(x,y);if(!c||!c.node||c.node.nodeType!==3)return
  return {word:word,lang:lang,rect:rect,key:lang+":"+word+":"+Math.round(rect.top+scrollY)+":"+Math.round(rect.left),sentence:sentenceOf(full,pos<0?0:pos)}}
 
 var fine=matchMedia("(hover:hover) and (pointer:fine)").matches,tPre=null,tShow=null,lastKey=null;
-d.addEventListener("mousemove",function(e){if(!cfg.define||selPinned)return;if(e.target.closest&&e.target.closest("#lk,#lkset,.bar,#toc,#fnpop"))return;
+d.addEventListener("mousemove",function(e){if(!cfg.define||selPinned)return;if(e.target.closest&&e.target.closest("#lk"))return;
+ if(e.target.closest&&e.target.closest("#lkset,.bar,#toc,#fnpop")){lastKey=null;clearTimeout(tPre);clearTimeout(tShow);if(lk)hideSoon();return}
  var w=wordAt(e.clientX,e.clientY);var k=w&&w.key;if(k===lastKey)return;lastKey=k;clearTimeout(tPre);clearTimeout(tShow);
  if(!w){if(lk)hideSoon();return}
  if(lk&&lkFor===k){clearTimeout(hideTimer);return}
