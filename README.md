@@ -114,6 +114,26 @@ switches to tap-to-reveal, / searches. The book's own footnotes are set apart,
 and their markers open them in a popup by the text; links inside the book, such
 as a contents page, work.
 
+**Definitions and translations in the reader.** Both are off until used, and
+work in a downloaded file, in the website's preview and in the example:
+
+- **Definitions (Aa, or D):** with it on, rest the pointer on a word (on a
+  phone, tap it) and its definition shows in about half a second. It comes from
+  English Wiktionary (free, no key), and an inflected form leads to its base
+  word (*chassé* → *chasser*: to hunt, to chase, to drive off). With a model
+  set up in ⚙, the meaning in this sentence follows underneath ("was driven
+  out"), about $0.0001 a word.
+- **Select a passage:** its paragraph's published translation shows at once,
+  with the likely matching sentence underlined (a free guess, from position
+  and shared words). With a model, a fresh translation and a short note on
+  meaning and idiom stream in, and the exact published words are highlighted
+  ("we must cultivate our garden"), about $0.0001–0.001 a selection.
+
+Every answer is cached in the browser. The model is asked not to reason
+first: with gpt-6-luna that brings its first words from about 2.4 s to 0.5 s,
+with answers as good. The key is the one the website remembered, or one entered
+in ⚙; it goes only to the provider. Looking things up needs a connection.
+
 **Filling the gaps with machine translation.** A published translation rarely
 has the original's own footnotes (an edition's notes are its editor's), and may
 lack whole passages: a preface, a dedication, an epigraph. `--fill-gaps` has a

@@ -1,6 +1,8 @@
 // Styles and script of the HTML reader (see reader.ts). Kept as constants so
 // the script's hash is fixed: the website allows exactly this inline script.
 
+import { LOOKUP_CSS, LOOKUP_SCRIPT } from "./reader-lookup.ts";
+
 export { READER_CSS, READER_SCRIPT };
 
 const READER_CSS = `
@@ -88,7 +90,7 @@ footer a{color:var(--muted)}
  .pair{grid-template-columns:1fr;gap:0}
  body.layout-side .tgt{padding-left:1em;border-left:2px solid var(--line)}
  html{scroll-padding-top:100px}.bar{flex-wrap:wrap;row-gap:6px;padding:8px 12px}#search{flex:1 1 120px;width:auto}.bar-title{display:none}
- .seg button{padding:6px 7px}
+ .seg button{padding:6px 7px}.bar button{padding:6px 8px}.seg button[data-layout=side]{display:none}.seg button[data-layout=alt]{border-radius:8px 0 0 8px}
  main{padding:16px 16px 80px}
 }
 @media print{
@@ -97,7 +99,7 @@ footer a{color:var(--muted)}
  body.layout-reveal .tgt{display:block}
  .tgt{color:#444}.pair{break-inside:avoid}
 }
-`;
+${LOOKUP_CSS}`;
 
 const READER_SCRIPT = `(function(){
 var d=document,b=d.body,root=d.documentElement;
@@ -162,4 +164,5 @@ d.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest(
  if(pop&&!e.target.closest("#fnpop"))closePop()},true);
 d.addEventListener("keydown",function(e){if(e.key==="Escape"&&pop){closePop();e.stopPropagation()}},true);
 onScroll();
-})();`;
+})();
+${LOOKUP_SCRIPT}`;

@@ -774,7 +774,7 @@ function renderHtml(book: {
 		.map(languageName)
 		.join(" → ");
 	return `<!DOCTYPE html>
-<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto">
+<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -794,6 +794,7 @@ function renderHtml(book: {
 <button data-layout="side" title="Side by side">Side</button><button data-layout="alt" title="Alternating">Alternate</button><button data-layout="reveal" title="Tap a paragraph to reveal its translation (R)">Reveal</button>
 </div>
 <button id="breaks" title="Paragraph breaks in translations (P)" aria-label="Paragraph breaks in translations">¶</button>
+<button id="define" title="Definitions: off (D)" aria-label="Definitions" aria-pressed="false">Aa</button><button id="lookup-settings" title="Definitions and translations: settings" aria-label="Definitions and translations: settings">⚙</button>
 <button id="font-down" title="Smaller text" aria-label="Smaller text">A−</button><button id="font-up" title="Larger text" aria-label="Larger text">A+</button>
 <button id="theme" title="Theme" aria-label="Theme">◐</button>
 </header>

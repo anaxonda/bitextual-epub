@@ -227,3 +227,14 @@ test("Project Gutenberg's header and licence are left out", async () => {
 	assert.match(html, /Chapter text\./);
 	assert.doesNotMatch(html, /Gutenberg|GUTENBERG|icence/);
 });
+
+test("the reader's script parses, with lookups off until asked for", async () => {
+	const { READER_SCRIPT } = await import("./reader-assets.ts");
+	assert.doesNotThrow(() => new Function(READER_SCRIPT));
+	// nothing is fetched until definitions are on or a passage is selected
+	assert.match(READER_SCRIPT, /cfg=\{define:sget\(P\+"define"\)==="1"/);
+	assert.match(
+		READER_SCRIPT,
+		/en\.wiktionary\.org\/api\/rest_v1\/page\/definition\//,
+	);
+});
