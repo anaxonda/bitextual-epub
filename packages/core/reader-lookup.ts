@@ -72,15 +72,15 @@ setDefine(cfg.define);
 
 // ---- caches: memory, and this browser's storage for definitions
 var mem=new Map();
-function cached(k){if(mem.has(k))return mem.get(k);var s=sget(P+"c:"+k);if(s){try{var v=JSON.parse(s);mem.set(k,v);return v}catch(e){}}return undefined}
-function keep(k,v){mem.set(k,v);try{localStorage.setItem(P+"c:"+k,JSON.stringify(v))}catch(e){}}
+function cached(k){if(mem.has(k))return mem.get(k);var s=sget(P+"c2:"+k);if(s){try{var v=JSON.parse(s);mem.set(k,v);return v}catch(e){}}return undefined}
+function keep(k,v){mem.set(k,v);try{localStorage.setItem(P+"c2:"+k,JSON.stringify(v))}catch(e){}}
 var inflight=new Map();
 function once(k,make){if(inflight.has(k))return inflight.get(k);var p=make().finally(function(){inflight.delete(k)});inflight.set(k,p);return p}
 
 // ---- Wiktionary: senses for the word's language; an inflected form leads to its base word
 // A sense's own text: its sub-senses (nested lists, listed again as senses of
 // their own) and examples left out, and long ones shortened.
-function plain(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>","text/html");t.querySelectorAll("sup,.reference,ol,ul,dl").forEach(function(x){x.remove()});
+function plain(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>","text/html");t.querySelectorAll("sup,.reference,ol,ul,dl,style,link,script,.mw-ref").forEach(function(x){x.remove()});
  var s=t.body.textContent.replace(/\s+/g," ").trim();return s.length>180?s.slice(0,s.lastIndexOf(" ",170))+"…":s}
 function formOf(html){var t=new DOMParser().parseFromString("<div>"+html+"</div>","text/html");if(!t.querySelector(".form-of-definition"))return null;
  var a=t.querySelector(".form-of-definition-link a")||[].slice.call(t.querySelectorAll(".form-of-definition a[href^='/wiki/']")).filter(function(x){return!/^\/wiki\/[^#]*:/.test(x.getAttribute("href"))}).pop();
