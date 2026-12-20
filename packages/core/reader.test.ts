@@ -238,3 +238,58 @@ test("the reader's script parses, with lookups off until asked for", async () =>
 		/en\.wiktionary\.org\/api\/rest_v1\/page\/definition\//,
 	);
 });
+
+test("file names with spaces, and long chapters in blocks", async () => {
+	const { default: JSZip } = await import("jszip");
+	const book = await readBookForTranslation(
+		await readFile(fixturePath("bovary.french.epub")),
+	);
+	const translations = book.units.map((_, i) => `English ${i}`);
+	const epub = await createTranslatedEpub(
+		book.bytes,
+		book.spine,
+		book.units,
+		translations,
+		"en",
+		"footnotes",
+		{ machineTranslation: true },
+	);
+	const plain = await createReaderHtml(epub);
+	// rename every text file to have a space, written %20 in the OPF and links
+	const zip = await JSZip.loadAsync(epub);
+	const renames = new Map<string, string>();
+	for (const name of Object.keys(zip.files)) {
+		if (/\.x?html?$/u.test(name) && !name.includes("nav")) {
+			renames.set(name, name.replace(/([^/]+)$/u, "my $1"));
+		}
+	}
+	for (const [from, to] of renames) {
+		const file = zip.file(from);
+		if (file) {
+			zip.file(to, await file.async("uint8array"));
+			zip.remove(from);
+		}
+	}
+	for (const name of Object.keys(zip.files)) {
+		if (!/\.(opf|x?html?|ncx)$/u.test(name)) {
+			continue;
+		}
+		let text = (await zip.file(name)?.async("text")) ?? "";
+		for (const [from] of renames) {
+			const base = from.split("/").pop() ?? "";
+			text = text.replaceAll(`"${base}`, `"my%20${base}`);
+			text = text.replaceAll(`/${base}`, `/my%20${base}`);
+		}
+		zip.file(name, text);
+	}
+	const spaced = await createReaderHtml(
+		await zip.generateAsync({ type: "uint8array" }),
+	);
+	const count = (html: string) =>
+		(html.match(/<div class="pair[ "]/g) ?? []).length;
+	assert.ok(count(plain) > 1000, `${count(plain)} pairs`);
+	assert.equal(count(spaced), count(plain));
+	// long chapters come in blocks with a height estimate, no inline styles
+	assert.match(plain, /<div class="blk" data-h="\d+">/);
+	assert.doesNotMatch(plain, /<div class="blk" style=/);
+});

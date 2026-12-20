@@ -90,6 +90,29 @@ const MAX_IMAGE_BYTES = 1_500_000;
 
 const SITE = "https://anaxonda.github.io/bitextual-epub/";
 
+// Long books: paragraphs go in blocks of BLOCK_SIZE, and the browser lays out
+// a block only when it's scrolled near (content-visibility). A block's height
+// is estimated from its text (data-h, in em; the script applies it, as the
+// website's security policy refuses inline styles) until it has been shown once. Whole blocks rather
+// than single paragraphs keep fast scrolling smooth.
+const BLOCK_SIZE = 50;
+
+function inBlocks(items: string[]): string {
+	const out: string[] = [];
+	for (let start = 0; start < items.length; start += BLOCK_SIZE) {
+		const chunk = items.slice(start, start + BLOCK_SIZE);
+		const ems = chunk.reduce((sum, item) => {
+			const text = item.replace(/<[^>]*>/gu, "").length;
+			const images = (item.match(/<img/gu) ?? []).length;
+			return sum + Math.ceil(text / 2 / 50) * 1.6 + 0.8 + images * 15;
+		}, 0);
+		out.push(
+			`<div class="blk" data-h="${Math.max(5, Math.round(ems))}">${chunk.join("\n")}</div>`,
+		);
+	}
+	return out.join("\n");
+}
+
 async function createReaderHtml(
 	footnoteEpub: Uint8Array | ArrayBuffer,
 	options: {
@@ -481,7 +504,7 @@ function linkHtml(element: Element, inner: string, ctx?: LinkContext): string {
 	const [file = "", fragment = ""] = href.split("#");
 	let path = ctx.base;
 	try {
-		path = file ? resolve(ctx.base, decodeURIComponent(file)) : ctx.base;
+		path = file ? resolve(ctx.base, file) : ctx.base;
 	} catch {
 		return inner;
 	}
@@ -499,7 +522,7 @@ function imageRef(element: Element, base: string): string | undefined {
 	if (!href || href.startsWith("data:")) {
 		return href || undefined;
 	}
-	return `zip:${resolve(base, decodeURIComponent(href))}`;
+	return `zip:${resolve(base, href)}`;
 }
 
 const IMAGE_TYPES: Record<string, string> = {
@@ -561,9 +584,16 @@ function escapeAttr(text: string): string {
 	return escapeHtml(text).replaceAll('"', "&quot;");
 }
 
+// A path inside the EPUB, from a link written as a URL ("Capitulo%201.xhtml").
 function resolve(base: string, href: string): string {
 	const parts = base.split("/").slice(0, -1);
-	for (const part of href.split("/")) {
+	let decoded = href;
+	try {
+		decoded = decodeURIComponent(href);
+	} catch {
+		// a stray "%": use it as written
+	}
+	for (const part of decoded.split("/")) {
 		if (part === "..") {
 			parts.pop();
 		} else if (part && part !== ".") {
@@ -736,31 +766,29 @@ function renderHtml(book: {
 	let pairIndex = 0;
 	const sectionsHtml = book.sections
 		.map((section, index) => {
-			const blocks = section.blocks
-				.map((block) => {
-					const id = blockIds.get(block) ?? "";
-					if (block.kind === "image") {
-						return `<figure class="img" id="${id}"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy"></figure>`;
+			const items = section.blocks.map((block) => {
+				const id = blockIds.get(block) ?? "";
+				if (block.kind === "image") {
+					return `<figure class="img" id="${id}"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy"></figure>`;
+				}
+				if (block.kind === "text") {
+					if (block.footnote) {
+						return `<aside class="fn solo" id="${id}">${bodies.get(block) ?? ""}${backLink(id)}</aside>`;
 					}
-					if (block.kind === "text") {
-						if (block.footnote) {
-							return `<aside class="fn solo" id="${id}">${bodies.get(block) ?? ""}${backLink(id)}</aside>`;
-						}
-						return `<${block.tag} class="solo" id="${id}">${bodies.get(block) ?? ""}</${block.tag}>`;
-					}
-					pairIndex += 1;
-					const heading = block.footnote
-						? " fn"
-						: block.tag !== "p"
-							? ` heading ${block.tag}`
-							: "";
-					const target = block.target
-						? `<div class="tgt${mixed && block.machine ? " mt" : ""}" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
-						: `<div class="tgt none"></div>`;
-					return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${bodies.get(block) ?? ""}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
-				})
-				.join("\n");
-			return `<section class="chapter" id="c${index + 1}" data-title="${escapeAttr(section.title || `Part ${index + 1}`)}">\n${blocks}\n</section>`;
+					return `<${block.tag} class="solo" id="${id}">${bodies.get(block) ?? ""}</${block.tag}>`;
+				}
+				pairIndex += 1;
+				const heading = block.footnote
+					? " fn"
+					: block.tag !== "p"
+						? ` heading ${block.tag}`
+						: "";
+				const target = block.target
+					? `<div class="tgt${mixed && block.machine ? " mt" : ""}" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
+					: `<div class="tgt none"></div>`;
+				return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${bodies.get(block) ?? ""}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
+			});
+			return `<section class="chapter" id="c${index + 1}" data-title="${escapeAttr(section.title || `Part ${index + 1}`)}">\n${inBlocks(items)}\n</section>`;
 		})
 		.join("\n");
 	const tocHtml = book.sections

@@ -236,7 +236,7 @@ addEventListener("scroll",function(){if(lk&&!selPinned&&!tapPointer)hide()},{pas
 // ---- settings
 var setPanel=null;
 function closeSettings(){if(setPanel){setPanel.remove();setPanel=null}}
-function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("div");setPanel.id="lkset";setPanel.setAttribute("role","dialog");setPanel.setAttribute("aria-label","Lookup settings");
+function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("div");setPanel.id="lkset";var barEl=d.querySelector(".bar");setPanel.style.top=Math.round((barEl?barEl.getBoundingClientRect().bottom:50)+6)+"px";setPanel.setAttribute("role","dialog");setPanel.setAttribute("aria-label","Lookup settings");
  setPanel.innerHTML='<h3>Definitions and translations</h3>'+
  '<p class="muted">Definitions come from Wiktionary (free).</p>'+
  '<label><input type="checkbox" id="lkctx"> Add the meaning in this sentence, from a model (about $0.0001 a word)</label>'+

@@ -52,6 +52,9 @@ main{max-width:var(--main);margin:0 auto;padding:24px 24px 80px}
 .chapter{padding-top:8px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:40px;padding:6px 12px;margin:0 -12px;border-radius:8px}
 .pair:hover{background:var(--hover)}
+/* long books: a block of paragraphs is laid out only when scrolled near */
+.blk{content-visibility:auto;contain-intrinsic-size:auto 2500px}
+@media print{.blk{content-visibility:visible}}
 .src,.tgt{margin:0 0 .6em}
 .tgt{font-style:italic;color:var(--muted)}
 .tgt em,.tgt i{font-style:normal}
@@ -86,7 +89,7 @@ footer{text-align:center;font:12px system-ui,sans-serif;color:var(--muted);margi
 footer a{color:var(--muted)}
 .src a,.solo a,.tgt a{color:var(--accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
 .src a:hover,.solo a:hover{border-bottom-color:var(--accent)}
-:target{animation:flash 1.6s ease-out}@keyframes flash{from{background:var(--mark)}to{background:transparent}}
+:target,.flash{animation:flash 1.6s ease-out}@keyframes flash{from{background:var(--mark)}to{background:transparent}}
 @media (max-width:1100px){.bar-title{visibility:hidden}}
 #define svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:currentColor}#define.on{color:var(--accent);border-color:var(--accent)}
 #text-settings{font-family:Georgia,serif;font-size:15px}#text-settings[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
@@ -113,12 +116,19 @@ ${LOOKUP_CSS}`;
 
 const READER_SCRIPT = `(function(){
 var d=document,b=d.body,root=d.documentElement;
+d.querySelectorAll(".blk[data-h]").forEach(function(x){x.style.containIntrinsicSize="auto "+x.getAttribute("data-h")+"em"});
 var bookId=root.getAttribute("data-book-id"),key=bookId?"bt:lib:"+bookId:"bt:"+location.pathname.split("/").pop()+":"+d.title;
 var pairs=null,store={get:function(k){try{return localStorage.getItem(key+":"+k)}catch(e){return null}},set:function(k,v){try{localStorage.setItem(key+":"+k,v)}catch(e){}}};
-function topPair(){if(!pairs)return null;var lo=0,hi=pairs.length-1,best=null;while(lo<=hi){var mid=(lo+hi)>>1;if(pairs[mid].getBoundingClientRect().top<=90){best=pairs[mid];lo=mid+1}else hi=mid-1}return best||pairs[0]||null}
+// The paragraph just under the toolbar, found by asking what's on screen there
+// (cheap, and right even while far-off blocks haven't been laid out).
+function topPair(){if(!pairs)return null;var bar=d.querySelector(".bar"),y0=bar?bar.getBoundingClientRect().bottom+4:90,m=d.querySelector("main"),mr=m?m.getBoundingClientRect():{left:0,width:innerWidth};
+ for(var y=y0;y<y0+innerHeight/2;y+=10){for(var k=0;k<3;k++){var e=d.elementFromPoint(mr.left+mr.width*[0.3,0.5,0.75][k],y),pr=e&&e.closest&&e.closest(".pair");if(pr)return pr}}var lo=0,hi=pairs.length-1,best=null;while(lo<=hi){var mid=(lo+hi)>>1;if(pairs[mid].getBoundingClientRect().top<=90){best=pairs[mid];lo=mid+1}else hi=mid-1}return best||pairs[0]||null}
+// Keeps the paragraph at the top of the screen in place while the page
+// changes under it, for a few frames, as blocks above take their real height.
+function hold(a,where){if(!a)return;var n=0,still=0;(function step(){var r=a.getBoundingClientRect(),want=where(r),dy=Math.round(r.top-want);if(Math.abs(dy)>1){scrollBy(0,dy);still=0}else still++;if(still<3&&n++<20)requestAnimationFrame(step)})()}
 function setLayout(name){var a=topPair(),r,ratio=0;if(a){r=a.getBoundingClientRect();ratio=r.height>0?Math.min(1,Math.max(0,(90-r.top)/r.height)):0}
  b.classList.remove("layout-side","layout-alt","layout-reveal");b.classList.add("layout-"+name);
- if(a){r=a.getBoundingClientRect();var y=scrollY+r.top+ratio*r.height-90;scrollTo(0,y);requestAnimationFrame(function(){var r2=a.getBoundingClientRect();scrollTo(0,scrollY+r2.top+ratio*r2.height-90)})}
+ hold(a,function(r2){return 90-ratio*r2.height});
  d.querySelectorAll(".seg button").forEach(function(x){x.classList.toggle("on",x.dataset.layout===name)});store.set("layout",name)}
 setLayout(store.get("layout")||(innerWidth<760?"alt":"side"));
 d.querySelectorAll(".seg button").forEach(function(x){x.onclick=function(){setLayout(x.dataset.layout)}});
@@ -128,7 +138,7 @@ var TEXT={font:{serif:'"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"N
  lh:{tight:"1.4",normal:"1.6",loose:"1.85"},width:{narrow:["36em","960px"],normal:["44em","1180px"],wide:["58em","1560px"]},theme:["auto","dark","light","sepia"]};
 var NAMES={serif:"Book",classic:"Classic",sans:"Sans",tight:"Tight",normal:"Normal",loose:"Loose",narrow:"Narrow",wide:"Wide",auto:"Auto",dark:"Dark",light:"Light",sepia:"Sepia"};
 var ts={fs:Number(store.get("fs"))||20,font:store.get("font")||"serif",lh:store.get("lh")||"normal",width:store.get("width")||"normal",theme:store.get("theme")||"auto"};
-function keepPlace(fn){var a=topPair(),top=a?a.getBoundingClientRect().top:0;fn();if(a)scrollBy(0,a.getBoundingClientRect().top-top)}
+function keepPlace(fn){var a=topPair(),top=a?a.getBoundingClientRect().top:0;fn();hold(a,function(){return top})}
 function applyText(){ts.fs=Math.max(14,Math.min(30,ts.fs));if(!TEXT.font[ts.font])ts.font="serif";if(!TEXT.lh[ts.lh])ts.lh="normal";if(!TEXT.width[ts.width])ts.width="normal";if(TEXT.theme.indexOf(ts.theme)<0)ts.theme="auto";
  var s=root.style;s.setProperty("--fs",ts.fs+"px");s.setProperty("--font",TEXT.font[ts.font]);s.setProperty("--lh",TEXT.lh[ts.lh]);s.setProperty("--measure",TEXT.width[ts.width][0]);s.setProperty("--main",TEXT.width[ts.width][1]);root.dataset.theme=ts.theme;
  for(var k in ts)store.set(k,String(ts[k]));
@@ -144,7 +154,7 @@ if(tbtn){tbtn.textContent="Aa";tbtn.title="Text: size, font, spacing, theme";tbt
  b.appendChild(panel);
  panel.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;e.stopPropagation();
   if(x.dataset.fs){setFs(ts.fs+Number(x.dataset.fs))}else if(x.dataset.k){var k=x.dataset.k,v=x.dataset.v;keepPlace(function(){ts[k]=v;applyText()})}});
- function showPanel(on){panel.hidden=!on;tbtn.setAttribute("aria-expanded",on?"true":"false")}
+ function showPanel(on){if(on){var bar=d.querySelector(".bar");panel.style.top=Math.round((bar?bar.getBoundingClientRect().bottom:50)+6)+"px"}panel.hidden=!on;tbtn.setAttribute("aria-expanded",on?"true":"false")}
  tbtn.onclick=function(e){e.stopPropagation();showPanel(panel.hidden)};
  d.addEventListener("click",function(e){if(!panel.hidden&&!e.target.closest("#textset,#text-settings"))showPanel(false)});
  d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!panel.hidden){showPanel(false)}})}
@@ -152,7 +162,7 @@ applyText();
 var breakModes=["lines","slash","none"],breakNames={lines:"new lines",slash:"shown as /",none:"hidden"},breaks=store.get("breaks");if(breakModes.indexOf(breaks)<0)breaks="lines";
 function setBreaks(m){breakModes.forEach(function(x){b.classList.toggle("breaks-"+x,x===m)});breaks=m;var e=d.getElementById("breaks");e.className=m;e.textContent=m==="slash"?"¶/":"¶";e.title="Paragraph breaks in translations: "+breakNames[m]+" (P)";store.set("breaks",m)}
 setBreaks(breaks);
-d.getElementById("breaks").onclick=function(){var a=topPair(),r=a&&a.getBoundingClientRect(),top=r?r.top:0;setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%3]);if(a){scrollBy(0,a.getBoundingClientRect().top-top)}};
+d.getElementById("breaks").onclick=function(){keepPlace(function(){setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%3])})};
 function toggleToc(force){b.classList.toggle("toc-open",force)}
 d.getElementById("toc-toggle").onclick=function(e){e.stopPropagation();toggleToc()};
 d.getElementById("toc").addEventListener("click",function(e){if(e.target.tagName==="A")toggleToc(false)});
@@ -160,16 +170,26 @@ d.querySelector("main").addEventListener("click",function(e){toggleToc(false);
  if(b.classList.contains("layout-reveal")){var p=e.target.closest(".pair");if(p&&!e.target.closest("a"))p.classList.toggle("shown")}});
 var chapters=[].slice.call(d.querySelectorAll(".chapter")),links=[].slice.call(d.querySelectorAll("#toc a"));
 function currentChapter(){var y=scrollY+90,c=0;for(var i=0;i<chapters.length;i++){if(chapters[i].offsetTop<=y)c=i}return c}
-function go(i){if(chapters[i])chapters[i].scrollIntoView()}
+// Long books lay out off-screen blocks only when needed, so a jump can land
+// short while the blocks it passes take their real height: settle repeats it
+// for a few frames until the target holds still.
+function settle(el,opts){var n=0,last=null,still=0;(function step(){var t=Math.round(el.getBoundingClientRect().top);if(t===last)still++;else{still=0;el.scrollIntoView(opts);last=Math.round(el.getBoundingClientRect().top)}if(still<4&&n++<40)requestAnimationFrame(step)})()}
+function go(i){if(chapters[i])settle(chapters[i])}
+// Links inside the book jump without changing the address, so reopening the
+// book goes back to where you were reading, not to the last chapter clicked.
+function flash(t){t.classList.remove("flash");void t.offsetWidth;t.classList.add("flash")}
+d.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a||a.classList.contains("fnref")||e.defaultPrevented)return;
+ var id=a.getAttribute("href").slice(1);try{id=decodeURIComponent(id)}catch(x){}var t=d.getElementById(id);if(!t)return;e.preventDefault();settle(t);flash(t)});
+if(location.hash){var hashTarget=d.getElementById(location.hash.slice(1));if(hashTarget)setTimeout(function(){settle(hashTarget)},0)}
 d.getElementById("prev-ch").onclick=function(){go(currentChapter()-1)};d.getElementById("next-ch").onclick=function(){go(currentChapter()+1)};
-var bar=d.querySelector("#progress div"),ticking=false;pairs=[].slice.call(d.querySelectorAll(".pair"));
+var bar=d.querySelector("#progress div"),ticking=false,posTimer=null;pairs=[].slice.call(d.querySelectorAll(".pair"));
+
 function onScroll(){ticking=false;var h=root.scrollHeight-innerHeight;bar.style.width=(h>0?100*scrollY/h:0)+"%";
  var c=currentChapter();links.forEach(function(a,i){a.classList.toggle("here",i===c)});
- var y=scrollY+90,lo=0,hi=pairs.length-1,best=null;while(lo<=hi){var mid=(lo+hi)>>1;if(pairs[mid].offsetTop<=y){best=pairs[mid];lo=mid+1}else hi=mid-1}
- if(best)store.set("pos",best.id);
+ clearTimeout(posTimer);posTimer=setTimeout(function(){var best=topPair();if(best)store.set("pos",best.id)},250);
  if(bookId)store.set("where",JSON.stringify({chapter:links[c]?links[c].textContent:"",percent:h>0?Math.round(100*scrollY/h):0}))}
 addEventListener("scroll",function(){if(!ticking){ticking=true;requestAnimationFrame(onScroll)}},{passive:true});
-var saved=store.get("pos");if(saved&&!location.hash){var el=d.getElementById(saved);if(el)setTimeout(function(){el.scrollIntoView()},0)}
+var saved=store.get("pos");if(saved&&!location.hash){var el=d.getElementById(saved);if(el)setTimeout(function(){settle(el)},0)}
 var input=d.getElementById("search"),count=d.getElementById("search-count"),marks=[],cur=-1,timer;
 function clearMarks(){marks.forEach(function(m){var t=d.createTextNode(m.textContent);m.parentNode.replaceChild(t,m);t.parentNode.normalize()});marks=[];cur=-1;count.textContent=""}
 function search(q){clearMarks();if(q.length<2)return;var needle=q.toLowerCase();
@@ -179,7 +199,7 @@ function search(q){clearMarks();if(q.length<2)return;var needle=q.toLowerCase();
    frag.appendChild(d.createTextNode(text.slice(last)));node.parentNode.replaceChild(frag,node)})});
  count.textContent=marks.length?"0/"+marks.length:"none";if(marks.length)step(1)}
 function step(dir){if(!marks.length)return;if(marks[cur])marks[cur].classList.remove("cur");cur=(cur+dir+marks.length)%marks.length;var m=marks[cur];m.classList.add("cur");
- var p=m.closest(".pair");if(p&&b.classList.contains("layout-reveal"))p.classList.add("shown");m.scrollIntoView({block:"center"});count.textContent=(cur+1)+"/"+marks.length}
+ var p=m.closest(".pair");if(p&&b.classList.contains("layout-reveal"))p.classList.add("shown");settle(m,{block:"center"});count.textContent=(cur+1)+"/"+marks.length}
 input.addEventListener("input",function(){clearTimeout(timer);timer=setTimeout(function(){search(input.value.trim())},250)});
 input.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();step(e.shiftKey?-1:1)}if(e.key==="Escape"){input.value="";clearMarks();input.blur()}});
 d.addEventListener("keydown",function(e){if(e.target===input||e.ctrlKey||e.metaKey||e.altKey)return;
