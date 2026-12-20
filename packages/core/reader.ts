@@ -3,14 +3,47 @@
 // contents, search, three layouts and remembered position. It is built from
 // a footnote EPUB (either kind: aligned or machine-translated), so the
 // book's own formatting, headings and images carry over.
+//
+// What carries over of the book's own layout: pictures at their own size
+// (small ones, such as drop caps and symbols, stay in the text), figures
+// with their captions, tables, lists with their numbers, verse with its line
+// breaks and indents, formulas (MathML), ruby, right-to-left text, and a
+// small safe part of the book's formatting as the reader's own classes (see
+// reader-styles.ts), which the reader can turn off. A fixed-layout book
+// (a comic, a picture book) is shown a page at a time, its pages as pictures.
 
 import type { Element, Node } from "@xmldom/xmldom";
 import { DOMParser, MIME_TYPE } from "@xmldom/xmldom";
 import JSZip from "jszip";
 import { epubTableOfContents, type TocEntry } from "./chapters.ts";
 import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
+import { imageSize, mathHtml, svgDataUrl, svgSize } from "./reader-media.ts";
+import {
+	blockStyles,
+	inlineStyles,
+	parseStyleSheets,
+	type StyleMap,
+	verseIndent,
+} from "./reader-styles.ts";
 
-export { createReaderHtml, languageName, READER_SCRIPT };
+export { createReaderHtml, languageName, READER_SCRIPT, type ResizeImage };
+
+/** A list item's marker: its number in an ordered list, or a bullet. */
+type ListMark = { ordered: boolean; n: number; type: string };
+
+/** What a block keeps of where it stood in the book. */
+type BlockMeta = {
+	anchors?: string[];
+	footnote?: boolean;
+	/** publisher styles and layout classes (ps-center, vl, ...) */
+	cls?: string[];
+	lang?: string;
+	dir?: string;
+	/** inside a list: how deep, and the item's marker if it starts one */
+	list?: { depth: number; mark?: ListMark };
+	/** a picture's caption (attached to the picture before rendering) */
+	caption?: boolean;
+};
 
 type Block = (
 	| {
@@ -21,11 +54,45 @@ type Block = (
 			tag: string;
 	  }
 	| { kind: "text"; html: string; tag: string }
-	| { kind: "image"; src: string; alt: string }
-) & { anchors?: string[]; footnote?: boolean };
+	| {
+			kind: "image";
+			src: string;
+			alt: string;
+			width?: number;
+			height?: number;
+			/** a drawing (SVG): shown on a light ground */
+			svg?: boolean;
+			/** a page of a fixed-layout book */
+			page?: boolean;
+			title?: string;
+			captionHtml?: string;
+	  }
+	| { kind: "table"; html: string }
+	| { kind: "rule" }
+) &
+	BlockMeta;
 
-/** Links inside the book: each kept link's target, by its marker number. */
-type LinkContext = { base: string; keys: string[] };
+/**
+ * Makes a large picture smaller (the website does, in its worker): the
+ * picture's bytes again, at most maxSide pixels on its long side, or
+ * undefined to keep it as it is.
+ */
+type ResizeImage = (
+	bytes: Uint8Array,
+	type: string,
+	maxSide: number,
+) => Promise<{ bytes: Uint8Array; type: string } | undefined>;
+
+/** What the parts of a page share while it's read (see inlineNodesHtml). */
+type LinkContext = {
+	base: string;
+	keys: string[];
+	styles?: StyleMap;
+	/** pictures kept in the text, by their element: their HTML */
+	inline?: Map<Element, string>;
+	/** inside a poem: indented lines are kept */
+	verse?: boolean;
+};
 
 type Section = { title: string; depth: number; blocks: Block[] };
 
@@ -52,6 +119,19 @@ const INLINE_TAGS = new Set([
 	"dfn",
 	"bdi",
 	"bdo",
+	"ruby",
+	"rb",
+	"rt",
+	"rp",
+	"rtc",
+	"math",
+	"kbd",
+	"samp",
+	"time",
+	"font",
+	"tt",
+	"big",
+	"wbr",
 ]);
 const KEEP_INLINE = new Set([
 	"em",
@@ -68,6 +148,17 @@ const KEEP_INLINE = new Set([
 	"del",
 	"mark",
 	"code",
+	"ruby",
+	"rb",
+	"rt",
+	"rp",
+	"rtc",
+	"kbd",
+	"samp",
+	"var",
+	"dfn",
+	"abbr",
+	"bdi",
 ]);
 const BLOCK_TAGS = new Set([
 	"p",
@@ -87,6 +178,36 @@ const BLOCK_TAGS = new Set([
 	"pre",
 ]);
 const MAX_IMAGE_BYTES = 1_500_000;
+// Pictures larger than this are made smaller where the platform can (the
+// website, in its worker); the command line keeps them as they are.
+const RESIZE_SIDE = 1600;
+const RESIZE_BYTES = 400_000;
+
+const RTL_LANGUAGES = new Set([
+	"ar",
+	"arc",
+	"dv",
+	"fa",
+	"he",
+	"iw",
+	"ku",
+	"ckb",
+	"ps",
+	"sd",
+	"ug",
+	"ur",
+	"yi",
+	"syr",
+]);
+
+function isRtl(lang: string): boolean {
+	return RTL_LANGUAGES.has(lang.toLowerCase().split(/[-_]/)[0] ?? "");
+}
+
+/** An element's own name, without a namespace prefix ("m:math"). */
+function tagOf(element: Element): string {
+	return (element.localName ?? element.tagName).toLowerCase();
+}
 
 const SITE = "https://anaxonda.github.io/bitextual-epub/";
 
@@ -103,7 +224,7 @@ function inBlocks(items: string[]): string {
 		const chunk = items.slice(start, start + BLOCK_SIZE);
 		const ems = chunk.reduce((sum, item) => {
 			const text = item.replace(/<[^>]*>/gu, "").length;
-			const images = (item.match(/<img/gu) ?? []).length;
+			const images = (item.match(/<img(?! class="ii)/gu) ?? []).length;
 			return sum + Math.ceil(text / 2 / 50) * 1.6 + 0.8 + images * 15;
 		}, 0);
 		out.push(
@@ -113,11 +234,22 @@ function inBlocks(items: string[]): string {
 	return out.join("\n");
 }
 
+// Classes and epub:types that mark a poem, a stanza or a line group.
+const VERSE =
+	/\b(poem|poetry|verse|stanza|linegroup|lg|z3998:poem|z3998:verse|z3998:song|z3998:hymn|z3998:lyrics)\b/i;
+const CAPTION =
+	/\b(caption|legend|figcaption|figcap|illustration-caption|fig-caption|imgcaption)\b/i;
+const FIGURE = /\b(fig\w*|figure|illus\w*|image|img\w*|picture|photo|plate)\b/i;
+// A scene break written as text: "* * *", "⁂", "~", "•••"
+const ORNAMENT = /^[\s*⁂✻✽❧☙·•~◆◇✦✧♦❦†—–-]{1,15}$/u;
+
 async function createReaderHtml(
 	footnoteEpub: Uint8Array | ArrayBuffer,
 	options: {
 		/** A banner under the toolbar, e.g. on the website's example. */
 		banner?: { text: string; href: string };
+		/** Makes large pictures smaller (the website's worker can). */
+		resizeImage?: ResizeImage;
 	} = {},
 ): Promise<string> {
 	const zip = await JSZip.loadAsync(footnoteEpub);
@@ -131,6 +263,16 @@ async function createReaderHtml(
 	const title = meta("dc:title") || "Book";
 	const author = meta("dc:creator");
 	const sourceLang = meta("dc:language");
+	const bookDir = isRtl(sourceLang) ? "rtl" : "ltr";
+	// a fixed-layout book: each page drawn for a screen of its own
+	const fixedBook = Array.from(opf.getElementsByTagName("meta")).some(
+		(m) =>
+			m.getAttribute("property") === "rendition:layout" &&
+			(m.textContent ?? "").trim() === "pre-paginated",
+	);
+	const spineElement = opf.getElementsByTagName("spine")[0];
+	const pagesRtl =
+		spineElement?.getAttribute("page-progression-direction") === "rtl";
 
 	const manifest = new Map<string, { href: string; type: string }>();
 	for (const item of Array.from(opf.getElementsByTagName("item"))) {
@@ -139,9 +281,61 @@ async function createReaderHtml(
 			type: item.getAttribute("media-type") ?? "",
 		});
 	}
-	const spinePaths = Array.from(opf.getElementsByTagName("itemref"))
-		.map((ref) => manifest.get(ref.getAttribute("idref") ?? "")?.href ?? "")
-		.filter((path) => path && !path.includes(".bitextual-notes."));
+	const spine = Array.from(opf.getElementsByTagName("itemref"))
+		.map((ref) => ({
+			path: manifest.get(ref.getAttribute("idref") ?? "")?.href ?? "",
+			properties: ref.getAttribute("properties") ?? "",
+		}))
+		.filter(({ path }) => path && !path.includes(".bitextual-notes."));
+
+	// The book's style sheets, for its formatting (publisher styles).
+	const sheets: string[] = [];
+	for (const item of manifest.values()) {
+		if (item.type === "text/css") {
+			sheets.push((await zip.file(item.href)?.async("string")) ?? "");
+		}
+	}
+	const styles = parseStyleSheets(sheets);
+
+	// Pictures: their bytes and sizes, read for each page before it's read.
+	const pictures = new Map<
+		string,
+		{ bytes?: Uint8Array; width?: number; height?: number }
+	>();
+	const loadPictures = async (
+		doc: ReturnType<DOMParser["parseFromString"]>,
+		base: string,
+	) => {
+		for (const img of [
+			...Array.from(doc.getElementsByTagName("img")),
+			...Array.from(doc.getElementsByTagName("image")),
+			...Array.from(doc.getElementsByTagName("svg:image")),
+		]) {
+			const ref = imageRef(img, base);
+			if (!ref?.startsWith("zip:")) {
+				continue;
+			}
+			const path = ref.slice(4);
+			if (pictures.has(path)) {
+				continue;
+			}
+			const file = zip.file(path);
+			const bytes = file ? await file.async("uint8array") : undefined;
+			let size: { width: number; height: number } | undefined;
+			if (bytes && /\.svg$/i.test(path)) {
+				const svg = parser
+					.parseFromString(new TextDecoder().decode(bytes), MIME_TYPE.XML_TEXT)
+					.getElementsByTagName("svg")[0];
+				size = svg ? svgSize(svg) : undefined;
+			} else if (bytes) {
+				size = imageSize(bytes);
+			}
+			pictures.set(path, {
+				...(bytes ? { bytes } : {}),
+				...(size ? { width: size.width, height: size.height } : {}),
+			});
+		}
+	};
 
 	// Every note, by "<notes file>#<id>".
 	const notes = new Map<
@@ -182,9 +376,82 @@ async function createReaderHtml(
 	const links: string[] = [];
 	// Ids met since the last block; they all point at the next block.
 	let pending: string[] = [];
+
+	// Where the reading is within the page: inherited as the page is walked
+	// (saved and restored around each element).
+	let lang = "";
+	let dir = "";
+	let ps: string[] = [];
+	let left = 0;
+	let quote = 0;
+	let verse = false;
+	let lineIndent = 0;
+	let stanzaNext = false;
+	let lists: Array<{ ordered: boolean; next: number; type: string }> = [];
+	let mark: ListMark | undefined;
+	let inFigure = false;
+
 	const push = (block: Block) => {
 		block.anchors = pending;
 		pending = [];
+		if (block.kind === "text" || block.kind === "pair") {
+			const isHeading = /^h[1-6]$/.test(block.tag);
+			const cls = [...ps];
+			if (left > 0) {
+				cls.push(`ps-ml${Math.min(4, Math.round(left))}`);
+			}
+			if (quote > 0) {
+				cls.push("ps-bq");
+			}
+			if (verse && !isHeading) {
+				cls.push("vl");
+				if (stanzaNext) {
+					cls.push("vs");
+					stanzaNext = false;
+				}
+				if (lineIndent > 0) {
+					cls.push(`vi${lineIndent}`);
+				}
+			}
+			const html = block.kind === "pair" ? block.source : block.html;
+			// short ones only: the text of every paragraph is costly to get
+			const text = html.length < 80 || inFigure ? plain(html) : "x".repeat(400);
+			if (text.length > 0 && ORNAMENT.test(text)) {
+				cls.push("orn");
+			}
+			if (cls.length > 0) {
+				block.cls = cls;
+			}
+			if (lang && !sameLanguage(lang, sourceLang)) {
+				block.lang = lang;
+			}
+			if (dir && dir !== bookDir) {
+				block.dir = dir;
+			}
+			if (lists.length > 0 && !isHeading) {
+				block.list = {
+					depth: lists.length,
+					...(mark ? { mark } : {}),
+				};
+				mark = undefined;
+			}
+			const last = (sections.at(-1) as Section).blocks.at(-1);
+			if (
+				!block.caption &&
+				inFigure &&
+				last?.kind === "image" &&
+				text.length > 0 &&
+				text.length < 400
+			) {
+				block.caption = true;
+			}
+		}
+		if (block.kind === "rule") {
+			const last = (sections.at(-1) as Section).blocks.at(-1);
+			if (!last || last.kind === "rule") {
+				return;
+			}
+		}
 		(sections.at(-1) as Section).blocks.push(block);
 	};
 	const idsWithin = (element: Element, path: string) => {
@@ -206,18 +473,27 @@ async function createReaderHtml(
 		sections.push({ title: entry.label, depth: entry.depth, blocks: [] });
 	};
 
-	for (const path of spinePaths) {
+	for (const [pageIndex, { path, properties }] of spine.entries()) {
 		const text = await zip.file(path)?.async("string");
 		if (!text) {
 			continue;
 		}
 		const doc = parser.parseFromString(text, MIME_TYPE.XML_APPLICATION);
-		const body = doc.getElementsByTagName("body")[0];
+		const root = doc.documentElement;
+		const body =
+			doc.getElementsByTagName("body")[0] ??
+			(root && tagOf(root) === "svg" ? root : undefined);
 		if (!body) {
 			continue;
 		}
+		await loadPictures(doc, path);
 		pending.push(path);
-		const ctx: LinkContext = { base: path, keys: links };
+		const ctx: LinkContext = {
+			base: path,
+			keys: links,
+			styles,
+			inline: new Map(),
+		};
 		const entriesHere = toc.filter((entry) => entry.path === path);
 		const byFragment = new Map(
 			entriesHere.filter((e) => e.fragment).map((e) => [e.fragment, e]),
@@ -225,15 +501,232 @@ async function createReaderHtml(
 		for (const entry of entriesHere.filter((e) => !e.fragment)) {
 			startSection(entry);
 		}
+		// the page's language and direction
+		lang = sourceLang;
+		dir = bookDir;
+		for (const element of [root, body]) {
+			if (element) {
+				lang = langAttribute(element) || lang;
+				dir = dirAttribute(element) || dir;
+			}
+		}
+		ps = [];
+		left = 0;
+		quote = 0;
+		verse = false;
+		lineIndent = 0;
+		stanzaNext = false;
+		lists = [];
+		mark = undefined;
+		inFigure = false;
+
+		const imageBlock = (img: Element): Block | undefined => {
+			if (tagOf(img) === "svg") {
+				const size = svgSize(img);
+				return {
+					kind: "image",
+					src: svgDataUrl(img),
+					alt: titleOfSvg(img),
+					svg: true,
+					...(size ? { width: size.width, height: size.height } : {}),
+				};
+			}
+			const src = imageRef(img, path);
+			if (!src) {
+				return undefined;
+			}
+			const picture = src.startsWith("zip:")
+				? pictures.get(src.slice(4))
+				: undefined;
+			const titleText = (img.getAttribute("title") ?? "").trim();
+			return {
+				kind: "image",
+				src,
+				alt: img.getAttribute("alt") ?? "",
+				...(picture?.width
+					? { width: picture.width, height: picture.height ?? 0 }
+					: {}),
+				...(/\.svg$/i.test(src) ? { svg: true } : {}),
+				...(titleText ? { title: titleText } : {}),
+			};
+		};
+
+		// A page drawn for the screen (a fixed-layout page): its main picture,
+		// or, without one, its text.
+		const fixedPage =
+			fixedBook || /rendition:layout-pre-paginated/.test(properties);
+		if (fixedPage) {
+			const candidates = [
+				...Array.from(body.getElementsByTagName("img")),
+				...Array.from(body.getElementsByTagName("image")),
+			];
+			const svgs = Array.from(body.getElementsByTagName("svg")).filter(
+				(svg) => svg.getElementsByTagName("image").length === 0,
+			);
+			if (tagOf(body) === "svg" && candidates.length === 0) {
+				svgs.unshift(body);
+			}
+			const blocks = [...candidates, ...svgs]
+				.map((img) => imageBlock(img))
+				.filter((block): block is Extract<Block, { kind: "image" }> =>
+					Boolean(block && block.kind === "image"),
+				);
+			const main = blocks.sort(
+				(a, b) =>
+					(b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0),
+			)[0];
+			if (main) {
+				if (fixedBook) {
+					sections.push({
+						title: entriesHere[0]?.label ?? `Page ${pageIndex + 1}`,
+						depth: 0,
+						blocks: [],
+					});
+					main.alt ||= `Page ${pageIndex + 1}`;
+				}
+				idsWithin(body, path);
+				push({
+					...main,
+					page: fixedBook,
+					...(/page-spread-left/.test(properties)
+						? { cls: ["spread-left"] }
+						: /page-spread-right/.test(properties)
+							? { cls: ["spread-right"] }
+							: {}),
+				});
+				continue;
+			}
+			if (fixedBook) {
+				sections.push({
+					title: entriesHere[0]?.label ?? "",
+					depth: 0,
+					blocks: [],
+				});
+			}
+		}
+
 		const visit = (node: Node, inNote = false) => {
 			if (node.nodeType !== 1) {
 				return;
 			}
 			const element = node as Element;
-			const tag = element.tagName.toLowerCase();
+			// What the element changes for what it holds, put back after it.
+			const saved = {
+				lang,
+				dir,
+				ps,
+				left,
+				quote,
+				verse,
+				lineIndent,
+				lists,
+				inFigure,
+			};
+			enter(element);
+			try {
+				visitElement(element, inNote);
+			} finally {
+				({ lang, dir, ps, left, quote, verse, lineIndent, lists, inFigure } =
+					saved);
+				if (tagOf(element) === "li") {
+					mark = undefined;
+				}
+				ctx.verse = verse;
+			}
+		};
+		const enter = (element: Element) => {
+			const tag = tagOf(element);
+			lang = langAttribute(element) || lang;
+			dir =
+				dirAttribute(element) ||
+				(langAttribute(element) ? (isRtl(lang) ? "rtl" : "ltr") : dir);
+			const own = blockStyles(element, styles);
+			// inherited: alignment, emphasis, size; a margin adds up
+			const inherited = ps.filter((c) => !/^ps-(ti|dc|ml\d)$/.test(c));
+			ps = [
+				...new Set([
+					...inherited,
+					...own.filter((c) => !c.startsWith("ps-ml")),
+				]),
+			];
+			const ml = own.find((c) => c.startsWith("ps-ml"));
+			if (ml) {
+				left += Number(ml.slice(5));
+			}
+			if (tag === "blockquote") {
+				quote += 1;
+			}
+			const kinds = `${element.getAttribute("class") ?? ""} ${element.getAttribute("epub:type") ?? ""}`;
+			if (VERSE.test(kinds)) {
+				verse = true;
+			}
+			if (verse) {
+				lineIndent = verseIndent(element, styles);
+				if (lineIndent > 0) {
+					left = Math.max(0, left - lineIndent);
+				}
+				// a stanza: several lines in one element
+				if (
+					/\b(stanza|linegroup|lg)\b/i.test(kinds) ||
+					(/^(p|div|blockquote|section|article|li)$/.test(tag) &&
+						(element.getElementsByTagName("br").length > 0 ||
+							Array.from(element.childNodes).filter(
+								(c) =>
+									c.nodeType === 1 && /^(p|div|li)$/.test(tagOf(c as Element)),
+							).length >= 2))
+				) {
+					stanzaNext = true;
+				}
+			}
+			ctx.verse = verse;
+			if (tag === "ul" || tag === "ol") {
+				const inNav = isWithin(element, "nav");
+				const start = Number(element.getAttribute("start"));
+				lists = [
+					...lists,
+					{
+						ordered: tag === "ol" && !inNav,
+						next:
+							Number.isFinite(start) && element.hasAttribute("start")
+								? start
+								: 1,
+						type: inNav
+							? "none"
+							: tag === "ol"
+								? (element.getAttribute("type") ?? "")
+								: "",
+					},
+				];
+			}
+			if (tag === "li") {
+				const list = lists.at(-1);
+				if (list) {
+					const value = Number(element.getAttribute("value"));
+					if (element.hasAttribute("value") && Number.isFinite(value)) {
+						list.next = value;
+					}
+					mark = { ordered: list.ordered, n: list.next, type: list.type };
+					list.next += 1;
+				}
+			}
+			if (
+				tag === "figure" ||
+				FIGURE.test(element.getAttribute("class") ?? "")
+			) {
+				inFigure = true;
+			}
+		};
+		const visitElement = (element: Element, inNote: boolean) => {
+			const tag = tagOf(element);
 			const footnote = inNote || isFootnote(element);
-			// Project Gutenberg's own header and licence
-			if ((element.getAttribute("class") ?? "").includes("pg-boilerplate")) {
+			// Project Gutenberg's own header and licence; parts the book hides
+			if (
+				(element.getAttribute("class") ?? "").includes("pg-boilerplate") ||
+				element.hasAttribute("hidden") ||
+				tag === "script" ||
+				tag === "style" ||
+				tag === "head"
+			) {
 				return;
 			}
 			const id = element.getAttribute("id");
@@ -246,16 +739,53 @@ async function createReaderHtml(
 				pending.push(`${path}#${id}`);
 			}
 			if (tag === "img" || tag === "image") {
-				const src = imageRef(element, path);
-				if (src) {
-					push({
-						kind: "image",
-						src,
-						alt: element.getAttribute("alt") ?? "",
-					});
+				const block = imageBlock(element);
+				if (block) {
+					push(block);
 				}
 				return;
 			}
+			if (tag === "svg") {
+				if (element.getElementsByTagName("image").length > 0) {
+					walk(element, footnote);
+					return;
+				}
+				const block = imageBlock(element);
+				if (block) {
+					push(block);
+				}
+				return;
+			}
+			if (tag === "hr") {
+				push({ kind: "rule" });
+				return;
+			}
+			if (tag === "math") {
+				idsWithin(element, path);
+				push({ kind: "text", html: mathHtml(element), tag: "p", footnote });
+				return;
+			}
+			if (tag === "table" && !hasPicture(element) && !isLayoutTable(element)) {
+				idsWithin(element, path);
+				const table = tableHtml(element, ctx, (ref) => {
+					const [file = "", fragment = ""] = (
+						ref.getAttribute("href") ?? ""
+					).split("#");
+					const note = notes.get(`${resolve(path, file)}#${fragment}`);
+					if (note) {
+						targetLang ||= note.lang;
+						machine ||= note.machine;
+					}
+					return note;
+				});
+				if (table) {
+					push({ kind: "table", html: table, footnote });
+				}
+				return;
+			}
+			const caption =
+				tag === "figcaption" ||
+				CAPTION.test(element.getAttribute("class") ?? "");
 			const ref = noteRef(element);
 			if (ref && (BLOCK_TAGS.has(tag) || !hasBlockChild(element))) {
 				const href = ref.getAttribute("href") ?? "";
@@ -265,7 +795,7 @@ async function createReaderHtml(
 					targetLang ||= note.lang;
 					machine ||= note.machine;
 				}
-				pushImages(element, path);
+				pushImages([element]);
 				idsWithin(element, path);
 				push({
 					kind: "pair",
@@ -274,6 +804,7 @@ async function createReaderHtml(
 					machine: note?.machine ?? false,
 					tag: /^h[1-6]$/.test(tag) ? tag : "p",
 					footnote,
+					...(caption ? { caption } : {}),
 				});
 				return;
 			}
@@ -288,21 +819,28 @@ async function createReaderHtml(
 				return;
 			}
 			if (BLOCK_TAGS.has(tag) && !hasBlockChild(element)) {
-				pushImages(element, path);
+				pushImages([element]);
 				idsWithin(element, path);
 				const html = trimBreaks(inlineHtml(element, undefined, ctx));
-				if (html.replace(/<[^>]+>/g, "").trim()) {
+				if (html.replace(/<(?!img|math)[^>]+>/g, "").trim()) {
 					push({
 						kind: "text",
 						html,
 						tag: /^h[1-6]$/.test(tag) ? tag : "p",
 						footnote,
+						...(caption ? { caption } : {}),
 					});
 				}
 				return;
 			}
 			walk(element, footnote);
 		};
+		const isInline = (child: Node) =>
+			isInlineNode(child) ||
+			(child.nodeType === 1 &&
+				(tagOf(child as Element) === "img" ||
+					tagOf(child as Element) === "image") &&
+				isSmallPicture(child as Element));
 		// The children of a container, in order. Text written straight into
 		// a container (a <div>, <blockquote> or <body> rather than a <p>), as
 		// some converters do, often as spans parted by <br/><br/>, is not
@@ -311,17 +849,17 @@ async function createReaderHtml(
 		const walk = (parent: Element, footnote: boolean) => {
 			let run: Node[] = [];
 			for (let child = parent.firstChild; child; child = child.nextSibling) {
-				if (isInlineNode(child)) {
+				if (isInline(child)) {
 					run.push(child);
 				} else {
-					paragraphsOf(run, footnote);
+					paragraphsOf(run, footnote, parent);
 					run = [];
 					visit(child, footnote);
 				}
 			}
-			paragraphsOf(run, footnote);
+			paragraphsOf(run, footnote, parent);
 		};
-		const paragraphsOf = (run: Node[], footnote: boolean) => {
+		const paragraphsOf = (run: Node[], footnote: boolean, parent: Element) => {
 			const groups: Node[][] = [[]];
 			let breaks: Node[] = [];
 			for (const node of run) {
@@ -338,11 +876,17 @@ async function createReaderHtml(
 				breaks = [];
 			}
 			for (const group of groups) {
-				paragraph(group, footnote);
+				paragraph(group, footnote, parent);
 			}
 		};
-		const paragraph = (group: Node[], footnote: boolean) => {
-			if (!group.some((node) => (node.textContent ?? "").trim())) {
+		const paragraph = (group: Node[], footnote: boolean, parent: Element) => {
+			const hasText = group.some(
+				(node) =>
+					(node.textContent ?? "").trim() ||
+					(node.nodeType === 1 &&
+						(node as Element).getElementsByTagName("math").length > 0),
+			);
+			if (!hasText) {
 				// no text: anchors and images only, as before
 				for (const node of group) {
 					visit(node, footnote);
@@ -367,8 +911,8 @@ async function createReaderHtml(
 						pending.push(`${path}#${id}`);
 					}
 				}
-				pushImages(element, path);
 			}
+			pushImages(elements);
 			const ref = elements
 				.map((element) =>
 					(element.getAttribute("class") ?? "").includes("bitextual-note-ref")
@@ -377,9 +921,14 @@ async function createReaderHtml(
 				)
 				.find(Boolean);
 			const html = trimBreaks(inlineNodesHtml(group, ref, ctx));
-			if (!html.replace(/<[^>]+>/g, "").trim()) {
+			if (!html.replace(/<(?!img|math)[^>]+>/g, "").trim()) {
 				return;
 			}
+			const caption =
+				CAPTION.test(parent.getAttribute("class") ?? "") ||
+				elements.some((element) =>
+					CAPTION.test(element.getAttribute("class") ?? ""),
+				);
 			if (ref) {
 				const [file = "", fragment = ""] = (
 					ref.getAttribute("href") ?? ""
@@ -396,25 +945,89 @@ async function createReaderHtml(
 					machine: note?.machine ?? false,
 					tag: "p",
 					footnote,
+					...(caption ? { caption } : {}),
 				});
 				return;
 			}
-			push({ kind: "text", html, tag: "p", footnote });
+			push({
+				kind: "text",
+				html,
+				tag: "p",
+				footnote,
+				...(caption ? { caption } : {}),
+			});
 		};
-		const pushImages = (element: Element, base: string) => {
-			for (const img of [
+		/** Width and height of a picture: its attributes, else its file. */
+		const sizeOf = (img: Element) => {
+			const src = imageRef(img, path);
+			const picture = src?.startsWith("zip:")
+				? pictures.get(src.slice(4))
+				: undefined;
+			const px = (name: string) => {
+				const m = (img.getAttribute(name) ?? "").match(
+					/^\s*([\d.]+)\s*(px)?\s*$/,
+				);
+				return m ? Number(m[1]) : undefined;
+			};
+			const width = px("width") ?? picture?.width;
+			const height = px("height") ?? picture?.height;
+			return { width, height };
+		};
+		const HINT =
+			/drop|initial|lettrine|dropcap|ornament|glyph|icon|emoji|symbol|inline|char|letter|^cap$/i;
+		const hintOf = (img: Element) =>
+			[
+				img.getAttribute("class") ?? "",
+				img.getAttribute("id") ?? "",
+				(img.getAttribute("src") ?? "").split("/").pop() ?? "",
+			].join(" ");
+		/** A picture small enough to stay in the text: a drop cap, a symbol. */
+		const isSmallPicture = (img: Element) => {
+			if (HINT.test(hintOf(img))) {
+				return true;
+			}
+			const { width, height } = sizeOf(img);
+			return Boolean(width && height && width <= 240 && height <= 200);
+		};
+		// Pictures of a paragraph: small ones stay in its text, others become
+		// figures of their own before it.
+		const pushImages = (elements: Element[]) => {
+			const hasText = elements.some((e) => (e.textContent ?? "").trim());
+			const all = elements.flatMap((element) => [
+				...(isPicture(element) ? [element] : []),
 				...Array.from(element.getElementsByTagName("img")),
 				...Array.from(element.getElementsByTagName("image")),
-			]) {
-				const src = imageRef(img, base);
-				if (src) {
-					push({
-						kind: "image",
-						src,
-						alt: img.getAttribute("alt") ?? "",
-					});
+				...Array.from(element.getElementsByTagName("svg")).filter(
+					(svg) => svg.getElementsByTagName("image").length === 0,
+				),
+			]);
+			for (const img of all) {
+				if (hasText && tagOf(img) !== "svg" && isSmallPicture(img)) {
+					ctx.inline?.set(img, inlinePictureHtml(img, elements));
+					continue;
+				}
+				const block = imageBlock(img);
+				if (block) {
+					push(block);
 				}
 			}
+		};
+		const inlinePictureHtml = (img: Element, elements: Element[]) => {
+			const src = imageRef(img, path) ?? "";
+			const { width, height } = sizeOf(img);
+			const first = firstContent(elements) === img;
+			const drop =
+				/drop|initial|lettrine/i.test(hintOf(img)) ||
+				(first && (height ?? 0) >= 40 && (width ?? 0) <= 240);
+			const em = height
+				? Math.round(
+						Math.min(drop ? 5.5 : 3, Math.max(drop ? 2 : 0.6, height / 16)) *
+							10,
+					) / 10
+				: drop
+					? 3.2
+					: 1;
+			return `<img class="ii${drop ? " dc" : ""}" src="${IMAGE_START}${escapeAttr(src)}${IMAGE_END}" alt="${escapeAttr(img.getAttribute("alt") ?? "")}"${width && height ? ` width="${Math.round(width)}" height="${Math.round(height)}"` : ""} data-em="${em}">`;
 		};
 		walk(body, false);
 	}
@@ -427,32 +1040,46 @@ async function createReaderHtml(
 			!section.title &&
 			section.blocks.every((block) => block.kind === "image")
 		) {
-			section.title = "Cover";
+			section.title = fixedBook ? "" : "Cover";
 		}
 	}
-	const finalSections =
-		kept.length > 1 ? kept : splitAtHeadings(kept[0]?.blocks ?? []);
-	await embedImages(finalSections, zip);
+	let finalSections =
+		kept.length > 1 || fixedBook
+			? kept
+			: splitAtHeadings(kept[0]?.blocks ?? []);
+	if (fixedBook) {
+		finalSections = spreads(finalSections, pagesRtl);
+	}
+	for (const section of finalSections) {
+		section.blocks = withFigures(section.blocks);
+	}
+	await embedImages(finalSections, zip, pictures, options.resizeImage);
 	// A book without translations (any EPUB): its paragraphs are written as
 	// pairs with no translation, so the reader keeps the place in it, and
 	// the page is laid out for one language.
 	const plainBook = !finalSections.some((section) =>
-		section.blocks.some((block) => block.kind === "pair" && block.target),
+		section.blocks.some(
+			(block) =>
+				(block.kind === "pair" && block.target) ||
+				(block.kind === "table" && block.html.includes('class="ctgt"')),
+		),
 	);
 	if (plainBook) {
 		for (const section of finalSections) {
-			section.blocks = section.blocks.map((block) =>
-				block.kind === "text" && block.tag === "p" && !block.footnote
-					? {
-							kind: "pair",
-							source: block.html,
-							target: "",
-							machine: false,
-							tag: "p",
-							...(block.anchors ? { anchors: block.anchors } : {}),
-						}
-					: block,
-			);
+			section.blocks = section.blocks.map((block) => {
+				if (block.kind === "text" && block.tag === "p" && !block.footnote) {
+					const { html, kind: _kind, tag: _tag, ...rest } = block;
+					return {
+						...rest,
+						kind: "pair",
+						source: html,
+						target: "",
+						machine: false,
+						tag: "p",
+					};
+				}
+				return block;
+			});
 		}
 	}
 	return renderHtml({
@@ -464,8 +1091,328 @@ async function createReaderHtml(
 		machine,
 		sections: finalSections,
 		links,
+		fixed: fixedBook,
+		pagesRtl,
 		...(options.banner ? { banner: options.banner } : {}),
 	});
+}
+
+function sameLanguage(a: string, b: string): boolean {
+	const primary = (code: string) => code.toLowerCase().split(/[-_]/)[0];
+	return primary(a) === primary(b);
+}
+
+function langAttribute(element: Element): string {
+	return (
+		element.getAttribute("xml:lang") ??
+		element.getAttribute("lang") ??
+		""
+	).trim();
+}
+
+function dirAttribute(element: Element): string {
+	const value = (element.getAttribute("dir") ?? "").trim().toLowerCase();
+	return value === "rtl" || value === "ltr" ? value : "";
+}
+
+function isWithin(element: Element, tag: string): boolean {
+	for (
+		let parent = element.parentNode as Element | null;
+		parent && parent.nodeType === 1;
+		parent = parent.parentNode as Element | null
+	) {
+		if (tagOf(parent) === tag) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function isPicture(element: Element): boolean {
+	const tag = tagOf(element);
+	return tag === "img" || tag === "image";
+}
+
+/** A table only to place things (one cell, or marked as presentation). */
+function isLayoutTable(table: Element): boolean {
+	const role = table.getAttribute("role") ?? "";
+	if (role === "presentation" || role === "none") {
+		return true;
+	}
+	const cells =
+		table.getElementsByTagName("td").length +
+		table.getElementsByTagName("th").length;
+	return cells <= 1;
+}
+
+function hasPicture(element: Element): boolean {
+	return (
+		element.getElementsByTagName("img").length > 0 ||
+		element.getElementsByTagName("image").length > 0 ||
+		element.getElementsByTagName("svg").length > 0
+	);
+}
+
+function titleOfSvg(svg: Element): string {
+	const title = Array.from(svg.childNodes).find(
+		(c) => c.nodeType === 1 && tagOf(c as Element) === "title",
+	);
+	return (svg.getAttribute("aria-label") ?? title?.textContent ?? "").trim();
+}
+
+/** The first thing with content in a paragraph: a picture or text. */
+function firstContent(nodes: Node[]): Node | undefined {
+	for (const node of nodes) {
+		if (node.nodeType === 3 || node.nodeType === 4) {
+			if ((node.nodeValue ?? "").trim()) {
+				return node;
+			}
+			continue;
+		}
+		if (node.nodeType !== 1) {
+			continue;
+		}
+		if (isPicture(node as Element)) {
+			return node;
+		}
+		const children: Node[] = [];
+		for (let c = node.firstChild; c; c = c.nextSibling) {
+			children.push(c);
+		}
+		const inner = firstContent(children);
+		if (inner) {
+			return inner;
+		}
+	}
+	return undefined;
+}
+
+/**
+ * A table, cleaned: rows and cells with their spans, a caption, emphasis
+ * and links in the cells. A cell with a translation (a note) shows it under
+ * the original. Empty tables (layout only) are left out.
+ */
+function tableHtml(
+	table: Element,
+	ctx: LinkContext,
+	noteOf: (ref: Element) => { html: string; lang: string } | undefined,
+): string {
+	const cellHtml = (cell: Element): string => {
+		const ref = noteRef(cell);
+		const source = trimBreaks(blockText(cell, ref, ctx));
+		const note = ref ? noteOf(ref) : undefined;
+		return note?.html
+			? `${source}<div class="ctgt"${note.lang ? ` lang="${escapeAttr(note.lang)}"` : ""}>${note.html}</div>`
+			: source;
+	};
+	let rows = "";
+	let caption = "";
+	let text = false;
+	const visitRows = (parent: Element) => {
+		for (let child = parent.firstChild; child; child = child.nextSibling) {
+			if (child.nodeType !== 1) {
+				continue;
+			}
+			const element = child as Element;
+			const tag = tagOf(element);
+			if (tag === "caption") {
+				caption = `<caption>${cellHtml(element)}</caption>`;
+			} else if (tag === "thead" || tag === "tbody" || tag === "tfoot") {
+				visitRows(element);
+			} else if (tag === "tr") {
+				let cells = "";
+				for (let c = element.firstChild; c; c = c.nextSibling) {
+					if (c.nodeType !== 1) {
+						continue;
+					}
+					const cell = c as Element;
+					const cellTag = tagOf(cell);
+					if (cellTag !== "td" && cellTag !== "th") {
+						continue;
+					}
+					const span = ["colspan", "rowspan"]
+						.map((name) => {
+							const n = Number(cell.getAttribute(name));
+							return n > 1 && n < 100 ? ` ${name}="${n}"` : "";
+						})
+						.join("");
+					const html = cellHtml(cell);
+					text ||= Boolean(plain(html));
+					const align = (
+						cell.getAttribute("align") ??
+						(cell.getAttribute("style") ?? "").match(
+							/text-align\s*:\s*(\w+)/,
+						)?.[1] ??
+						""
+					).toLowerCase();
+					const cls =
+						align === "center" || align === "right" ? ` class="${align}"` : "";
+					cells += `<${cellTag}${span}${cls}>${html}</${cellTag}>`;
+				}
+				rows += `<tr>${cells}</tr>`;
+			}
+		}
+	};
+	visitRows(table);
+	return text ? `<table>${caption}${rows}</table>` : "";
+}
+
+/** A container's text as inline HTML, its paragraphs parted by line breaks. */
+function blockText(
+	element: Element,
+	skip: Element | undefined,
+	ctx: LinkContext,
+): string {
+	if (!hasBlockChild(element)) {
+		return inlineHtml(element, skip, ctx);
+	}
+	const parts: string[] = [];
+	let run: Node[] = [];
+	const flush = () => {
+		const html = inlineNodesHtml(run, skip, ctx);
+		if (html) {
+			parts.push(html);
+		}
+		run = [];
+	};
+	for (let child = element.firstChild; child; child = child.nextSibling) {
+		if (isInlineNode(child)) {
+			run.push(child);
+		} else {
+			flush();
+			if (child.nodeType === 1) {
+				const tag = tagOf(child as Element);
+				if (tag === "ul" || tag === "ol") {
+					for (const li of Array.from((child as Element).childNodes)) {
+						if (li.nodeType === 1) {
+							parts.push(`• ${blockText(li as Element, skip, ctx)}`);
+						}
+					}
+				} else {
+					const html = blockText(child as Element, skip, ctx);
+					if (html) {
+						parts.push(html);
+					}
+				}
+			}
+		}
+	}
+	flush();
+	return parts.join("<br>");
+}
+
+/**
+ * Pictures with what belongs to them: a caption right after a picture goes
+ * with it (one in two languages stays a pair, placed right under it), and
+ * a picture of a single letter before a paragraph starting with the rest of
+ * the word is that paragraph's drop cap.
+ */
+function withFigures(blocks: Block[]): Block[] {
+	const out: Block[] = [];
+	for (let i = 0; i < blocks.length; i++) {
+		const block = blocks[i] as Block;
+		const next = blocks[i + 1];
+		if (block.kind !== "image" || block.page) {
+			out.push(block);
+			continue;
+		}
+		// a letter as a picture, then the word's rest
+		if (
+			next &&
+			(next.kind === "text" || next.kind === "pair") &&
+			/^\W{0,2}\p{Lu}\W{0,2}$/u.test(block.alt.trim()) &&
+			(block.width ?? 0) <= 240 &&
+			(block.height ?? 0) <= 240 &&
+			/^\W{0,3}\p{L}/u.test(
+				plain(next.kind === "pair" ? next.source : next.html),
+			)
+		) {
+			const em =
+				Math.round(Math.min(5.5, Math.max(2, (block.height ?? 64) / 16)) * 10) /
+				10;
+			const src = block.src.startsWith("zip:")
+				? `${IMAGE_START}${escapeAttr(block.src)}${IMAGE_END}`
+				: escapeAttr(block.src);
+			const img = `<img class="ii dc" src="${src}" alt="${escapeAttr(block.alt)}"${block.width && block.height ? ` width="${block.width}" height="${block.height}"` : ""} data-em="${em}">`;
+			const anchors = [...(block.anchors ?? []), ...(next.anchors ?? [])];
+			out.push(
+				next.kind === "pair"
+					? { ...next, anchors, source: img + next.source }
+					: { ...next, anchors, html: img + next.html },
+			);
+			i += 1;
+			continue;
+		}
+		if (next?.caption && next.kind === "text" && !next.footnote) {
+			out.push({
+				...block,
+				captionHtml: next.html,
+				anchors: [...(block.anchors ?? []), ...(next.anchors ?? [])],
+			});
+			i += 1;
+			continue;
+		}
+		if (next?.caption && next.kind === "pair") {
+			out.push(block, { ...next, cls: [...(next.cls ?? []), "cap"] });
+			i += 1;
+			continue;
+		}
+		if (block.title && !block.captionHtml) {
+			out.push({ ...block, captionHtml: escapeHtml(block.title) });
+			continue;
+		}
+		out.push(block);
+	}
+	return out;
+}
+
+/**
+ * A fixed-layout book's pages as spreads: the pages that face each other
+ * (by their page-spread properties, or else after a first page alone) in
+ * one section, shown side by side on a wide screen.
+ */
+function spreads(sections: Section[], rtl: boolean): Section[] {
+	const out: Section[] = [];
+	let i = 0;
+	const sideOf = (section: Section | undefined) => {
+		const block = section?.blocks.find((b) => b.kind === "image");
+		return block?.cls?.includes("spread-left")
+			? "left"
+			: block?.cls?.includes("spread-right")
+				? "right"
+				: "";
+	};
+	const first = rtl ? "right" : "left";
+	const second = rtl ? "left" : "right";
+	const anySides = sections.some((section) => sideOf(section));
+	while (i < sections.length) {
+		const one = sections[i] as Section;
+		const two = sections[i + 1];
+		const pairs = anySides
+			? sideOf(one) === first && sideOf(two) === second
+			: i > 0 && Boolean(two);
+		const onlyImages = (s: Section | undefined) =>
+			Boolean(s?.blocks.length) &&
+			(s?.blocks.every((b) => b.kind === "image") ?? false);
+		if (pairs && two && onlyImages(one) && onlyImages(two)) {
+			const pageNumbers = [one.title, two.title].map(
+				(t) => t.match(/^Page (\d+)$/)?.[1],
+			);
+			out.push({
+				title:
+					pageNumbers[0] && pageNumbers[1]
+						? `Pages ${pageNumbers[0]}–${pageNumbers[1]}`
+						: one.title || two.title,
+				depth: 0,
+				blocks: [...one.blocks, ...two.blocks],
+			});
+			i += 2;
+		} else {
+			out.push(one);
+			i += 1;
+		}
+	}
+	return out;
 }
 
 /**
@@ -475,9 +1422,11 @@ async function createReaderHtml(
  */
 function withoutGutenbergBoilerplate(sections: Section[]): void {
 	const textOf = (block: Block) =>
-		block.kind === "image"
-			? ""
-			: plain(block.kind === "pair" ? block.source : block.html);
+		block.kind === "pair"
+			? plain(block.source)
+			: block.kind === "text"
+				? plain(block.html)
+				: "";
 	const all = sections.flatMap((section) =>
 		section.blocks.map((block) => ({ section, block })),
 	);
@@ -504,7 +1453,8 @@ function splitAtHeadings(blocks: Block[]): Section[] {
 	const sections: Section[] = [];
 	for (const block of blocks) {
 		const heading =
-			block.kind !== "image" && /^h[1-3]$/.test(block.tag)
+			(block.kind === "pair" || block.kind === "text") &&
+			/^h[1-3]$/.test(block.tag)
 				? plain(block.kind === "pair" ? block.source : block.html)
 				: "";
 		if (heading || sections.length === 0) {
@@ -585,7 +1535,7 @@ function isInlineNode(node: Node): boolean {
 		return false;
 	}
 	const element = node as Element;
-	const tag = element.tagName.toLowerCase();
+	const tag = tagOf(element);
 	return (
 		(INLINE_TAGS.has(tag) || tag === "br") &&
 		!hasBlockChild(element) &&
@@ -597,7 +1547,7 @@ function isInlineNode(node: Node): boolean {
 function hasBlockChild(element: Element): boolean {
 	for (let child = element.firstChild; child; child = child.nextSibling) {
 		if (child.nodeType === 1) {
-			const tag = (child as Element).tagName.toLowerCase();
+			const tag = tagOf(child as Element);
 			if (
 				!INLINE_TAGS.has(tag) &&
 				tag !== "br" &&
@@ -642,28 +1592,66 @@ function inlineNodesHtml(
 		if (child.nodeType !== 1) {
 			continue;
 		}
-		const tag = (child as Element).tagName.toLowerCase();
+		const element = child as Element;
+		const tag = tagOf(element);
 		if (tag === "br") {
 			out += "<br>";
 			continue;
 		}
-		if (
-			((child as Element).getAttribute("class") ?? "").includes(
-				"bitextual-paragraph-break",
-			)
-		) {
+		const cls = element.getAttribute("class") ?? "";
+		if (cls.includes("bitextual-paragraph-break")) {
 			out += PARAGRAPH_BREAK;
 			continue;
 		}
 		if (tag === "img" || tag === "image") {
+			out += ctx?.inline?.get(element) ?? "";
 			continue;
 		}
-		const inner = inlineHtml(child as Element, skip, ctx);
+		if (tag === "math") {
+			out += mathHtml(element);
+			continue;
+		}
+		if (tag === "svg" || tag === "script" || tag === "style") {
+			continue;
+		}
+		const inner = inlineHtml(element, skip, ctx);
 		if (tag === "a") {
-			out += linkHtml(child as Element, inner, ctx);
+			out += linkHtml(element, inner, ctx);
 			continue;
 		}
-		out += KEEP_INLINE.has(tag) ? `<${tag}>${inner}</${tag}>` : inner;
+		// what the reader keeps of a span: its language and direction, a
+		// line number, an indented line of verse, the book's formatting
+		let attributes = "";
+		const lang = langAttribute(element);
+		if (lang && /^[A-Za-z0-9-]{1,24}$/.test(lang)) {
+			attributes += ` lang="${lang}"`;
+		}
+		const dir = dirAttribute(element) || (tag === "bdo" ? "ltr" : "");
+		if (dir) {
+			attributes += ` dir="${dir}"`;
+		}
+		const classes: string[] = [];
+		if (cls && /\b(lnum|linenum|line-?num(ber)?|linenumber)\b/i.test(cls)) {
+			classes.push("lnum");
+		} else if (cls && ctx?.styles) {
+			classes.push(...inlineStyles(element, ctx.styles));
+			if (ctx.verse) {
+				const indent = verseIndent(element, ctx.styles);
+				if (indent > 0) {
+					classes.push(`vi${indent}`);
+				}
+			}
+		}
+		if (classes.length > 0) {
+			attributes += ` class="${classes.join(" ")}"`;
+		}
+		if (KEEP_INLINE.has(tag)) {
+			out += `<${tag}${attributes}>${inner}</${tag}>`;
+		} else if (attributes) {
+			out += `<span${attributes}>${inner}</span>`;
+		} else {
+			out += inner;
+		}
 	}
 	return out
 		.replace(/\s+/g, " ")
@@ -703,6 +1691,10 @@ function linkHtml(element: Element, inner: string, ctx?: LinkContext): string {
 	return `<a href="${LINK_START}${ctx.keys.length - 1}${LINK_END}">${inner}</a>`;
 }
 
+/** A picture kept in a paragraph's text, until it's embedded. */
+const IMAGE_START = "\uE002";
+const IMAGE_END = "\uE003";
+
 /** A placeholder "zip:<path>" for the image, embedded later. */
 function imageRef(element: Element, base: string): string | undefined {
 	const href =
@@ -725,35 +1717,132 @@ const IMAGE_TYPES: Record<string, string> = {
 	webp: "image/webp",
 };
 
-/** Replaces "zip:" image placeholders with data URIs; drops missing or huge ones. */
-async function embedImages(sections: Section[], zip: JSZip): Promise<void> {
+/**
+ * Replaces "zip:" image placeholders, of figures and of pictures in the
+ * text, with data: addresses: large pictures made smaller where a resizer is
+ * given; missing ones, and ones still too large, left out.
+ */
+async function embedImages(
+	sections: Section[],
+	zip: JSZip,
+	pictures: Map<
+		string,
+		{ bytes?: Uint8Array; width?: number; height?: number }
+	>,
+	resizeImage?: ResizeImage,
+): Promise<void> {
 	const cache = new Map<string, string | undefined>();
+	const dataUrl = async (path: string) => {
+		if (!cache.has(path)) {
+			const known = pictures.get(path);
+			let bytes = known?.bytes ?? (await zip.file(path)?.async("uint8array"));
+			let type = IMAGE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
+			const long = Math.max(known?.width ?? 0, known?.height ?? 0);
+			if (
+				bytes &&
+				type &&
+				resizeImage &&
+				type !== "image/svg+xml" &&
+				type !== "image/gif" &&
+				(long > RESIZE_SIDE || bytes.length > RESIZE_BYTES)
+			) {
+				try {
+					const smaller = await resizeImage(bytes, type, RESIZE_SIDE);
+					if (smaller && smaller.bytes.length < bytes.length) {
+						bytes = smaller.bytes;
+						type = smaller.type;
+					}
+				} catch {
+					// kept as it is
+				}
+			}
+			cache.set(
+				path,
+				bytes && type && bytes.length <= MAX_IMAGE_BYTES
+					? `data:${type};base64,${toBase64(bytes)}`
+					: undefined,
+			);
+		}
+		return cache.get(path);
+	};
+	const inText = new RegExp(
+		`<img class="ii[^"]*" src="${IMAGE_START}zip:([^${IMAGE_END}]*)${IMAGE_END}"[^>]*>`,
+		"g",
+	);
+	const embedText = async (html: string) => {
+		if (!html.includes(IMAGE_START)) {
+			return html;
+		}
+		const paths = [...html.matchAll(inText)].map((m) => m[1] ?? "");
+		for (const path of paths) {
+			await dataUrl(unescapeAttr(path));
+		}
+		return html
+			.replace(inText, (tag, path: string) => {
+				const src = cache.get(unescapeAttr(path));
+				return src
+					? tag.replace(`${IMAGE_START}zip:${path}${IMAGE_END}`, src)
+					: "";
+			})
+			.replace(
+				new RegExp(`${IMAGE_START}([^${IMAGE_END}]*)${IMAGE_END}`, "g"),
+				"$1",
+			);
+	};
 	for (const section of sections) {
 		const kept: Block[] = [];
 		for (const block of section.blocks) {
-			if (block.kind !== "image" || !block.src.startsWith("zip:")) {
+			if (block.kind === "pair") {
+				kept.push({ ...block, source: await embedText(block.source) });
+				continue;
+			}
+			if (block.kind === "text") {
+				kept.push({ ...block, html: await embedText(block.html) });
+				continue;
+			}
+			if (block.kind !== "image") {
 				kept.push(block);
 				continue;
 			}
-			const path = block.src.slice(4);
-			if (!cache.has(path)) {
-				const file = zip.file(path);
-				const bytes = file ? await file.async("base64") : "";
-				const type = IMAGE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
-				cache.set(
-					path,
-					bytes && type && bytes.length * 0.75 <= MAX_IMAGE_BYTES
-						? `data:${type};base64,${bytes}`
-						: undefined,
-				);
+			const withCaption = block.captionHtml
+				? { ...block, captionHtml: await embedText(block.captionHtml) }
+				: block;
+			if (!block.src.startsWith("zip:")) {
+				kept.push(withCaption);
+				continue;
 			}
-			const src = cache.get(path);
+			const src = await dataUrl(block.src.slice(4));
 			if (src) {
-				kept.push({ ...block, src });
+				kept.push({ ...withCaption, src });
 			}
 		}
 		section.blocks = kept;
 	}
+}
+
+function unescapeAttr(text: string): string {
+	return text
+		.replaceAll("&quot;", '"')
+		.replaceAll("&lt;", "<")
+		.replaceAll("&gt;", ">")
+		.replaceAll("&amp;", "&");
+}
+
+/** Bytes as base64, in the browser and in Node alike. */
+function toBase64(bytes: Uint8Array): string {
+	const node = (
+		globalThis as {
+			Buffer?: { from(b: Uint8Array): { toString(e: string): string } };
+		}
+	).Buffer;
+	if (node) {
+		return node.from(bytes).toString("base64");
+	}
+	let binary = "";
+	for (let i = 0; i < bytes.length; i += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	}
+	return btoa(binary);
 }
 
 function plain(html: string): string {
@@ -821,11 +1910,42 @@ const LANGUAGE_NAMES: Record<string, string> = {
 	pol: "Polish",
 	sv: "Swedish",
 	swe: "Swedish",
+	ar: "Arabic",
+	ara: "Arabic",
+	he: "Hebrew",
+	heb: "Hebrew",
+	fa: "Persian",
+	fas: "Persian",
+	ur: "Urdu",
+	ko: "Korean",
+	kor: "Korean",
+	el: "Greek",
+	ell: "Greek",
+	hi: "Hindi",
+	uk: "Ukrainian",
+	cs: "Czech",
 };
 
 function languageName(code: string): string {
 	const key = code.toLowerCase().split("-")[0] ?? "";
 	return LANGUAGE_NAMES[key] ?? code;
+}
+
+/** A list item's text: its marker (the list's own numbering) kept. */
+function listHtml(block: Block, html: string): string {
+	if (!block.list) {
+		return html;
+	}
+	const mark = block.list.mark;
+	if (!mark || mark.type === "none") {
+		// a list's further paragraph, or a list without markers
+		return `<div class="lst">${html}</div>`;
+	}
+	if (mark.ordered) {
+		const type = /^[aAiI1]$/.test(mark.type) ? ` type="${mark.type}"` : "";
+		return `<ol class="lst" start="${mark.n}"${type}><li>${html}</li></ol>`;
+	}
+	return `<ul class="lst"><li>${html}</li></ul>`;
 }
 
 function renderHtml(book: {
@@ -838,7 +1958,15 @@ function renderHtml(book: {
 	sections: Section[];
 	links?: string[];
 	banner?: { text: string; href: string };
+	fixed?: boolean;
+	pagesRtl?: boolean;
 }): string {
+	const htmlOf = (block: Block) =>
+		block.kind === "pair"
+			? block.source
+			: block.kind === "text" || block.kind === "table"
+				? block.html
+				: "";
 	// Every block's id, then where each in-book link lands.
 	const blockIds = new Map<Block, string>();
 	const anchorIds = new Map<string, string>();
@@ -848,7 +1976,7 @@ function renderHtml(book: {
 			const id =
 				block.kind === "pair"
 					? `p${++counter}`
-					: `${block.kind === "image" ? "f" : "s"}${blockIds.size + 1}`;
+					: `${block.kind === "image" ? "f" : block.kind === "table" ? "t" : "s"}${blockIds.size + 1}`;
 			blockIds.set(block, id);
 			for (const anchor of block.anchors ?? []) {
 				if (!anchorIds.has(anchor)) {
@@ -862,21 +1990,19 @@ function renderHtml(book: {
 	const plainRefs = new Map<Block, Map<string, string>>();
 	for (const section of book.sections) {
 		section.blocks.forEach((block, index) => {
-			if (!block.footnote || block.kind === "image") {
+			if (!block.footnote || !htmlOf(block)) {
 				return;
 			}
-			const marker = plain(
-				block.kind === "pair" ? block.source : block.html,
-			).match(NOTE_MARKER)?.[1];
+			const marker = plain(htmlOf(block)).match(NOTE_MARKER)?.[1];
 			if (!marker) {
 				return;
 			}
 			for (let back = index - 1; back >= 0 && back >= index - 30; back--) {
 				const before = section.blocks[back];
-				if (!before || before.footnote || before.kind === "image") {
+				if (!before || before.footnote || !htmlOf(before)) {
 					continue;
 				}
-				const html = before.kind === "pair" ? before.source : before.html;
+				const html = htmlOf(before);
 				if (html.includes(escapeHtml(marker))) {
 					const refs = plainRefs.get(before) ?? new Map<string, string>();
 					if (!refs.has(marker)) {
@@ -937,8 +2063,8 @@ function renderHtml(book: {
 	const bodies = new Map<Block, string>();
 	for (const section of book.sections) {
 		for (const block of section.blocks) {
-			if (block.kind !== "image") {
-				const html = block.kind === "pair" ? block.source : block.html;
+			const html = htmlOf(block);
+			if (html) {
 				bodies.set(block, fixLinks(withPlainRefs(block, html)));
 			}
 		}
@@ -956,18 +2082,48 @@ function renderHtml(book: {
 	const machinePairs = allPairs.filter((block) => block.machine).length;
 	const mixed = machinePairs > 0 && machinePairs < allPairs.length;
 	let pairIndex = 0;
+	const rtl = isRtl(book.sourceLang);
+	const targetDir = isRtl(book.targetLang)
+		? ' dir="rtl"'
+		: rtl
+			? ' dir="ltr"'
+			: "";
 	const sectionsHtml = book.sections
 		.map((section, index) => {
 			const items = section.blocks.map((block) => {
 				const id = blockIds.get(block) ?? "";
+				// what a block keeps of the book: classes, language, direction
+				const cls = (block.cls ?? [])
+					.filter((c) => !c.startsWith("spread-"))
+					.map((c) => ` ${c}`)
+					.join("");
+				const langDir = `${block.lang ? ` lang="${escapeAttr(block.lang)}"` : ""}${block.dir ? ` dir="${block.dir}"` : ""}`;
 				if (block.kind === "image") {
-					return `<figure class="img" id="${id}"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy"></figure>`;
+					const size =
+						block.width && block.height
+							? ` width="${block.width}" height="${block.height}"`
+							: "";
+					const kind = `${block.svg ? " svg" : ""}${block.page ? " fxp" : ""}`;
+					const caption = block.captionHtml
+						? `<figcaption class="solo">${block.captionHtml}</figcaption>`
+						: "";
+					return `<figure class="img${kind}" id="${id}"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}"${size} loading="lazy">${caption}</figure>`;
 				}
+				if (block.kind === "rule") {
+					return `<hr class="brk" id="${id}">`;
+				}
+				if (block.kind === "table") {
+					return `<div class="solo tbl${block.footnote ? " fn" : ""}${cls}" id="${id}"${langDir}>${bodies.get(block) ?? ""}</div>`;
+				}
+				const listed = (html: string) => listHtml(block, html);
+				const listCls = block.list
+					? ` li ld${Math.min(4, block.list.depth)}`
+					: "";
 				if (block.kind === "text") {
 					if (block.footnote) {
-						return `<aside class="fn solo" id="${id}">${bodies.get(block) ?? ""}${backLink(id)}</aside>`;
+						return `<aside class="fn solo${cls}" id="${id}"${langDir}>${listed(bodies.get(block) ?? "")}${backLink(id)}</aside>`;
 					}
-					return `<${block.tag} class="solo" id="${id}">${bodies.get(block) ?? ""}</${block.tag}>`;
+					return `<${block.tag} class="solo${cls}${listCls}" id="${id}"${langDir}>${listed(bodies.get(block) ?? "")}</${block.tag}>`;
 				}
 				pairIndex += 1;
 				const heading = block.footnote
@@ -976,9 +2132,9 @@ function renderHtml(book: {
 						? ` heading ${block.tag}`
 						: "";
 				const target = block.target
-					? `<div class="tgt${mixed && block.machine ? " mt" : ""}" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
+					? `<div class="tgt${mixed && block.machine ? " mt" : ""}" lang="${escapeAttr(book.targetLang)}"${targetDir}>${listed(block.target)}</div>`
 					: `<div class="tgt none"></div>`;
-				return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${bodies.get(block) ?? ""}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
+				return `<div class="pair${heading}${cls}${listCls}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(block.lang ?? book.sourceLang)}"${block.dir ? ` dir="${block.dir}"` : ""}>${listed(bodies.get(block) ?? "")}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
 			});
 			return `<section class="chapter" id="c${index + 1}" data-title="${escapeAttr(section.title || `Part ${index + 1}`)}">\n${inBlocks(items)}\n</section>`;
 		})
@@ -994,7 +2150,7 @@ function renderHtml(book: {
 		.map(languageName)
 		.join(" → ");
 	return `<!DOCTYPE html>
-<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}" data-target-code="${escapeAttr(book.targetLang)}"${book.plain ? " data-plain" : ""}>
+<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}" data-target-code="${escapeAttr(book.targetLang)}"${book.plain ? " data-plain" : ""}${rtl ? ' dir="rtl"' : ""}${book.fixed ? ` data-fxl${book.pagesRtl ? " data-fxl-rtl" : ""}` : ""} data-ps>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1005,7 +2161,7 @@ function renderHtml(book: {
 </head>
 <body class="layout-side">
 <div id="progress"><div></div></div>
-<header class="bar">
+<header class="bar" dir="ltr">
 <button id="toc-toggle" title="Contents (T)" aria-label="Contents">☰</button>
 <div class="bar-title">${escapeHtml(book.title)}</div>
 <input id="search" type="search" placeholder="Search" aria-label="Search both languages">
@@ -1017,7 +2173,7 @@ function renderHtml(book: {
 <button id="define" title="Definitions: off (D)" aria-label="Definitions" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.87 15.07l-2.54-2.51.03-.03c1.74-1.94 2.98-4.17 3.71-6.53H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg></button><button id="lookup-settings" title="Definitions and translations: settings" aria-label="Definitions and translations: settings">⚙</button>
 <button id="text-settings" title="Text: size, font, spacing, theme" aria-label="Text settings" aria-expanded="false">Aa</button>
 </header>
-<nav id="toc" aria-label="Contents"><div class="toc-head">Contents</div><ol>${tocHtml}</ol></nav>
+<nav id="toc" aria-label="Contents"${rtl ? ' dir="rtl"' : ""}><div class="toc-head">Contents</div><ol>${tocHtml}</ol></nav>
 <main>
 <div class="titlepage">
 ${book.banner ? `<a class="banner" href="${escapeAttr(book.banner.href)}">${escapeHtml(book.banner.text)}</a>` : ""}

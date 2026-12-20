@@ -29,7 +29,7 @@ import {
 	alignBooks,
 	bilingualEpubFromAlignment,
 } from "@bitextual/core/pipeline.ts";
-import { createReaderHtml } from "@bitextual/core/reader.ts";
+import { createReaderHtml, type ResizeImage } from "@bitextual/core/reader.ts";
 import {
 	type BatchResult,
 	createLlmTranslator,
@@ -387,7 +387,7 @@ async function finish(
 	title: string,
 	summary: string[],
 ) {
-	const reader = await createReaderHtml(epub);
+	const reader = await createReaderHtml(epub, { resizeImage });
 	const described = await describeEpub(epub);
 	const info: BookInfo = {
 		...described,
@@ -586,7 +586,7 @@ async function convert(message: Extract<ToWorker, { type: "convert" }>) {
 			: await withParagraphBreaks(book, message.paragraphBreaks);
 	// (a plain book is read as it is)
 	if (message.output === "reader") {
-		const reader = await createReaderHtml(styled);
+		const reader = await createReaderHtml(styled, { resizeImage });
 		const file = new TextEncoder().encode(reader);
 		post(
 			{
@@ -697,3 +697,42 @@ function friendlyError(error: unknown): string {
 	}
 	return text;
 }
+
+/**
+ * Large pictures made smaller for the web reader, in the worker: drawn at
+ * most maxSide pixels on the long side and saved as JPEG (or, for pictures
+ * that may be transparent, WebP where the browser can write it, else PNG).
+ * Undefined where the browser can't (no OffscreenCanvas): kept as they are.
+ */
+const resizeImage: ResizeImage = async (bytes, type, maxSide) => {
+	if (
+		typeof OffscreenCanvas === "undefined" ||
+		typeof createImageBitmap === "undefined"
+	) {
+		return undefined;
+	}
+	const bitmap = await createImageBitmap(
+		new Blob([bytes as Uint8Array<ArrayBuffer>], { type }),
+	);
+	try {
+		const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+		const width = Math.max(1, Math.round(bitmap.width * scale));
+		const height = Math.max(1, Math.round(bitmap.height * scale));
+		const canvas = new OffscreenCanvas(width, height);
+		const context = canvas.getContext("2d");
+		if (!context) {
+			return undefined;
+		}
+		context.imageSmoothingQuality = "high";
+		context.drawImage(bitmap, 0, 0, width, height);
+		const opaque = type === "image/jpeg";
+		const blob = await canvas.convertToBlob(
+			opaque
+				? { type: "image/jpeg", quality: 0.85 }
+				: { type: "image/webp", quality: 0.85 },
+		);
+		return { bytes: new Uint8Array(await blob.arrayBuffer()), type: blob.type };
+	} finally {
+		bitmap.close();
+	}
+};

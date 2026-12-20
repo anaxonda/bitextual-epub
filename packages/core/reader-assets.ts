@@ -75,7 +75,44 @@ aside.fn{display:block;max-width:48em}
 @media (max-width:600px){#fnpop{position:fixed;left:8px!important;right:8px;bottom:8px;top:auto!important;width:auto;max-width:none;max-height:45vh;overflow:auto}}
 @media print{#fnpop,a.fnback{display:none}}
 .img{text-align:center;margin:1.2em 0}
-.img img{max-width:100%;max-height:70vh;height:auto;border-radius:4px}
+.img img{width:auto;height:auto;max-width:100%;max-height:70vh;border-radius:4px;vertical-align:top}
+.img.svg img{background:#fff;padding:6px}
+.img figcaption{font-size:.85em;line-height:1.45;color:var(--muted);margin:.6em auto 0;max-width:36em;text-align:center}
+.pair.cap{font-size:.85em;text-align:center}.pair.cap .src{color:var(--muted)}
+img.ii{width:auto;height:1em;max-width:100%;vertical-align:-.12em}
+img.ii.dc{float:left;height:3.2em;margin:.12em .3em 0 0;vertical-align:top}
+[dir=rtl] img.ii.dc{float:right;margin:.12em 0 0 .3em}
+.tbl{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:.8em auto}
+.tbl table{border-collapse:collapse;margin:0 auto;font-size:.88em;line-height:1.45}
+.tbl th,.tbl td{border:1px solid var(--line);padding:.3em .6em;vertical-align:top;text-align:start}
+.tbl th{background:var(--panel);font-weight:600}
+.tbl caption{color:var(--muted);font-size:.92em;padding:.3em}
+.tbl .center{text-align:center}.tbl .right{text-align:right}
+.ctgt{font-style:italic;color:var(--muted);margin-top:.15em}
+.lst{margin:0;padding:0 0 0 1.6em;list-style-position:outside}[dir=rtl] .lst,.lst[dir=rtl]{padding:0 1.6em 0 0}
+ul.lst{list-style-type:disc}.ld2 ul.lst{list-style-type:circle}.ld3 ul.lst,.ld4 ul.lst{list-style-type:square}
+.ld2 .lst{margin-inline-start:1.6em}.ld3 .lst{margin-inline-start:3.2em}.ld4 .lst{margin-inline-start:4.8em}
+.pair.li,.solo.li{padding-top:1px;padding-bottom:1px}.li .src,.li .tgt{margin-bottom:.25em}.solo.li{margin-top:.15em;margin-bottom:.15em}
+.pair.vl{padding-top:0;padding-bottom:0}.vl .src,.vl .tgt{margin-bottom:.1em}.solo.vl{margin-top:0;margin-bottom:.1em}
+.pair.vs,.solo.vs{margin-top:.9em}
+.vi1{--vi:1em}.vi2{--vi:2em}.vi3{--vi:3em}.vi4{--vi:4em}.vi5{--vi:5em}.vi6{--vi:6em}.vi7{--vi:7em}.vi8{--vi:8em}
+span[class^=vi],span[class*=" vi"]{margin-inline-start:var(--vi)}
+.solo.vl[class*=" vi"],.pair.vl[class*=" vi"]>.src,.pair.vl[class*=" vi"]>.tgt{padding-inline-start:var(--vi)}
+.lnum{float:right;font:.68em system-ui,sans-serif;color:var(--muted);margin-inline-start:1em;margin-top:.35em;-webkit-user-select:none;user-select:none}[dir=rtl] .lnum{float:left}
+hr.brk{border:0;border-top:1px solid var(--line);width:25%;max-width:12em;margin:1.6em auto}
+.orn{text-align:center;letter-spacing:.3em}
+html[data-ps] .ps-i{font-style:italic}html[data-ps] .ps-b{font-weight:600}html[data-ps] .ps-sc{font-variant:small-caps;letter-spacing:.02em}html[data-ps] .ps-uc{text-transform:uppercase}
+html[data-ps] .ps-center{text-align:center}html[data-ps] .ps-right{text-align:right}[dir=rtl][data-ps] .ps-right{text-align:left}
+html[data-ps] .ps-ti{text-indent:1.5em}html[data-ps] .ps-sm{font-size:.88em}html[data-ps] .ps-lg{font-size:1.15em}
+html[data-ps] .ps-ml1{padding-inline-start:1.5em}html[data-ps] .ps-ml2{padding-inline-start:3em}html[data-ps] .ps-ml3{padding-inline-start:4.5em}html[data-ps] .ps-ml4{padding-inline-start:6em}
+html[data-ps] .solo.ps-bq,html[data-ps] .ps-bq>.src,html[data-ps] .ps-bq>.tgt{padding-inline-start:1.5em}
+html[data-ps] .ps-dc>.src::first-letter,html[data-ps] .solo.ps-dc::first-letter{float:left;font-size:3.1em;line-height:.85;margin:.06em .08em 0 0}
+html[data-ps] span.ps-dcs{float:left;font-size:3.1em;line-height:.85;margin:.06em .08em 0 0}
+html[data-fxl] .seg,html[data-fxl] #breaks,html[data-fxl] #define,html[data-fxl] #lookup-settings{display:none}
+html[data-fxl] .img.fxp{margin:0 auto 1em}html[data-fxl] .img.fxp img{max-height:calc(100vh - 80px);border-radius:0}
+html[data-fxl] .blk{display:flex;justify-content:center;align-items:flex-start;flex-wrap:wrap}
+html[data-fxl] .fxp{flex:0 1 auto;min-width:0}html[data-fxl-rtl] .chapter{direction:rtl}
+@media (orientation:portrait){html[data-fxl] .blk{display:block}}
 mark{background:var(--mark);color:inherit;border-radius:2px}
 mark.cur{outline:2px solid var(--accent)}
 body.layout-alt .pair,body.layout-reveal .pair{grid-template-columns:1fr;gap:0;max-width:var(--measure);margin-left:auto;margin-right:auto}
@@ -118,13 +155,16 @@ footer a{color:var(--muted)}
  body.paged .chapter.pgnow{padding-top:0}
  body.paged .chapter.pgnow:not(.measuring){height:var(--pageh);overflow:hidden}
  body.paged main{position:relative}#pgmeasure{position:absolute;left:0;right:0;top:0;visibility:hidden;pointer-events:none;padding-left:inherit;padding-right:inherit}
- body.paged .pgnow:not(.measuring)>:not(.pg):not(.blk),body.paged .pgnow:not(.measuring) .blk>:not(.pg){display:none!important}
+ body.paged .chapter.pgnow:not(.measuring)>:not(.pg):not(.blk),body.paged .pgnow:not(.measuring) .blk>:not(.pg){display:none!important}
  body.paged .pgnow:not(.measuring) .pg0{margin-top:0!important}
  body.paged .pgnow:not(.measuring) .pg0.pgtop,body.paged .pgnow:not(.measuring) .pgtop{margin-top:calc(-1*var(--off))!important}
  body.paged .pgnow:not(.measuring) .pgbot{max-height:var(--cut);overflow:hidden}
  body.paged .pgnow:not(.measuring) .pghide{display:none!important}
  body.paged .titlepage.pgnow{height:var(--pageh);margin:0;border:0;padding:0;display:flex;flex-direction:column;justify-content:center}
  body.paged .img img{max-height:calc(var(--pageh) - 3em)}
+ body.paged .img.fxp{margin:0}body.paged .img.fxp img{max-height:calc(var(--pageh) - 4px)}
+ html[data-fxl] body.paged .chapter.pgnow{display:flex;justify-content:center;align-items:flex-start}
+ @media (orientation:portrait){html[data-fxl] body.paged .chapter.pgnow{display:block}}
  body.paged.layout-facing .chapter.pgnow{display:flex;flex-direction:column;flex-wrap:nowrap;align-content:flex-start}
  body.paged.layout-facing .chapter.pgnow:not(.measuring){flex-wrap:wrap}
  body.paged.layout-facing .pgnow .pair{display:contents}
@@ -147,6 +187,10 @@ ${LOOKUP_CSS}`;
 const READER_SCRIPT = `(function(){
 var d=document,b=d.body,root=d.documentElement;
 d.querySelectorAll(".blk[data-h]").forEach(function(x){x.style.containIntrinsicSize="auto "+x.getAttribute("data-h")+"em"});
+// pictures kept in the text (drop caps, symbols) are sized to the text
+d.querySelectorAll("img[data-em]").forEach(function(x){x.style.height=x.getAttribute("data-em")+"em"});
+// right-to-left books and comics turn the other way
+var rtlTurn=root.getAttribute("dir")==="rtl"||root.hasAttribute("data-fxl-rtl")?-1:1;
 var bookId=root.getAttribute("data-book-id"),key=bookId?"bt:lib:"+bookId:"bt:"+location.pathname.split("/").pop()+":"+d.title;
 var pairs=null,store={get:function(k){try{return localStorage.getItem(key+":"+k)}catch(e){return null}},set:function(k,v){try{localStorage.setItem(key+":"+k,v)}catch(e){}}};
 // The paragraph just under the toolbar, found by asking what's on screen there
@@ -187,15 +231,19 @@ if(tbtn){tbtn.textContent="Aa";tbtn.title="Text: size, font, spacing, theme";tbt
  function row(label,k,vals){return '<div class="row"><span>'+label+'</span><div class="opts">'+vals.map(function(v){return '<button data-k="'+k+'" data-v="'+v+'">'+NAMES[v]+'</button>'}).join("")+'</div></div>'}
  panel.innerHTML='<div class="row"><span>Size</span><div class="opts"><button data-fs="-1" aria-label="Smaller text">A−</button><button class="size" disabled></button><button data-fs="1" aria-label="Larger text">A+</button></div></div>'+
   '<div class="row"><span>Reading</span><div class="opts"><button data-pg="0" title="Scroll through the book (G)">Scroll</button><button data-pg="1" title="A page at a time: tap or click the sides, arrow keys, swipe (G)">Pages</button></div></div>'+
-  row("Font","font",["serif","classic","sans"])+row("Spacing","lh",["tight","normal","loose"])+row("Width","width",["narrow","normal","wide"])+row("Theme","theme",TEXT.theme);
+  row("Font","font",["serif","classic","sans"])+row("Spacing","lh",["tight","normal","loose"])+row("Width","width",["narrow","normal","wide"])+row("Theme","theme",TEXT.theme)+
+  (d.querySelector("main [class*=ps-]")?'<div class="row"><span>Publisher styles</span><div class="opts"><button data-psv="1" title="The book’s own formatting: centred lines, small capitals, indents">On</button><button data-psv="0" title="The reader’s formatting only">Off</button></div></div>':"");
  b.appendChild(panel);
  panel.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;e.stopPropagation();
-  if(x.dataset.pg){if((x.dataset.pg==="1")!==pgOn)pgToggle()}else if(x.dataset.fs){setFs(ts.fs+Number(x.dataset.fs))}else if(x.dataset.k){var k=x.dataset.k,v=x.dataset.v;keepPlace(function(){ts[k]=v;applyText()})}});
+  if(x.dataset.pg){if((x.dataset.pg==="1")!==pgOn)pgToggle()}else if(x.dataset.psv){keepPlace(function(){setPs(x.dataset.psv==="1")})}else if(x.dataset.fs){setFs(ts.fs+Number(x.dataset.fs))}else if(x.dataset.k){var k=x.dataset.k,v=x.dataset.v;keepPlace(function(){ts[k]=v;applyText()})}});
  function showPanel(on){if(on){var bar=d.querySelector(".bar");panel.style.top=Math.round((bar?bar.getBoundingClientRect().bottom:50)+6)+"px"}panel.hidden=!on;tbtn.setAttribute("aria-expanded",on?"true":"false")}
  tbtn.onclick=function(e){e.stopPropagation();showPanel(panel.hidden)};
  d.addEventListener("click",function(e){if(!panel.hidden&&!e.target.closest("#textset,#text-settings"))showPanel(false)});
  d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!panel.hidden){showPanel(false)}})}
 applyText();
+// Publisher styles: the book's own formatting, on or off (html[data-ps])
+function setPs(on){if(on)root.setAttribute("data-ps","");else root.removeAttribute("data-ps");store.set("ps",on?"1":"0");if(panel)panel.querySelectorAll("button[data-psv]").forEach(function(x){x.classList.toggle("on",(x.dataset.psv==="1")===on)})}
+setPs(store.get("ps")!=="0");
 var breakModes=["lines","slash","none"],breakNames={lines:"new lines",slash:"shown as /",none:"hidden"},breaks=store.get("breaks");if(breakModes.indexOf(breaks)<0)breaks="lines";
 function setBreaks(m){breakModes.forEach(function(x){b.classList.toggle("breaks-"+x,x===m)});breaks=m;var e=d.getElementById("breaks");e.className=m;e.textContent=m==="slash"?"¶/":"¶";e.title="Paragraph breaks in translations: "+breakNames[m]+" (P)";store.set("breaks",m)}
 setBreaks(breaks);
@@ -218,7 +266,7 @@ function reveal(t,opts){if(pgOn)pgGoto(t);else settle(t,opts)}
 function flash(t){t.classList.remove("flash");void t.offsetWidth;t.classList.add("flash")}
 d.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(!a||a.classList.contains("fnref")||e.defaultPrevented)return;
  var id=a.getAttribute("href").slice(1);try{id=decodeURIComponent(id)}catch(x){}var t=d.getElementById(id);if(!t)return;e.preventDefault();reveal(t);flash(t)});
-var hashTarget=location.hash&&d.getElementById(location.hash.slice(1)),pgWant=store.get("paged")==="1";
+var hashTarget=location.hash&&d.getElementById(location.hash.slice(1)),pgWant=store.get("paged")==="1"||(root.hasAttribute("data-fxl")&&store.get("paged")!=="0");
 if(hashTarget&&!pgWant)setTimeout(function(){settle(hashTarget)},0);
 d.getElementById("prev-ch").onclick=function(){go(currentChapter()-1)};d.getElementById("next-ch").onclick=function(){go(currentChapter()+1)};
 var bar=d.querySelector("#progress div"),ticking=false,posTimer=null;pairs=[].slice.call(d.querySelectorAll(".pair"));
@@ -243,7 +291,8 @@ input.addEventListener("input",function(){clearTimeout(timer);timer=setTimeout(f
 input.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();step(e.shiftKey?-1:1)}if(e.key==="Escape"){input.value="";clearMarks();input.blur()}});
 d.addEventListener("keydown",function(e){if(e.target===input||e.ctrlKey||e.metaKey||e.altKey)return;
  var onBtn=e.target.closest&&e.target.closest("button,a,select");
- if(pgOn&&(e.key==="ArrowRight"||e.key==="PageDown"||(e.key===" "&&!e.shiftKey&&!onBtn))){e.preventDefault();pgTurn(1)}else if(pgOn&&(e.key==="ArrowLeft"||e.key==="PageUp"||(e.key===" "&&e.shiftKey&&!onBtn))){e.preventDefault();pgTurn(-1)}
+ if(pgOn&&(e.key==="ArrowRight"||e.key==="ArrowLeft")){e.preventDefault();pgTurn((e.key==="ArrowRight"?1:-1)*rtlTurn)}
+ else if(pgOn&&(e.key==="PageDown"||(e.key===" "&&!e.shiftKey&&!onBtn))){e.preventDefault();pgTurn(1)}else if(pgOn&&(e.key==="PageUp"||(e.key===" "&&e.shiftKey&&!onBtn))){e.preventDefault();pgTurn(-1)}
  else if(pgOn&&(e.key==="Home"||e.key==="End")){e.preventDefault();pgEdge(e.key==="End")}
  else if(e.key==="ArrowRight"){go(currentChapter()+1)}else if(e.key==="ArrowLeft"){go(currentChapter()-1)}
  else if(e.key==="g"||e.key==="G"){pgToggle()}
@@ -257,7 +306,7 @@ d.addEventListener("keydown",function(e){if(e.target===input||e.ctrlKey||e.metaK
 // The place is always a paragraph (pgAnchor); the pages around it are worked
 // out again when the text, layout or window changes.
 var pgSecs=[],pgItems=[],pgStarts=[],pgTotal=0,pgFront=0,pgCache={},pgSig="",pgSec=0,pgPage=0,pgAnchor=null,pgAnchorY=0,pgH=0,pgCur=null,pgShown=[],pgClipped=[],pgStat=null,pgTimer=null,pgRz=null,pgImgTimer=null;
-function pgSetup(){if(pgSecs.length)return;var tp=d.querySelector("main>.titlepage");if(tp){pgSecs.push(tp);pgFront=1}chapters.forEach(function(c){pgSecs.push(c)});
+function pgSetup(){if(pgSecs.length)return;var tp=d.querySelector("main>.titlepage");if(tp&&!root.hasAttribute("data-fxl")){pgSecs.push(tp);pgFront=1}chapters.forEach(function(c){pgSecs.push(c)});
  pgSecs.forEach(function(sec,i){var it=[];if(sec.classList.contains("chapter")){[].forEach.call(sec.children,function(x){if(x.classList.contains("blk"))it.push.apply(it,x.children);else it.push(x)})}else it.push(sec);pgItems[i]=it;pgStarts[i]=pgTotal;pgTotal+=it.length})}
 function pgFacing(){return b.classList.contains("layout-facing")}
 // Long chapters are cut in stretches of SEG paragraphs, each paged on its own
@@ -268,7 +317,7 @@ function pgSeg(i,g){var st=pgCache[i]||(pgCache[i]=[]);return st[g]||(st[g]={pag
 function pgDone(i){for(var g=0;g<pgNseg(i);g++)if(!pgSeg(i,g).done)return false;return true}
 function pgDirty(el){if(!pgOn)return;var at=pgLocate(el);if(at)delete pgCache[at.i]}
 function pgHeading(x){return x.classList.contains("heading")||/^H[1-6]$/.test(x.tagName)}
-function pgSplits(x){return !pgHeading(x)&&!x.classList.contains("img")&&!x.querySelector("img")}
+function pgSplits(x){return !pgHeading(x)&&!x.classList.contains("img")&&!x.querySelector("img:not(.ii)")}
 // A paragraph's lines, as its distances from its top; and the lowest place
 // above lim, below off, that cuts through no line (-1 if there is none).
 function pgCut(el,lim,off){var top=el.getBoundingClientRect().top,w=d.createTreeWalker(el,NodeFilter.SHOW_TEXT),t,r=d.createRange(),lines=[],cut=lim,moved=true;
@@ -360,7 +409,7 @@ function pgAt(){var pg=pgSeg(pgSec,pgG).pages[pgPage];pgAnchor=pg&&pgItems[pgSec
 function pgEdge(end){pgG=end?pgNseg(pgSec)-1:0;pgPage=end?pgFinish(pgSec,pgG).pages.length-1:0;pgCount(pgSec,pgG,1);pgAt()}
 function pgFrame(){var m=d.querySelector("main");if(scrollY)scrollTo(0,0);var top=m.getBoundingClientRect().top,mh=Math.max(160,Math.floor(innerHeight-top-pgStat.offsetHeight));
  root.style.setProperty("--mainh",mh+"px");pgH=Math.max(100,mh-(parseFloat(getComputedStyle(m).paddingTop)||0)-8);root.style.setProperty("--pageh",pgH+"px");
- return [b.className.replace(/\b(toc-open|define-on)\b/g,""),ts.fs,ts.font,ts.lh,ts.width,m.clientWidth,pgH].join()}
+ return [b.className.replace(/\b(toc-open|define-on)\b/g,""),ts.fs,ts.font,ts.lh,ts.width,m.clientWidth,pgH,root.hasAttribute("data-ps")].join()}
 function pgRelayout(){if(!pgOn)return;var sig=pgFrame();if(sig!==pgSig){pgSig=sig;pgCache={}}pgGoto(pgAnchor,pgAnchorY)}
 function pgSync(){if(panel)panel.querySelectorAll("button[data-pg]").forEach(function(x){x.classList.toggle("on",(x.dataset.pg==="1")===pgOn)})}
 function pgEnter(el,y){pgSetup();if(!pgSecs.length)return;if(!pgStat){pgStat=d.createElement("div");pgStat.id="pgstat";pgStat.innerHTML='<button data-turn="-1" aria-label="Previous page" title="Previous page (←)">‹</button><span aria-live="polite"></span><button data-turn="1" aria-label="Next page" title="Next page (→)">›</button>';b.appendChild(pgStat);
@@ -373,14 +422,14 @@ function pgToggle(){if(pgOn){pgLeave();return}var tp=d.querySelector("main>.titl
 // Turning: the outer thirds of the page, or, while words open definitions or
 // paragraphs reveal their translation on a tap, only a narrow strip at each edge.
 var pgNoTurn=false;
-function pgZone(e){var w=innerWidth,x=e.clientX,z=b.classList.contains("define-on")||b.classList.contains("layout-reveal")?Math.max(44,w*0.12):w/3;return x<z?-1:x>w-z?1:0}
+function pgZone(e){var w=innerWidth,x=e.clientX,z=b.classList.contains("define-on")||b.classList.contains("layout-reveal")?Math.max(44,w*0.12):w/3;return (x<z?-1:x>w-z?1:0)*rtlTurn}
 d.addEventListener("pointerdown",function(e){pgNoTurn=Boolean(d.getElementById("fnpop")||d.getElementById("lk")||d.getElementById("lkset")||(panel&&!panel.hidden)||b.classList.contains("toc-open"))},true);
 d.addEventListener("click",function(e){if(!pgOn||pgNoTurn||e.defaultPrevented||e.button)return;var t=e.target;if(!t.closest||!(t===b||t.closest("main"))||t.closest("a,button,input,select,label,video,audio"))return;
  var s=getSelection();if(s&&!s.isCollapsed&&String(s).trim())return;var z=pgZone(e);if(!z)return;e.stopImmediatePropagation();pgTurn(z)});
 var tx=null;
 d.addEventListener("touchstart",function(e){tx=pgOn&&e.touches.length===1&&!(e.target.closest&&e.target.closest(".bar,#toc,#fnpop,#lk,#lkset,#textset"))?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
 d.addEventListener("touchend",function(e){if(!tx||!pgOn)return;var c=e.changedTouches[0],dx=c.clientX-tx.x,dy=c.clientY-tx.y,dt=Date.now()-tx.t;tx=null;var s=getSelection();if(s&&!s.isCollapsed)return;
- if(Math.abs(dx)>50&&Math.abs(dx)>1.5*Math.abs(dy)&&dt<900){pgTurn(dx<0?1:-1);if(e.cancelable)e.preventDefault()}});
+ if(Math.abs(dx)>50&&Math.abs(dx)>1.5*Math.abs(dy)&&dt<900){pgTurn((dx<0?1:-1)*rtlTurn);if(e.cancelable)e.preventDefault()}});
 // a wheel or trackpad turns one page a gesture
 var wheelAcc=0,wheelIdle=null,wheelLock=false;
 d.addEventListener("wheel",function(e){if(!pgOn||(e.target.closest&&e.target.closest("#toc,#fnpop,#lk,#lkset,#textset")))return;clearTimeout(wheelIdle);wheelIdle=setTimeout(function(){wheelLock=false;wheelAcc=0},220);if(wheelLock)return;
