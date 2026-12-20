@@ -116,10 +116,13 @@ as a contents page, work.
 
 **Filling the gaps with machine translation.** The published translation
 rarely has the original's own footnotes (an edition's notes are its editor's),
-and some passages find no match. `--fill-gaps notes` has a model translate the
-book's own notes; `--fill-gaps all` also every other paragraph left without a
-translation. They are marked as machine translation, in the EPUB and in the web
-reader. The model's settings are those of [machine translation](#machine-translation)
+and some passages find no match. `--fill-gaps notes` (recommended) has a model
+translate the book's own notes. `--fill-gaps all` also translates every other
+paragraph left without a translation, which is mostly noise: contents pages,
+title-page lines, publisher's matter. On Candide it added 60 paragraphs, about
+two thirds of them noise, the rest an editor's preface the English edition
+lacks. Use it only for material like that. Translations are marked as machine
+translation, in the EPUB and in the web reader. The model's settings are those of [machine translation](#machine-translation)
 (`--provider`, `--model`, `--env-file`, ...):
 
 ```sh
