@@ -151,3 +151,49 @@ test("links inside the book point at the reader's own anchors", async () => {
 	assert.match(html, /Piège Perdu</);
 	assert.doesNotMatch(html, /[\uE000\uE001]/);
 });
+
+test("the book's own notes: styled apart, markers open them", async () => {
+	const { default: JSZip } = await import("jszip");
+	const zip = new JSZip();
+	zip.file("mimetype", "application/epub+zip");
+	zip.file(
+		"META-INF/container.xml",
+		`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+	);
+	zip.file(
+		"book.opf",
+		`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Notes</dc:title><dc:language>fr</dc:language></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+	);
+	zip.file(
+		"a.xhtml",
+		`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>x</title></head><body>
+<p>Le précepteur Pangloss [1] était l'oracle de la maison.</p>
+<p class="footnote">[1] Note de l'éditeur.</p>
+<p>Voir la note<a epub:type="noteref" href="#n2">2</a> et la page<a href="#n2">voir page 3</a>.</p>
+<aside epub:type="footnote" id="n2"><p>2. Une note liée.</p></aside>
+<p>Prix [3] sans note.</p>
+</body></html>`,
+	);
+	const html = await createReaderHtml(
+		await zip.generateAsync({ type: "uint8array" }),
+	);
+	const noteId = (start: string) =>
+		html.match(
+			new RegExp(`<aside class="fn solo" id="([a-z]\\d+)">${start}`),
+		)?.[1] ?? "none";
+	assert.match(
+		html,
+		new RegExp(
+			`Pangloss <a class="fnref" id="r\\d+" href="#${noteId("\\[1\\]")}">\\[1\\]</a>`,
+		),
+	);
+	assert.match(
+		html,
+		new RegExp(`<a class="fnref" id="r\\d+" href="#${noteId("2\\.")}">2</a>`),
+	);
+	// a sentence pointing at a note stays an ordinary link
+	assert.match(html, /<a class="inlink" href="#[a-z]\d+">voir page 3<\/a>/);
+	// a marker with no note after it stays text
+	assert.match(html, /Prix \[3\] sans note/);
+	assert.equal((html.match(/class="fnback"/g) ?? []).length, 2);
+});

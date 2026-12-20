@@ -22,7 +22,7 @@ type Block = (
 	  }
 	| { kind: "text"; html: string; tag: string }
 	| { kind: "image"; src: string; alt: string }
-) & { anchors?: string[] };
+) & { anchors?: string[]; footnote?: boolean };
 
 /** Links inside the book: each kept link's target, by its marker number. */
 type LinkContext = { base: string; keys: string[] };
@@ -191,12 +191,13 @@ async function createReaderHtml(
 		for (const entry of entriesHere.filter((e) => !e.fragment)) {
 			startSection(entry);
 		}
-		const visit = (node: Node) => {
+		const visit = (node: Node, inNote = false) => {
 			if (node.nodeType !== 1) {
 				return;
 			}
 			const element = node as Element;
 			const tag = element.tagName.toLowerCase();
+			const footnote = inNote || isFootnote(element);
 			const id = element.getAttribute("id");
 			const entry = id ? byFragment.get(id) : undefined;
 			if (entry) {
@@ -234,6 +235,7 @@ async function createReaderHtml(
 					target: note?.html ?? "",
 					machine: note?.machine ?? false,
 					tag: /^h[1-6]$/.test(tag) ? tag : "p",
+					footnote,
 				});
 				return;
 			}
@@ -246,12 +248,13 @@ async function createReaderHtml(
 						kind: "text",
 						html,
 						tag: /^h[1-6]$/.test(tag) ? tag : "p",
+						footnote,
 					});
 				}
 				return;
 			}
 			for (let child = element.firstChild; child; child = child.nextSibling) {
-				visit(child);
+				visit(child, footnote);
 			}
 		};
 		const pushImages = (element: Element, base: string) => {
@@ -304,6 +307,25 @@ function splitAtHeadings(blocks: Block[]): Section[] {
 	}
 	return sections;
 }
+
+const NOTE_TYPES = /\b(foot|end|rear)notes?\b|\bdoc-(foot|end)notes?\b/i;
+
+/** The book's own note: by class, epub:type or role. */
+function isFootnote(element: Element): boolean {
+	const kinds = [
+		element.getAttribute("class") ?? "",
+		element.getAttribute("epub:type") ?? "",
+		element.getAttribute("role") ?? "",
+	].join(" ");
+	return NOTE_TYPES.test(kinds) && !/bitextual/.test(kinds);
+}
+
+/**
+ * A marker a note starts with, written as plain text in the running text
+ * too: [1], [a], (3) or asterisks. Bare numbers are left alone: they are
+ * too common to find reliably.
+ */
+const NOTE_MARKER = /^\s*(\[[^\]\s]{1,4}\]|\(\d{1,3}\)|\*{1,3})(?=\s)/;
 
 function noteRef(element: Element): Element | undefined {
 	for (const a of Array.from(element.getElementsByTagName("a"))) {
@@ -544,6 +566,65 @@ function renderHtml(book: {
 			}
 		}
 	}
+	// Plain-text markers ("[1]" in the running text, a note starting "[1]"
+	// soon after) become links to the note.
+	const plainRefs = new Map<Block, Map<string, string>>();
+	for (const section of book.sections) {
+		section.blocks.forEach((block, index) => {
+			if (!block.footnote || block.kind === "image") {
+				return;
+			}
+			const marker = plain(
+				block.kind === "pair" ? block.source : block.html,
+			).match(NOTE_MARKER)?.[1];
+			if (!marker) {
+				return;
+			}
+			for (let back = index - 1; back >= 0 && back >= index - 30; back--) {
+				const before = section.blocks[back];
+				if (!before || before.footnote || before.kind === "image") {
+					continue;
+				}
+				const html = before.kind === "pair" ? before.source : before.html;
+				if (html.includes(escapeHtml(marker))) {
+					const refs = plainRefs.get(before) ?? new Map<string, string>();
+					if (!refs.has(marker)) {
+						refs.set(marker, blockIds.get(block) ?? "");
+						plainRefs.set(before, refs);
+					}
+					return;
+				}
+			}
+		});
+	}
+	const footnoteIds = new Set(
+		book.sections.flatMap((section) =>
+			section.blocks
+				.filter((block) => block.footnote)
+				.map((block) => blockIds.get(block) ?? ""),
+		),
+	);
+	// The first reference to each note, for its way back.
+	const backRefs = new Map<string, string>();
+	let refCounter = 0;
+	const refLink = (noteId: string, inner: string) => {
+		const refId = `r${++refCounter}`;
+		if (!backRefs.has(noteId)) {
+			backRefs.set(noteId, refId);
+		}
+		return `<a class="fnref" id="${refId}" href="#${noteId}">${inner}</a>`;
+	};
+	const withPlainRefs = (block: Block, html: string) => {
+		let out = html;
+		for (const [marker, noteId] of plainRefs.get(block) ?? []) {
+			const escaped = escapeHtml(marker);
+			const at = out.indexOf(escaped);
+			if (at >= 0) {
+				out = `${out.slice(0, at)}${refLink(noteId, escaped)}${out.slice(at + escaped.length)}`;
+			}
+		}
+		return out;
+	};
 	const links = book.links ?? [];
 	const markers = new RegExp(
 		`<a href="${LINK_START}(\\d+)${LINK_END}">(.*?)</a>`,
@@ -552,8 +633,31 @@ function renderHtml(book: {
 	const fixLinks = (html: string) =>
 		html.replace(markers, (_, n: string, inner: string) => {
 			const id = anchorIds.get(links[Number(n)] ?? "");
-			return id ? `<a class="inlink" href="#${id}">${inner}</a>` : inner;
+			if (!id) {
+				return inner;
+			}
+			// a marker, not a sentence such as "see page 172"
+			return footnoteIds.has(id) &&
+				/^[[(]?[\p{L}\p{N}*†‡]{1,4}[\])]?\.?$/u.test(plain(inner).trim())
+				? refLink(id, inner)
+				: `<a class="inlink" href="#${id}">${inner}</a>`;
 		});
+	// Bodies first, so every reference is known before its note is written.
+	const bodies = new Map<Block, string>();
+	for (const section of book.sections) {
+		for (const block of section.blocks) {
+			if (block.kind !== "image") {
+				const html = block.kind === "pair" ? block.source : block.html;
+				bodies.set(block, fixLinks(withPlainRefs(block, html)));
+			}
+		}
+	}
+	const backLink = (id: string) => {
+		const ref = backRefs.get(id);
+		return ref
+			? ` <a class="fnback" href="#${ref}" aria-label="Back to the text">↩</a>`
+			: "";
+	};
 	let pairIndex = 0;
 	const sectionsHtml = book.sections
 		.map((section, index) => {
@@ -564,14 +668,21 @@ function renderHtml(book: {
 						return `<figure class="img" id="${id}"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy"></figure>`;
 					}
 					if (block.kind === "text") {
-						return `<${block.tag} class="solo" id="${id}">${fixLinks(block.html)}</${block.tag}>`;
+						if (block.footnote) {
+							return `<aside class="fn solo" id="${id}">${bodies.get(block) ?? ""}${backLink(id)}</aside>`;
+						}
+						return `<${block.tag} class="solo" id="${id}">${bodies.get(block) ?? ""}</${block.tag}>`;
 					}
 					pairIndex += 1;
-					const heading = block.tag !== "p" ? ` heading ${block.tag}` : "";
+					const heading = block.footnote
+						? " fn"
+						: block.tag !== "p"
+							? ` heading ${block.tag}`
+							: "";
 					const target = block.target
 						? `<div class="tgt" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
 						: `<div class="tgt none"></div>`;
-					return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${fixLinks(block.source)}</div>${target}</div>`;
+					return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${bodies.get(block) ?? ""}${block.footnote ? backLink(`p${pairIndex}`) : ""}</div>${target}</div>`;
 				})
 				.join("\n");
 			return `<section class="chapter" id="c${index + 1}" data-title="${escapeAttr(section.title || `Part ${index + 1}`)}">\n${blocks}\n</section>`;
