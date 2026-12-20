@@ -390,6 +390,22 @@ test(
 		const frame = page.frameLocator("#reader-frame");
 		await frame.locator(".pair").first().waitFor();
 		assert.ok((await frame.locator(".pair").count()) > 1000);
+		// the reader's Download menu offers this book's formats and saves one
+		await frame.locator("#bt-dl-toggle").click();
+		assert.deepEqual(
+			await frame
+				.locator("#bt-dl-menu button")
+				.evaluateAll((buttons) =>
+					buttons.map((button) => button.getAttribute("data-format")),
+				),
+			// as its row in My books: the EPUB it came from is kept too
+			["footnote", "inline", "reader-html", "original"],
+		);
+		const [fromReader] = await Promise.all([
+			page.waitForEvent("download"),
+			frame.locator('#bt-dl-menu button[data-format="inline"]').click(),
+		]);
+		assert.match(fromReader.suggestedFilename(), /\.inline\.epub$/);
 		await frame
 			.locator(".pair")
 			.nth(1500)

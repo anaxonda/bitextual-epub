@@ -219,6 +219,7 @@ type ConvertOptions = {
 	resizeImage?: ResizeImage | false; // reader-html
 	bookId?: string; // reader-html, see readerHtml
 	back?: boolean; // reader-html, see readerHtml
+	download?: boolean | { formats: ReaderDownloadFormat[] }; // reader-html, see readerHtml
 };
 ```
 
@@ -246,6 +247,26 @@ translations a tap away, pictures, and a reading position kept in
   reader's toolbar that calls `parent.postMessage("close", "*")`, for a
   page that shows the reader in a frame and closes it on that message.
   Escape is left to the reader (it closes its own panels).
+- `download: true` or `download: { formats: [...] }`: a "Download ▾" menu
+  in the toolbar, after the back button (on narrow screens just "⤓ ▾").
+  The reader makes no files: choosing an item calls
+  `parent.postMessage({ type: "download", format }, "*")` and the page
+  makes it. The formats, in the menu's order:
+
+  | `format`        | item                          |
+  | --------------- | ----------------------------- |
+  | `"footnote"`    | EPUB with popup notes         |
+  | `"inline"`      | EPUB with translations inline |
+  | `"plain"`       | EPUB without translations     |
+  | `"reader-html"` | Web page (.html)              |
+  | `"pdf"`         | PDF                           |
+  | `"original"`    | Original file                 |
+
+  `true` lists them all; `{ formats }` only the ones the page can provide.
+  A plain (not bilingual) book never lists `"inline"` or `"plain"`. With
+  no item left there is no menu, and a reader opened on its own (not in a
+  frame, so no page to ask) removes it. Check `event.source` is your frame's
+  window before acting on the message.
 
 ### `readerCsp: { scripts: string[]; styles: string[] }`
 

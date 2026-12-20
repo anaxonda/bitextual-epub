@@ -119,6 +119,14 @@ async function routine(lib: typeof Bitextual) {
 	const readerWithBack = await lib.readerHtml(paired, {
 		bookId: 'a"b',
 		back: true,
+		download: true,
+	});
+	const formatsOf = (html: string) =>
+		[...html.matchAll(/<button role="menuitem" data-format="([^"]+)"/g)].map(
+			(found) => found[1],
+		);
+	const plainReaderSome = await lib.readerHtml(french, {
+		download: { formats: ["footnote", "inline", "pdf"] },
 	});
 
 	const id = await lib.library.put({
@@ -198,6 +206,14 @@ async function routine(lib: typeof Bitextual) {
 					) ?? []
 				).length,
 				plainHasBack: reader.includes('id="bt-back"'),
+				download: (
+					readerWithBack.match(
+						/<button id="bt-back"[^>]*>←<\/button>\s*<div id="bt-download">/,
+					) ?? []
+				).length,
+				formats: formatsOf(readerWithBack),
+				plainHasDownload: reader.includes('id="bt-download"'),
+				plainBookFormats: formatsOf(plainReaderSome),
 			},
 		},
 		library: {
@@ -258,7 +274,7 @@ before(async () => {
 	const pages: Record<string, [string, string]> = {
 		"/page.html": [
 			"text/html",
-			'<!doctype html><meta charset="utf-8"><title>bundle test</title>',
+			'<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><title>bundle test</title>',
 		],
 		"/routine.js": ["text/javascript", routineModule],
 		"/worker.js": [
@@ -386,6 +402,21 @@ async function check(outcome: Outcome): Promise<void> {
 	assert.equal(outcome.reader.withBack.bookId, "a&quot;b");
 	assert.equal(outcome.reader.withBack.back, 1);
 	assert.equal(outcome.reader.withBack.plainHasBack, false);
+	assert.equal(outcome.reader.withBack.download, 1);
+	assert.deepEqual(outcome.reader.withBack.formats, [
+		"footnote",
+		"inline",
+		"plain",
+		"reader-html",
+		"pdf",
+		"original",
+	]);
+	assert.equal(outcome.reader.withBack.plainHasDownload, false);
+	// a book without translations: no "inline" or "plain", only what was asked
+	assert.deepEqual(outcome.reader.withBack.plainBookFormats, [
+		"footnote",
+		"pdf",
+	]);
 
 	const { library } = outcome;
 	assert.equal(library.listed?.kind, "footnote");
@@ -437,7 +468,9 @@ test(
 		// hunalign's progress lines stay out of the console
 		page.on("console", (message) => {
 			if (message.type() === "error") {
-				problems.push(message.text());
+				problems.push(
+					`${message.text()} ${message.location().url ?? ""}`.trim(),
+				);
 			}
 		});
 		await page.goto(`${base}page.html`);
@@ -502,6 +535,8 @@ test("readerCsp covers every inline script and style of the reader", async () =>
 	for (const reader of [
 		await lib.readerHtml(french),
 		await lib.readerHtml(french, { bookId: "x", back: true }),
+		await lib.readerHtml(french, { back: true, download: true }),
+		await lib.readerHtml(french, { download: { formats: ["pdf"] } }),
 	]) {
 		assert.deepEqual(inlineHashes(reader), lib.readerCsp);
 		assert.doesNotMatch(reader, /\son[a-z]+="/);
@@ -509,7 +544,7 @@ test("readerCsp covers every inline script and style of the reader", async () =>
 });
 
 test(
-	"the reader in a frame under a policy of readerCsp: back button and reading position",
+	"the reader in a frame under a policy of readerCsp: back button, download menu and reading position",
 	{ skip: !chrome && "no Chromium", timeout: 600_000 },
 	async () => {
 		const lib = (await import(
@@ -527,7 +562,9 @@ test(
 		const problems: string[] = [];
 		page.on("console", (message) => {
 			if (/Refused|Content Security Policy/i.test(message.text())) {
-				problems.push(message.text());
+				problems.push(
+					`${message.text()} ${message.location().url ?? ""}`.trim(),
+				);
 			}
 		});
 		page.on("pageerror", (error) => problems.push(error.message));
@@ -547,6 +584,7 @@ test(
 			const html: string = await lib.readerHtml(epub, {
 				bookId: "csp-test",
 				back: true,
+				download: true,
 			});
 			const frame = document.getElementById("f") as HTMLIFrameElement;
 			const loaded = new Promise((resolve) => {
@@ -554,10 +592,17 @@ test(
 			});
 			frame.src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
 			await loaded;
-			(window as unknown as { closes: number }).closes = 0;
+			const seen = window as unknown as {
+				closes: number;
+				downloads: unknown[];
+			};
+			seen.closes = 0;
+			seen.downloads = [];
 			window.addEventListener("message", (event) => {
 				if (event.data === "close") {
-					(window as unknown as { closes: number }).closes += 1;
+					seen.closes += 1;
+				} else {
+					seen.downloads.push(event.data);
 				}
 			});
 		});
@@ -583,14 +628,45 @@ test(
 			),
 			1,
 		);
+		// the download menu: closed, opens on its button, posts the chosen format
+		assert.equal(await frame.isVisible("#bt-dl-menu"), false);
+		await frame.click("#bt-dl-toggle");
+		assert.equal(await frame.isVisible("#bt-dl-menu"), true);
+		assert.equal(
+			await frame.getAttribute("#bt-dl-toggle", "aria-expanded"),
+			"true",
+		);
+		// a plain book: no "inline" or "plain"
+		assert.deepEqual(
+			await frame.$$eval("#bt-dl-menu button", (buttons) =>
+				buttons.map((button) => button.textContent),
+			),
+			["EPUB with popup notes", "Web page (.html)", "PDF", "Original file"],
+		);
+		await frame.click('#bt-dl-menu button[data-format="pdf"]');
+		await page.waitForFunction(
+			() =>
+				(window as unknown as { downloads: unknown[] }).downloads.length > 0,
+		);
+		assert.deepEqual(
+			await page.evaluate(
+				() => (window as unknown as { downloads: unknown[] }).downloads,
+			),
+			[{ type: "download", format: "pdf" }],
+		);
+		assert.equal(await frame.isVisible("#bt-dl-menu"), false);
 		// reading on: the reader keeps its place under the id, and the library says where
 		await frame.evaluate(() => {
 			const chapter = document.querySelectorAll("section.chapter")[3];
 			chapter?.scrollIntoView();
 			window.dispatchEvent(new Event("scroll"));
 		});
+		// (a place kept on load is at the start: wait for the scrolled one)
 		await page.waitForFunction(
-			() => localStorage.getItem("bt:lib:csp-test:where") != null,
+			async () => {
+				const lib = await import("/lib/bitextual.js" as string);
+				return (lib.readingPosition("csp-test")?.percent ?? 0) > 0;
+			},
 			undefined,
 			{ timeout: 30_000 },
 		);

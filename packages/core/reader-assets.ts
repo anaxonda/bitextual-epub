@@ -19,6 +19,11 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 .bar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:8px;padding:10px 16px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
 .bar button{background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
 .bar button:hover{background:var(--hover)}
+#bt-download{position:relative;flex:none}#bt-dl-toggle{white-space:nowrap}#bt-dl-toggle .dl-icon{display:none}
+#bt-dl-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:46;display:flex;flex-direction:column;min-width:15em;padding:6px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+#bt-dl-menu[hidden]{display:none}#bt-dl-menu button{border:0;border-radius:6px;padding:7px 10px;text-align:left;white-space:nowrap}
+@media (max-width:760px){#bt-dl-toggle .dl-label{display:none}#bt-dl-toggle .dl-icon{display:inline}}
+@media print{#bt-download{display:none}}
 .bar-title{flex:1;min-width:0;font:600 14px system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 #search{width:180px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 #search-count{font:12px system-ui,sans-serif;color:var(--muted);min-width:3em}
@@ -252,6 +257,12 @@ function toggleToc(force){b.classList.toggle("toc-open",force)}
 d.getElementById("toc-toggle").onclick=function(e){e.stopPropagation();toggleToc()};
 // a back button, where the page showing the reader asked for one (readerHtml's back option)
 var backBtn=d.getElementById("bt-back");if(backBtn)backBtn.onclick=function(e){e.stopPropagation();parent.postMessage("close","*")};
+// the download menu asks the page showing the reader; opened on its own there is none to ask
+var dlBtn=d.getElementById("bt-dl-toggle"),dlMenu=d.getElementById("bt-dl-menu");if(dlBtn&&parent===window){dlBtn.parentNode.remove()}else if(dlBtn&&dlMenu){var dlShow=function(on){dlMenu.hidden=!on;dlBtn.setAttribute("aria-expanded",on?"true":"false")};
+ dlBtn.onclick=function(e){e.stopPropagation();dlShow(dlMenu.hidden)};
+ dlMenu.addEventListener("click",function(e){var x=e.target.closest("button[data-format]");if(!x)return;e.stopPropagation();dlShow(false);parent.postMessage({type:"download",format:x.getAttribute("data-format")},"*")});
+ d.addEventListener("click",function(e){if(!dlMenu.hidden&&!e.target.closest("#bt-download"))dlShow(false)});
+ d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!dlMenu.hidden){dlShow(false);dlBtn.focus();e.stopPropagation()}},true)}
 d.getElementById("toc").addEventListener("click",function(e){if(e.target.tagName==="A")toggleToc(false)});
 d.querySelector("main").addEventListener("click",function(e){toggleToc(false);
  if(b.classList.contains("layout-reveal")){var p=e.target.closest(".pair");if(p&&!e.target.closest("a")&&!(pgOn&&pgZone(e))){p.classList.toggle("shown");if(pgOn){pgDirty(p);pgGoto(p)}}}});

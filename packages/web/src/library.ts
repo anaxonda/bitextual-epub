@@ -10,6 +10,10 @@
 // today's script.
 
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
+import {
+	type ReaderDownloadFormat,
+	withReaderOptions,
+} from "@bitextual/core/reader-options.ts";
 import { type Prepared, wireShare } from "./share.ts";
 import {
 	cacheClear,
@@ -353,9 +357,49 @@ async function read_(book: LibraryBook) {
 	const html = await readerHtml(book);
 	if (html) {
 		void libraryTouch(book.id);
-		readInOverlay(html, () => void render());
+		// the reader's Download menu: the formats this book's row offers
+		const formats: ReaderDownloadFormat[] =
+			book.layout === "reader" || book.layout === "plain"
+				? ["reader-html"]
+				: ["footnote", "inline", "reader-html"];
+		if (book.original) {
+			formats.push("original");
+		}
+		readInOverlay(withReaderOptions(html, { download: { formats } }), () => {
+			overlayBook = undefined;
+			void render();
+		});
+		overlayBook = book;
 	}
 }
+
+/** The kept book open in the overlay, for its reader's Download menu. */
+let overlayBook: LibraryBook | undefined;
+const DOWNLOADS: Partial<Record<ReaderDownloadFormat, Format>> = {
+	footnote: "footnotes",
+	inline: "inline",
+	"reader-html": "reader",
+	original: "original",
+};
+window.addEventListener("message", (event: MessageEvent) => {
+	const book = overlayBook;
+	const data = event.data as { type?: unknown; format?: unknown } | null;
+	if (
+		!book ||
+		event.source !== els.readerFrame.contentWindow ||
+		data?.type !== "download"
+	) {
+		return;
+	}
+	const output = DOWNLOADS[data.format as ReaderDownloadFormat];
+	if (output) {
+		void makeBookFile(book, output, "lines").then((prepared) => {
+			if (prepared) {
+				saveFile(prepared.blob, prepared.name);
+			}
+		});
+	}
+});
 
 /** Shows a web reader full-screen on the page. */
 function readInOverlay(html: string, closed?: () => void) {

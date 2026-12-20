@@ -10,7 +10,11 @@ import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import type { GapKind } from "@bitextual/core/book.ts";
 import { describeEpub as describeBilingual } from "@bitextual/core/convert.ts";
 import type { ResizeImage } from "@bitextual/core/reader.ts";
-import { languageName, withReaderOptions } from "@bitextual/core/reader.ts";
+import {
+	languageName,
+	type ReaderDownloadFormat,
+	withReaderOptions,
+} from "@bitextual/core/reader.ts";
 import {
 	type BatchResult,
 	createDeeplTranslator,
@@ -74,6 +78,7 @@ export type {
 	PairOptions,
 	Progress,
 	Provider,
+	ReaderDownloadFormat,
 	ReaderOptions,
 	RunOptions,
 	TranslateOptions,
@@ -223,6 +228,13 @@ type ReaderOptions = {
 	 * frame. (Escape is left alone.)
 	 */
 	back?: boolean;
+	/**
+	 * A "Download ▾" menu in the reader's toolbar (after the back button):
+	 * choosing an item calls parent.postMessage({ type: "download", format },
+	 * "*") and the page makes the file. true lists every format; { formats }
+	 * only those. A plain book never lists "inline" or "plain".
+	 */
+	download?: boolean | { formats: readonly ReaderDownloadFormat[] };
 };
 
 type ConvertOptions = ReaderOptions & {
@@ -559,10 +571,12 @@ async function convert(
 				...(options.banner ? { banner: options.banner } : {}),
 			},
 		);
-		return typeof made === "string" && (options.bookId != null || options.back)
+		return typeof made === "string" &&
+			(options.bookId != null || options.back || options.download)
 			? withReaderOptions(made, {
 					...(options.bookId != null ? { bookId: options.bookId } : {}),
 					...(options.back ? { back: true } : {}),
+					...(options.download ? { download: options.download } : {}),
 				})
 			: made;
 	});
@@ -935,6 +949,8 @@ function describe() {
 					resizeImage: "false keeps pictures",
 					bookId: "keep the reading position under a saved book's id",
 					back: "a back button that posts 'close' to the parent",
+					download:
+						"true or { formats }: a Download menu posting { type: 'download', format } to the parent",
 				},
 			},
 			{
