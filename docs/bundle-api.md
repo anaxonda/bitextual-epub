@@ -217,6 +217,8 @@ type ConvertOptions = {
 	paragraphBreaks?: "lines" | "slash" | "none";
 	banner?: { text: string; href: string }; // reader-html
 	resizeImage?: ResizeImage | false; // reader-html
+	bookId?: string; // reader-html, see readerHtml
+	back?: boolean; // reader-html, see readerHtml
 };
 ```
 
@@ -235,6 +237,43 @@ translations a tap away, pictures, and a reading position kept in
 - `resizeImage`: large pictures are made smaller with `OffscreenCanvas`
   where there is one; pass `false` to keep them, or your own function
   `(bytes, type, maxSide) => Promise<{ bytes, type } | undefined>`.
+- `bookId`: keep the reading position under this id (a saved book's), as
+  `data-book-id` on the reader's `<html>`. The reader then opens where it
+  was left whatever page shows it, and `library.list()` /
+  `readingPosition(id)` say where that is. Without it the position is
+  kept under the file's name and title.
+- `back: true`: a "←" button (`aria-label="Back"`) at the start of the
+  reader's toolbar that calls `parent.postMessage("close", "*")`, for a
+  page that shows the reader in a frame and closes it on that message.
+  Escape is left to the reader (it closes its own panels).
+
+### `readerCsp: { scripts: string[]; styles: string[] }`
+
+The reader has one inline `<script>` and one inline `<style>`, the same
+for every book and every option. A reader opened in a frame from a
+`blob:` address runs under the Content-Security-Policy of the page that
+made it, so that policy must allow them; `readerCsp` holds their hashes,
+computed when the bundle is built:
+
+```js
+const csp = [
+	`script-src 'self' ${bitextual.readerCsp.scripts.join(" ")}`,
+	`style-src 'self' ${bitextual.readerCsp.styles.join(" ")}`,
+	"img-src 'self' data: blob:",
+	"frame-src blob:",
+].join("; ");
+// { scripts: ["'sha256-…'"], styles: ["'sha256-…'"] }
+```
+
+The reader has no inline event handlers or `style` attributes. They can
+change when the bundle does, so read them from the bundle you load.
+
+### `readingPosition(id: string): { percent: number; chapter: string } | undefined`
+
+Where the reader is in a book read with `readerHtml(…, { bookId: id })`:
+`percent` 0–100 and the chapter's title. Read from `localStorage` (the
+reader keeps it there, on the origin of the page that made its `blob:`
+address), so undefined in a Worker or before the book was read.
 
 ### `library` and `openLibrary(database?)`
 
@@ -252,6 +291,15 @@ type LibraryEntry = {
 	size: number; // bytes
 	hasOriginal: boolean;
 	meta: Record<string, unknown>; // what was given to put()
+	position?: { percent: number; chapter: string }; // see readingPosition
+	cover?: string; // a small picture of the cover: a data: URL
+};
+type LooseBook = {
+	id: string;
+	title: string;
+	master: Uint8Array;
+	original?: Uint8Array;
+	meta: Record<string, unknown>;
 };
 type Library = {
 	list(): Promise<LibraryEntry[]>; // most recently opened first
@@ -259,8 +307,9 @@ type Library = {
 	put(book: { id?: string; title: string; master: Bytes | string; original?: Bytes; meta?: Record<string, unknown> }): Promise<string>;
 	remove(id: string): Promise<void>;
 	touch(id: string): Promise<void>; // opened now
-	exportAll(): Promise<Uint8Array>; // a zip
-	importAll(zip: Bytes): Promise<string[]>; // the new ids
+	exportAll(books?: { id: string; title: string; master: Bytes | string; original?: Bytes; meta?: Record<string, unknown> }[]): Promise<Uint8Array>; // a zip
+	importAll(zip: Bytes, options?: { store?: true }): Promise<string[]>; // the new ids
+	importAll(zip: Bytes, options: { store: false }): Promise<LooseBook[]>; // nothing saved
 };
 ```
 
@@ -269,3 +318,19 @@ type Library = {
 replaces that book. `exportAll` writes the same zip as the website's *Save
 all books*, and `importAll` reads either (or a single EPUB). `meta` must
 be storable in IndexedDB (plain data).
+
+`exportAll(books)` writes the given books instead of the saved ones
+(nothing is read from IndexedDB), and `importAll(zip, { store: false })`
+returns the books instead of saving them, each with the `id` and `meta` it
+was exported with (a new id for a single EPUB): for a page that keeps
+books only in memory.
+
+- `cover`: made by `put()` from the EPUB's cover image (the OPF's
+  `cover-image` item, its `<meta name="cover">`, or an image named
+  "cover"; the original's when the master has none) as a JPEG at most 160
+  pixels tall, about 20 KB at most. Undefined for a web reader, a book
+  without a cover, where there is no `OffscreenCanvas`, and for books
+  saved before this version (save them again to get one).
+- `position`: from `localStorage`, so `list()` on the page has it but
+  `list()` in a Worker doesn't; there, call `readingPosition(id)` on the
+  page for each entry.

@@ -26,7 +26,14 @@ import {
 	verseIndent,
 } from "./reader-styles.ts";
 
-export { createReaderHtml, languageName, READER_SCRIPT, type ResizeImage };
+export {
+	createReaderHtml,
+	languageName,
+	READER_CSS,
+	READER_SCRIPT,
+	type ResizeImage,
+	withReaderOptions,
+};
 
 /** A list item's marker: its number in an ordered list, or a bullet. */
 type ListMark = { ordered: boolean; n: number; type: string };
@@ -242,6 +249,36 @@ const CAPTION =
 const FIGURE = /\b(fig\w*|figure|illus\w*|image|img\w*|picture|photo|plate)\b/i;
 // A scene break written as text: "* * *", "⁂", "~", "•••"
 const ORNAMENT = /^[\s*⁂✻✽❧☙·•~◆◇✦✧♦❦†—–-]{1,15}$/u;
+
+/**
+ * A reader's HTML for a page that shows it (in a frame): bookId keeps the
+ * reading position under that id (localStorage "bt:lib:<id>:…"), and back
+ * adds a "←" button at the start of the toolbar that posts "close" to the
+ * parent. Neither changes the reader's inline script or style.
+ */
+function withReaderOptions(
+	html: string,
+	options: { bookId?: string; back?: boolean },
+): string {
+	let out = html;
+	if (options.bookId != null) {
+		out = out
+			.replace(/(<html\b[^>]*?)\sdata-book-id="[^"]*"/u, "$1")
+			.replace(
+				/<html(\s|>)/u,
+				(_found, after: string) =>
+					`<html data-book-id="${escapeAttr(options.bookId ?? "")}"${after}`,
+			);
+	}
+	if (options.back && !out.includes('<button id="bt-back"')) {
+		out = out.replace(
+			/<header class="bar"[^>]*>/u,
+			(found) =>
+				`${found}\n<button id="bt-back" title="Back" aria-label="Back">←</button>`,
+		);
+	}
+	return out;
+}
 
 async function createReaderHtml(
 	footnoteEpub: Uint8Array | ArrayBuffer,

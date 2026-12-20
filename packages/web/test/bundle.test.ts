@@ -4,6 +4,7 @@
 // goes to a stand-in fetch; nothing leaves the machine.
 
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -115,13 +116,28 @@ async function routine(lib: typeof Bitextual) {
 		to: "reader-html",
 	})) as string;
 
+	const readerWithBack = await lib.readerHtml(paired, {
+		bookId: 'a"b',
+		back: true,
+	});
+
 	const id = await lib.library.put({
 		title: "Bovary (bundle test)",
 		master: paired,
 		original: french,
 		meta: { from: "test" },
 	});
+	// where the reader would keep its place (on a page; a Worker has no localStorage)
+	globalThis.localStorage?.setItem(
+		`bt:lib:${id}:where`,
+		JSON.stringify({ chapter: "Chapter 2", percent: 37 }),
+	);
 	const listed = (await lib.library.list()).find((book) => book.id === id);
+	globalThis.localStorage?.removeItem(`bt:lib:${id}:where`);
+	const coverSize = listed?.cover?.length ?? 0;
+	if (listed?.cover) {
+		listed.cover = listed.cover.slice(0, 22);
+	}
 	const got = await lib.library.get(id);
 	const exported = await lib.library.exportAll();
 	await lib.library.remove(id);
@@ -131,6 +147,19 @@ async function routine(lib: typeof Bitextual) {
 	for (const each of imported) {
 		await lib.library.remove(each);
 	}
+	const looseZip = await lib.library.exportAll([
+		{
+			id: "loose-1",
+			title: "Loose Bovary",
+			master: paired,
+			original: french,
+			meta: { kept: false },
+		},
+	]);
+	const loose = await lib.library.importAll(looseZip, { store: false });
+	const looseSaved = (await lib.library.list()).some(
+		(book) => book.id === "loose-1" || book.title === "Loose Bovary",
+	);
 
 	const aborted = new AbortController();
 	aborted.abort();
@@ -161,9 +190,28 @@ async function routine(lib: typeof Bitextual) {
 			length: reader.length,
 			pairs: (reader.match(/class="pair/g) ?? []).length,
 			same: readerAgain === reader,
+			withBack: {
+				bookId: readerWithBack.match(/<html data-book-id="([^"]*)"/)?.[1],
+				back: (
+					readerWithBack.match(
+						/<header class="bar"[^>]*>\s*<button id="bt-back"[^>]*>/,
+					) ?? []
+				).length,
+				plainHasBack: reader.includes('id="bt-back"'),
+			},
 		},
 		library: {
 			listed,
+			coverSize,
+			onPage: typeof localStorage !== "undefined",
+			loose: loose.map((book) => ({
+				id: book.id,
+				title: book.title,
+				meta: book.meta,
+				master: book.master.length === paired.length,
+				original: book.original?.length === french.length,
+			})),
+			looseSaved,
 			gotSize: got?.master.length,
 			gotOriginal: got?.original?.length,
 			matches: got?.master.length === paired.length,
@@ -335,11 +383,33 @@ async function check(outcome: Outcome): Promise<void> {
 	assert.equal(outcome.readerKind, "reader-html");
 	assert.ok(outcome.reader.pairs > 1000);
 	assert.ok(outcome.reader.same);
+	assert.equal(outcome.reader.withBack.bookId, "a&quot;b");
+	assert.equal(outcome.reader.withBack.back, 1);
+	assert.equal(outcome.reader.withBack.plainHasBack, false);
 
 	const { library } = outcome;
 	assert.equal(library.listed?.kind, "footnote");
 	assert.equal(library.listed?.hasOriginal, true);
 	assert.deepEqual(library.listed?.meta, { from: "test" });
+	assert.equal(library.listed?.cover, "data:image/jpeg;base64");
+	assert.ok(
+		library.coverSize > 1000 && library.coverSize <= 20_500,
+		`cover: ${library.coverSize} characters`,
+	);
+	assert.deepEqual(
+		library.listed?.position,
+		library.onPage ? { chapter: "Chapter 2", percent: 37 } : undefined,
+	);
+	assert.deepEqual(library.loose, [
+		{
+			id: "loose-1",
+			title: "Loose Bovary",
+			meta: { kept: false },
+			master: true,
+			original: true,
+		},
+	]);
+	assert.equal(library.looseSaved, false);
 	assert.ok(library.matches);
 	assert.ok((library.gotOriginal ?? 0) > 0);
 	assert.equal(library.gone, false);
@@ -364,6 +434,12 @@ test(
 		const page = await browser.newPage();
 		const problems: string[] = [];
 		page.on("pageerror", (error) => problems.push(error.message));
+		// hunalign's progress lines stay out of the console
+		page.on("console", (message) => {
+			if (message.type() === "error") {
+				problems.push(message.text());
+			}
+		});
 		await page.goto(`${base}page.html`);
 		const outcome = (await page.evaluate(async () => {
 			const lib = await import("/lib/bitextual.js" as string);
@@ -393,6 +469,139 @@ test(
 		)) as { ok?: Outcome; error?: string };
 		assert.equal(result.error, undefined);
 		await check(result.ok as Outcome);
+		await page.close();
+	},
+);
+
+/** The reader's inline scripts and styles, as CSP hash sources. */
+function inlineHashes(html: string): { scripts: string[]; styles: string[] } {
+	const hashes = (tag: string) => [
+		...new Set(
+			[
+				...html.matchAll(
+					new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`, "g"),
+				),
+			].map(
+				([, body]) =>
+					`'sha256-${createHash("sha256")
+						.update(body ?? "", "utf8")
+						.digest("base64")}'`,
+			),
+		),
+	];
+	return { scripts: hashes("script"), styles: hashes("style") };
+}
+
+test("readerCsp covers every inline script and style of the reader", async () => {
+	const lib = (await import(
+		join(dist, "lib/bitextual.js")
+	)) as typeof Bitextual;
+	const french = await readFile(fixturePath("bovary.french.epub"));
+	assert.equal(lib.readerCsp.scripts.length, 1);
+	assert.equal(lib.readerCsp.styles.length, 1);
+	for (const reader of [
+		await lib.readerHtml(french),
+		await lib.readerHtml(french, { bookId: "x", back: true }),
+	]) {
+		assert.deepEqual(inlineHashes(reader), lib.readerCsp);
+		assert.doesNotMatch(reader, /\son[a-z]+="/);
+	}
+});
+
+test(
+	"the reader in a frame under a policy of readerCsp: back button and reading position",
+	{ skip: !chrome && "no Chromium", timeout: 600_000 },
+	async () => {
+		const lib = (await import(
+			join(dist, "lib/bitextual.js")
+		)) as typeof Bitextual;
+		const policy = [
+			"default-src 'none'",
+			`script-src 'self' 'wasm-unsafe-eval' ${lib.readerCsp.scripts.join(" ")}`,
+			`style-src ${lib.readerCsp.styles.join(" ")}`,
+			"img-src data: blob:",
+			"connect-src 'self'",
+			"frame-src blob:",
+		].join("; ");
+		const page = await browser.newPage();
+		const problems: string[] = [];
+		page.on("console", (message) => {
+			if (/Refused|Content Security Policy/i.test(message.text())) {
+				problems.push(message.text());
+			}
+		});
+		page.on("pageerror", (error) => problems.push(error.message));
+		await page.route(`${base}csp.html`, (route) =>
+			route.fulfill({
+				contentType: "text/html",
+				headers: { "Content-Security-Policy": policy },
+				body: '<!doctype html><meta charset="utf-8"><title>csp</title><iframe id="f" width="900" height="700"></iframe>',
+			}),
+		);
+		await page.goto(`${base}csp.html`);
+		await page.evaluate(async () => {
+			const lib = await import("/lib/bitextual.js" as string);
+			const epub = new Uint8Array(
+				await (await fetch("/fixtures/bovary.french.epub")).arrayBuffer(),
+			);
+			const html: string = await lib.readerHtml(epub, {
+				bookId: "csp-test",
+				back: true,
+			});
+			const frame = document.getElementById("f") as HTMLIFrameElement;
+			const loaded = new Promise((resolve) => {
+				frame.onload = resolve;
+			});
+			frame.src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+			await loaded;
+			(window as unknown as { closes: number }).closes = 0;
+			window.addEventListener("message", (event) => {
+				if (event.data === "close") {
+					(window as unknown as { closes: number }).closes += 1;
+				}
+			});
+		});
+		const frame = page.frames().find((each) => each.url().startsWith("blob:"));
+		assert.ok(frame);
+		// the style applied: the toolbar is sticky; the script ran: the back button answers
+		assert.equal(
+			await frame.evaluate(
+				() =>
+					getComputedStyle(document.querySelector(".bar") as Element).position,
+			),
+			"sticky",
+		);
+		assert.equal(await frame.getAttribute("#bt-back", "aria-label"), "Back");
+		await frame.click("#bt-back");
+		await page.keyboard.press("Escape");
+		await page.waitForFunction(
+			() => (window as unknown as { closes: number }).closes > 0,
+		);
+		assert.equal(
+			await page.evaluate(
+				() => (window as unknown as { closes: number }).closes,
+			),
+			1,
+		);
+		// reading on: the reader keeps its place under the id, and the library says where
+		await frame.evaluate(() => {
+			const chapter = document.querySelectorAll("section.chapter")[3];
+			chapter?.scrollIntoView();
+			window.dispatchEvent(new Event("scroll"));
+		});
+		await page.waitForFunction(
+			() => localStorage.getItem("bt:lib:csp-test:where") != null,
+			undefined,
+			{ timeout: 30_000 },
+		);
+		const position = await page.evaluate(async () => {
+			const lib = await import("/lib/bitextual.js" as string);
+			return lib.readingPosition("csp-test");
+		});
+		assert.equal(typeof position?.percent, "number");
+		assert.ok(position.percent > 0);
+		assert.equal(typeof position.chapter, "string");
+		assert.deepEqual(problems, []);
 		await page.close();
 	},
 );

@@ -10,7 +10,7 @@ import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import type { GapKind } from "@bitextual/core/book.ts";
 import { describeEpub as describeBilingual } from "@bitextual/core/convert.ts";
 import type { ResizeImage } from "@bitextual/core/reader.ts";
-import { languageName } from "@bitextual/core/reader.ts";
+import { languageName, withReaderOptions } from "@bitextual/core/reader.ts";
 import {
 	type BatchResult,
 	createDeeplTranslator,
@@ -27,6 +27,7 @@ import {
 	BitextualError,
 	type BookInfo,
 	convertBook,
+	coverThumbnail,
 	type ErrorCode,
 	exportLibrary,
 	type Fill,
@@ -51,7 +52,9 @@ export {
 	library,
 	openLibrary,
 	pair,
+	readerCsp,
 	readerHtml,
+	readingPosition,
 	translate,
 	version,
 };
@@ -66,6 +69,8 @@ export type {
 	Library,
 	LibraryBookData,
 	LibraryEntry,
+	LooseBook,
+	ReadingPosition,
 	PairOptions,
 	Progress,
 	Provider,
@@ -76,10 +81,25 @@ export type {
 };
 
 declare const __BITEXTUAL_VERSION__: string | undefined;
+declare const __READER_CSP__:
+	| { scripts: string[]; styles: string[] }
+	| undefined;
 
 /** The git commit the bundle was built from ("dev" when not built). */
 const version: string =
 	typeof __BITEXTUAL_VERSION__ === "string" ? __BITEXTUAL_VERSION__ : "dev";
+
+/**
+ * What a Content-Security-Policy must allow for the reader's inline
+ * script and style, as hash sources ("'sha256-…'") for script-src and
+ * style-src: the same for every book. A reader in a frame from a blob:
+ * address runs under the policy of the page that made it. Computed when
+ * the bundle is built (empty lists in an unbuilt copy).
+ */
+const readerCsp: { scripts: string[]; styles: string[] } =
+	typeof __READER_CSP__ === "object" && __READER_CSP__ != null
+		? __READER_CSP__
+		: { scripts: [], styles: [] };
 
 type Bytes = Uint8Array | ArrayBuffer;
 
@@ -191,6 +211,18 @@ type ReaderOptions = {
 	banner?: { text: string; href: string };
 	/** Makes large pictures smaller; by default with OffscreenCanvas where there is one. false keeps them. */
 	resizeImage?: ResizeImage | false;
+	/**
+	 * Keeps the reading position under this id (a saved book's), so the
+	 * library's list() can say where the reader is, and the book opens
+	 * there again whatever page shows it.
+	 */
+	bookId?: string;
+	/**
+	 * A "←" button at the start of the reader's toolbar that calls
+	 * parent.postMessage("close", "*"), for a page showing the reader in a
+	 * frame. (Escape is left alone.)
+	 */
+	back?: boolean;
 };
 
 type ConvertOptions = ReaderOptions & {
@@ -512,7 +544,7 @@ async function convert(
 			await openFile(bytes, "book.html"); // says what's wrong if it isn't a reader
 		}
 		const to = options.to;
-		return convertBook(
+		const made = await convertBook(
 			bytes,
 			layout,
 			to === "footnote" ? "footnotes" : to === "reader-html" ? "reader" : to,
@@ -527,6 +559,12 @@ async function convert(
 				...(options.banner ? { banner: options.banner } : {}),
 			},
 		);
+		return typeof made === "string" && (options.bookId != null || options.back)
+			? withReaderOptions(made, {
+					...(options.bookId != null ? { bookId: options.bookId } : {}),
+					...(options.back ? { back: true } : {}),
+				})
+			: made;
 	});
 }
 
@@ -553,6 +591,26 @@ type LibraryEntry = {
 	hasOriginal: boolean;
 	/** Whatever was given to put(). */
 	meta: Record<string, unknown>;
+	/**
+	 * Where the reader is in this book, when it was read with
+	 * readerHtml(…, { bookId: id }); from localStorage, so undefined where
+	 * there is none (in a Worker: use readingPosition(id) on the page).
+	 */
+	position?: ReadingPosition;
+	/** A small picture of the cover (a data: URL, ≤ ~20 KB), when the EPUB has one. */
+	cover?: string;
+};
+
+/** How far into a book the reader is: percent (0–100) and the chapter's title. */
+type ReadingPosition = { percent: number; chapter: string };
+
+/** A book outside the library: for exportAll(books), and what importAll(zip, { store: false }) returns. */
+type LooseBook = {
+	id: string;
+	title: string;
+	master: Uint8Array;
+	original?: Uint8Array;
+	meta: Record<string, unknown>;
 };
 
 type LibraryBookData = LibraryEntry & {
@@ -577,13 +635,102 @@ type Library = {
 	remove(id: string): Promise<void>;
 	/** Marks a book opened now (it moves to the top of list()). */
 	touch(id: string): Promise<void>;
-	/** Every book in one zip, the website's "save all books" format. */
-	exportAll(): Promise<Uint8Array>;
-	/** Books from exportAll's zip (or the website's), or one EPUB; returns their ids. */
-	importAll(zip: Bytes): Promise<string[]>;
+	/**
+	 * Every book in one zip, the website's "save all books" format: the
+	 * saved books, or the books given (then nothing is read from storage).
+	 */
+	exportAll(
+		books?: (Omit<LooseBook, "master" | "original" | "meta"> & {
+			master: Bytes | string;
+			original?: Bytes;
+			meta?: Record<string, unknown>;
+		})[],
+	): Promise<Uint8Array>;
+	/**
+	 * Books from exportAll's zip (or the website's), or one EPUB, saved;
+	 * returns their ids. With { store: false }, nothing is saved: returns
+	 * the books themselves.
+	 */
+	importAll(zip: Bytes, options?: { store?: true }): Promise<string[]>;
+	importAll(zip: Bytes, options: { store: false }): Promise<LooseBook[]>;
 };
 
-type StoredBook = LibraryBook & { meta?: Record<string, unknown> };
+type StoredBook = LibraryBook & {
+	meta?: Record<string, unknown>;
+	cover?: string;
+};
+
+/**
+ * Where the reader is in a saved book (see ReaderOptions.bookId), from
+ * localStorage: undefined where there is none (a Worker) or before the
+ * book was read.
+ */
+function readingPosition(id: string): ReadingPosition | undefined {
+	try {
+		const where = JSON.parse(
+			globalThis.localStorage?.getItem(`bt:lib:${id}:where`) ?? "null",
+		) as { percent?: unknown; chapter?: unknown } | null;
+		if (where == null || typeof where.percent !== "number") {
+			return undefined;
+		}
+		return {
+			percent: where.percent,
+			chapter: typeof where.chapter === "string" ? where.chapter : "",
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+function newId(): string {
+	return typeof crypto.randomUUID === "function"
+		? crypto.randomUUID()
+		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** The details kept with a book (and written to a backup's list). */
+async function recordFor(
+	book: {
+		id?: string;
+		title: string;
+		meta?: Record<string, unknown>;
+	},
+	master: Uint8Array,
+	original: Uint8Array | undefined,
+	withCover: boolean,
+): Promise<StoredBook> {
+	const zipped = isZip(master);
+	const info: BookInfo = zipped
+		? ((await openFile(master, book.title))[0]?.info ?? {
+				...readerInfo(""),
+				layout: "plain",
+			})
+		: readerInfo(new TextDecoder().decode(master), book.title);
+	const cover =
+		withCover && zipped
+			? ((await coverThumbnail(master)) ??
+				(original ? await coverThumbnail(original) : undefined))
+			: undefined;
+	const now = Date.now();
+	return {
+		...info,
+		title: book.title || info.title,
+		id: book.id ?? newId(),
+		added: now,
+		opened: now,
+		size: master.byteLength,
+		...(original
+			? {
+					original:
+						(await describeBilingual(original)).layout == null
+							? "plain"
+							: "bilingual",
+				}
+			: {}),
+		meta: book.meta ?? {},
+		...(cover ? { cover } : {}),
+	};
+}
 
 let store: Store | undefined;
 
@@ -605,53 +752,45 @@ function openLibrary(database = "bitextual-lib"): Library {
 		opened ??= books();
 		return opened;
 	};
-	const entry = (book: StoredBook, hasOriginal: boolean): LibraryEntry => ({
-		id: book.id,
-		title: book.title,
-		kind: kindOf(book.layout),
-		added: book.added,
-		opened: book.opened,
-		size: book.size,
-		hasOriginal,
-		meta: book.meta ?? {},
-	});
+	const entry = (book: StoredBook, hasOriginal: boolean): LibraryEntry => {
+		const position = readingPosition(book.id);
+		return {
+			id: book.id,
+			title: book.title,
+			kind: kindOf(book.layout),
+			added: book.added,
+			opened: book.opened,
+			size: book.size,
+			hasOriginal,
+			meta: book.meta ?? {},
+			...(position ? { position } : {}),
+			...(book.cover ? { cover: book.cover } : {}),
+		};
+	};
 	const put: Library["put"] = (book) =>
 		guard(async () => {
 			const master = toBytes(book.master);
 			const original = book.original ? toBytes(book.original) : undefined;
-			const info: BookInfo = isZip(master)
-				? ((await openFile(master, book.title))[0]?.info ?? {
-						...readerInfo(""),
-						layout: "plain",
-					})
-				: readerInfo(new TextDecoder().decode(master), book.title);
-			const id =
-				book.id ??
-				(typeof crypto.randomUUID === "function"
-					? crypto.randomUUID()
-					: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
-			const now = Date.now();
-			const kept: StoredBook = {
-				...info,
-				title: book.title || info.title,
-				id,
-				added: now,
-				opened: now,
-				size: master.byteLength,
-				...(original
-					? {
-							original:
-								(await describeBilingual(original)).layout == null
-									? "plain"
-									: "bilingual",
-						}
-					: {}),
-				meta: book.meta ?? {},
-			};
-			await db().libraryDelete(id);
+			const kept = await recordFor(book, master, original, true);
+			await db().libraryDelete(kept.id);
 			await db().libraryPut(kept, master, original);
-			return id;
+			return kept.id;
 		});
+	/** The books in a backup, without saving them. */
+	const unpack = async (zip: Bytes): Promise<LooseBook[]> => {
+		const books: LooseBook[] = [];
+		for (const opened of await openFile(toBytes(zip), "library.zip")) {
+			const info = opened.info as Partial<StoredBook>;
+			books.push({
+				id: typeof info.id === "string" && info.id ? info.id : newId(),
+				title: opened.info.title,
+				master: opened.book,
+				...(opened.originalBook ? { original: opened.originalBook } : {}),
+				meta: info.meta ?? {},
+			});
+		}
+		return books;
+	};
 	return {
 		list: async () => {
 			const all = (await db().libraryList()) as StoredBook[];
@@ -675,39 +814,55 @@ function openLibrary(database = "bitextual-lib"): Library {
 		put,
 		remove: (id) => db().libraryDelete(id),
 		touch: (id) => db().libraryTouch(id),
-		exportAll: () =>
+		exportAll: (given) =>
 			guard(async () => {
 				const books = [];
+				if (given) {
+					for (const book of given) {
+						const master = toBytes(book.master);
+						const original = book.original ? toBytes(book.original) : undefined;
+						books.push({
+							info: await recordFor(book, master, original, false),
+							book: master,
+							...(original ? { original } : {}),
+						});
+					}
+					return exportLibrary(books);
+				}
 				for (const book of await db().libraryList()) {
 					const data = await db().libraryGet(book.id);
 					if (!data) {
 						continue;
 					}
 					const original = await db().libraryStoredOriginal(book.id);
+					const { cover: _cover, ...info } = book as StoredBook;
 					books.push({
-						info: book,
+						info,
 						book: data,
 						...(original ? { original } : {}),
 					});
 				}
 				return exportLibrary(books);
 			}),
-		importAll: (zip) =>
+		importAll: ((zip: Bytes, options?: { store?: boolean }) =>
 			guard(async () => {
+				const books = await unpack(zip);
+				if (options?.store === false) {
+					return books;
+				}
 				const ids: string[] = [];
-				for (const opened of await openFile(toBytes(zip), "library.zip")) {
-					const meta = (opened.info as StoredBook).meta;
+				for (const book of books) {
 					ids.push(
 						await put({
-							title: opened.info.title,
-							master: opened.book,
-							...(opened.originalBook ? { original: opened.originalBook } : {}),
-							...(meta ? { meta } : {}),
+							title: book.title,
+							master: book.master,
+							...(book.original ? { original: book.original } : {}),
+							meta: book.meta,
 						}),
 					);
 				}
 				return ids;
-			}),
+			})) as Library["importAll"],
 	};
 }
 
@@ -778,6 +933,8 @@ function describe() {
 				options: {
 					banner: "{ text, href }",
 					resizeImage: "false keeps pictures",
+					bookId: "keep the reading position under a saved book's id",
+					back: "a back button that posts 'close' to the parent",
 				},
 			},
 			{

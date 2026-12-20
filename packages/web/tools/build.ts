@@ -79,7 +79,13 @@ await Promise.all([
 		...common,
 		entryPoints: [join(root, "src/lib.ts")],
 		outfile: join(dist, "lib/bitextual.js"),
-		define: { __BITEXTUAL_VERSION__: JSON.stringify(commit()) },
+		define: {
+			__BITEXTUAL_VERSION__: JSON.stringify(commit()),
+			__READER_CSP__: JSON.stringify({
+				scripts: [sha256(READER_SCRIPT)],
+				styles: [sha256(READER_CSS)],
+			}),
+		},
 	}),
 ]);
 

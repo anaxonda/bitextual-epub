@@ -42,7 +42,9 @@ class Hunalign {
 	}
 
 	static async create(): Promise<Hunalign> {
-		const hunalign = await createHunalign();
+		// hunalign reports its progress ("Reading dictionary…", "Matrix
+		// built.") on stderr, hundreds of lines per pairing: dropped.
+		const hunalign = await createHunalign({ printErr: () => {} });
 		return new Hunalign(hunalign);
 	}
 }

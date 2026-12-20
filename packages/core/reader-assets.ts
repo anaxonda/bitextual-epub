@@ -250,6 +250,8 @@ setBreaks(breaks);
 d.getElementById("breaks").onclick=function(){keepPlace(function(){setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%3])})};
 function toggleToc(force){b.classList.toggle("toc-open",force)}
 d.getElementById("toc-toggle").onclick=function(e){e.stopPropagation();toggleToc()};
+// a back button, where the page showing the reader asked for one (readerHtml's back option)
+var backBtn=d.getElementById("bt-back");if(backBtn)backBtn.onclick=function(e){e.stopPropagation();parent.postMessage("close","*")};
 d.getElementById("toc").addEventListener("click",function(e){if(e.target.tagName==="A")toggleToc(false)});
 d.querySelector("main").addEventListener("click",function(e){toggleToc(false);
  if(b.classList.contains("layout-reveal")){var p=e.target.closest(".pair");if(p&&!e.target.closest("a")&&!(pgOn&&pgZone(e))){p.classList.toggle("shown");if(pgOn){pgDirty(p);pgGoto(p)}}}});

@@ -49,6 +49,7 @@ export {
 	bookInfo,
 	cancellable,
 	convertBook,
+	coverThumbnail,
 	exportLibrary,
 	fileName,
 	fileNameFor,
@@ -716,3 +717,113 @@ const resizeImage: ResizeImage = async (bytes, type, maxSide) => {
 		bitmap.close();
 	}
 };
+
+/**
+ * A small picture of an EPUB's cover (at most 160 pixels tall, as a JPEG
+ * data: URL of about 20 KB at most), for a list of books. Undefined when
+ * the book names no cover image, or where the browser can't draw one (no
+ * OffscreenCanvas).
+ */
+async function coverThumbnail(epub: Uint8Array): Promise<string | undefined> {
+	if (
+		typeof OffscreenCanvas === "undefined" ||
+		typeof createImageBitmap === "undefined"
+	) {
+		return undefined;
+	}
+	try {
+		const zip = await JSZip.loadAsync(epub);
+		const container = await zip.file("META-INF/container.xml")?.async("string");
+		const opfPath = container?.match(/full-path="([^"]+)"/)?.[1] ?? "";
+		const opf = (await zip.file(opfPath)?.async("string")) ?? "";
+		const items = [...opf.matchAll(/<(?:\w+:)?item\b[^>]*>/gu)].map(([tag]) => {
+			const attr = (name: string) =>
+				tag.match(
+					new RegExp(`\\s${name}\\s*=\\s*["']([^"']*)["']`, "u"),
+				)?.[1] ?? "";
+			return {
+				id: attr("id"),
+				href: attr("href"),
+				type: attr("media-type"),
+				properties: attr("properties"),
+			};
+		});
+		const images = items.filter((item) => item.type.startsWith("image/"));
+		const named =
+			opf.match(
+				/<meta\b[^>]*name=["']cover["'][^>]*content=["']([^"']+)["']/u,
+			)?.[1] ??
+			opf.match(
+				/<meta\b[^>]*content=["']([^"']+)["'][^>]*name=["']cover["']/u,
+			)?.[1];
+		const cover =
+			images.find((item) => /(^|\s)cover-image(\s|$)/u.test(item.properties)) ??
+			images.find((item) => named != null && item.id === named) ??
+			images.find((item) => /cover/iu.test(`${item.id} ${item.href}`));
+		if (!cover || cover.type === "image/svg+xml") {
+			return undefined;
+		}
+		const base = opfPath.includes("/")
+			? opfPath.slice(0, opfPath.lastIndexOf("/") + 1)
+			: "";
+		const path = decodeURIComponent(`${base}${cover.href}`)
+			.split("/")
+			.reduce<string[]>((parts, part) => {
+				if (part === "..") {
+					parts.pop();
+				} else if (part !== "." && part !== "") {
+					parts.push(part);
+				}
+				return parts;
+			}, [])
+			.join("/");
+		const bytes = await zip.file(path)?.async("uint8array");
+		if (!bytes) {
+			return undefined;
+		}
+		const bitmap = await createImageBitmap(
+			new Blob([bytes as Uint8Array<ArrayBuffer>], { type: cover.type }),
+		);
+		try {
+			for (const [tall, quality] of [
+				[160, 0.75],
+				[120, 0.6],
+				[90, 0.5],
+			] as const) {
+				const scale = Math.min(1, tall / bitmap.height);
+				const width = Math.max(1, Math.round(bitmap.width * scale));
+				const height = Math.max(1, Math.round(bitmap.height * scale));
+				const canvas = new OffscreenCanvas(width, height);
+				const context = canvas.getContext("2d");
+				if (!context) {
+					return undefined;
+				}
+				// a white page under transparent covers, for JPEG
+				context.fillStyle = "#fff";
+				context.fillRect(0, 0, width, height);
+				context.imageSmoothingQuality = "high";
+				context.drawImage(bitmap, 0, 0, width, height);
+				const blob = await canvas.convertToBlob({
+					type: "image/jpeg",
+					quality,
+				});
+				if (blob.size <= 15_000) {
+					return `data:${blob.type};base64,${base64(new Uint8Array(await blob.arrayBuffer()))}`;
+				}
+			}
+			return undefined;
+		} finally {
+			bitmap.close();
+		}
+	} catch {
+		return undefined;
+	}
+}
+
+function base64(bytes: Uint8Array): string {
+	let text = "";
+	for (let i = 0; i < bytes.length; i += 0x8000) {
+		text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	}
+	return btoa(text);
+}
