@@ -176,7 +176,10 @@ function wordAt(x,y){var c=caret(x,y);if(!c||!c.node||c.node.nodeType!==3)return
  var lang=box.getAttribute("lang")||root.getAttribute("lang")||"";var full=box.textContent,pos=full.indexOf(t)+s;
  return {word:word,lang:lang,rect:rect,key:lang+":"+word+":"+Math.round(rect.top+scrollY)+":"+Math.round(rect.left),sentence:sentenceOf(full,pos<0?0:pos)}}
 
-var fine=matchMedia("(hover:hover) and (pointer:fine)").matches,tPre=null,tShow=null,lastKey=null;
+// A tap is told by the pointer that made it, so touch screens on laptops
+// work too; with no pointer events, by the device.
+var tapPointer=!matchMedia("(hover:hover) and (pointer:fine)").matches,tPre=null,tShow=null,lastKey=null;
+d.addEventListener("pointerdown",function(e){tapPointer=e.pointerType==="touch"||e.pointerType==="pen"},{passive:true,capture:true});
 d.addEventListener("mousemove",function(e){if(!cfg.define||selPinned)return;if(e.target.closest&&e.target.closest("#lk"))return;
  if(e.target.closest&&e.target.closest("#lkset,.bar,#toc,#fnpop")){lastKey=null;clearTimeout(tPre);clearTimeout(tShow);if(lk)hideSoon();return}
  var w=wordAt(e.clientX,e.clientY);var k=w&&w.key;if(k===lastKey)return;lastKey=k;clearTimeout(tPre);clearTimeout(tShow);
@@ -184,7 +187,7 @@ d.addEventListener("mousemove",function(e){if(!cfg.define||selPinned)return;if(e
  if(lk&&lkFor===k){clearTimeout(hideTimer);return}
  tPre=setTimeout(function(){wiktionary(w.word,wikiLang(w.lang))},80);
  tShow=setTimeout(function(){showWord(w)},300)},{passive:true});
-d.addEventListener("click",function(e){if(fine||!cfg.define)return;var s=getSelection();if(s&&!s.isCollapsed)return;
+d.addEventListener("click",function(e){if(!tapPointer||!cfg.define)return;var s=getSelection();if(s&&!s.isCollapsed)return;
  if(e.target.closest("a,button,#lk,#lkset,.bar,#toc,#fnpop"))return;var w=wordAt(e.clientX,e.clientY);if(w){showWord(w)}else if(lk&&!e.target.closest("#lk"))hide()});
 
 // ---- selections: the published translation at once, the model's streamed in
@@ -223,11 +226,11 @@ function showSelection(sel){var r=sel.getRangeAt(0),text=sel.toString().replace(
 function checkSelection(){var s=getSelection();if(!s||s.isCollapsed||!s.rangeCount){if(selPinned){selPinned=false;hide()}return}
  var t=s.toString().trim();if(t.length<2||t.length>2000)return;var n=s.anchorNode&&(s.anchorNode.nodeType===3?s.anchorNode.parentElement:s.anchorNode);
  if(!n||!n.closest||!n.closest(".src,.tgt,.solo")||n.closest("#lk"))return;if(lk&&lkFor==="sel:"+t.replace(/\s+/g," "))return;showSelection(s)}
-d.addEventListener("selectionchange",function(){clearTimeout(selTimer);selTimer=setTimeout(checkSelection,fine?250:600)});
+d.addEventListener("selectionchange",function(){clearTimeout(selTimer);selTimer=setTimeout(checkSelection,tapPointer?600:250)});
 d.addEventListener("mousedown",function(e){if(lk&&!e.target.closest("#lk")){selPinned=false;hide()}});
 d.addEventListener("keydown",function(e){if(e.key==="Escape"&&(lk||setPanel)){selPinned=false;hide();closeSettings();e.stopPropagation();return}
  if((e.key==="d"||e.key==="D")&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!(e.target.closest&&e.target.closest("input,select,textarea"))){setDefine(!cfg.define)}},true);
-addEventListener("scroll",function(){if(lk&&!selPinned&&fine)hide()},{passive:true});
+addEventListener("scroll",function(){if(lk&&!selPinned&&!tapPointer)hide()},{passive:true});
 
 // ---- settings
 var setPanel=null;

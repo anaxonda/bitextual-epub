@@ -311,8 +311,11 @@ machine translation and look-ups need a connection. A new version of the site
 waits until you choose *Reload* on the notice that appears.
 
 **Where it works.** It uses only standard browser features (IndexedDB, a service
-worker), so it should work in any recent browser. The tests run it in Chromium,
-at desktop and phone sizes; Safari and Firefox haven't been tested yet. The library belongs to one browser on one device; nothing syncs
+worker). It has been checked in the three browser engines, Chromium (Chrome,
+Edge, Android), Firefox and WebKit (Safari), at desktop and phone sizes: keeping
+and opening books, reading, definitions, downloads, offline use and turning
+storage off. Not yet checked on a real iPhone: how long a Home Screen app keeps
+its books, and Apple Books' footnote popups. The library belongs to one browser on one device; nothing syncs
 between devices (use *Download all*). Browsers may clear a site's storage when
 space runs low, and Safari on iPhone and iPad does so after a few weeks without
 a visit unless the site is on the Home Screen, so keep a downloaded copy of
