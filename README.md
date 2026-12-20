@@ -149,13 +149,16 @@ node packages/cli/main.ts --translate "book.epub" --to English \
   labels cards from such books "machine translation", and tells the model the
   translation is only a guide.
 
-**Cost and speed:** the first 40 passages of *Madame Bovary* (38 needing
-translation) took 15 seconds and $0.0013 with `openai/gpt-6-luna` through OpenRouter
-(December 2026). Those were mostly short lines; scaled by length, the whole novel
-(about 3,150 passages, 700,000 characters) comes to roughly $0.20–0.30 including
-the running summaries, and about 15–20 minutes. Literary translation is where
-models are weakest (tone, dialect, wordplay): treat it as a reading aid, and prefer a
-published translation when there is one.
+**Cost, speed and quality** (`openai/gpt-6-luna` through OpenRouter, December 2026):
+Voltaire's *Candide* (French, about 30,000 words, 412 paragraphs) took 9 minutes
+and $0.057. Graded against the published English translation by a second model,
+246 paragraphs averaged 4.8 out of 5; 9 had a real error in meaning, mostly
+18th-century vocabulary (*feuillée* as "latrine" instead of "bower", *un petit homme
+noir* as "a little black man" instead of a little man in black). Quality did not
+drop towards the end, and names stayed consistent across all 30 chapters
+(Cunégonde, Thunder-ten-tronckh, "the old woman" every time). A full-length novel
+(about 700,000 characters) comes to roughly $0.20–0.30 and 30–40 minutes. Treat it
+as a reading aid, and prefer a published translation when there is one.
 
 ## Alignment planning
 
