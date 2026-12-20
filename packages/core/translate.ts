@@ -8,8 +8,6 @@
 // settled, and the last passages with their translations. The model returns
 // an updated summary and any new terms along with the translations.
 
-import { createHash } from "node:crypto";
-import { appendFile, readFile } from "node:fs/promises";
 import type { AlignedParagraphPair } from "./align.ts";
 
 export {
@@ -17,9 +15,9 @@ export {
 	createDeeplTranslator,
 	createLlmTranslator,
 	deeplTargetLanguage,
+	estimateTranslation,
 	deleteDeeplGlossary,
 	languageCode,
-	loadCache,
 	parseGlossary,
 	translatePassages,
 };
@@ -30,6 +28,7 @@ export type {
 	GlossaryTerm,
 	LlmConfig,
 	TranslateOptions,
+	TranslationEstimate,
 	Translator,
 };
 
@@ -74,6 +73,13 @@ type TranslateOptions = {
 	skipPattern?: RegExp;
 	/** Called with a note about a passage that may be incomplete. */
 	onWarning?: (message: string) => void;
+	/** Only these passages are translated (chosen chapters); the rest stay empty. */
+	only?: Set<number>;
+	/**
+	 * Passages that always start a new batch (chapter starts), so batches,
+	 * and so cached results, are the same whichever chapters are chosen.
+	 */
+	batchBreaks?: Set<number>;
 };
 
 const MAX_ITEMS = 30;
@@ -106,12 +112,39 @@ async function translatePassages(
 	}
 	// Translate the pieces as passages of their own, then join them back.
 	const owner = pieces.flatMap((parts, index) => parts.map(() => index));
+	const firstPiece = new Map<number, number>();
+	for (const [flatIndex, index] of owner.entries()) {
+		if (!firstPiece.has(index)) {
+			firstPiece.set(index, flatIndex);
+		}
+	}
 	const limit = options.limit;
+	const only = options.only;
+	const breaks = options.batchBreaks;
 	const translated = await translateWholePassages(pieces.flat(), {
 		...options,
 		...(limit === undefined
 			? {}
 			: { limit: owner.filter((index) => index < limit).length }),
+		...(only
+			? {
+					only: new Set(
+						owner.flatMap((index, flatIndex) =>
+							only.has(index) ? [flatIndex] : [],
+						),
+					),
+				}
+			: {}),
+		...(breaks
+			? {
+					batchBreaks: new Set(
+						[...breaks].flatMap((index) => {
+							const flatIndex = firstPiece.get(index);
+							return flatIndex == null ? [] : [flatIndex];
+						}),
+					),
+				}
+			: {}),
 	});
 	return passages.map((passage, index) => {
 		const parts = translated
@@ -153,42 +186,16 @@ async function translateWholePassages(
 	passages: string[],
 	options: TranslateOptions,
 ): Promise<AlignedParagraphPair[]> {
-	const maxItems = options.maxItems ?? MAX_ITEMS;
-	const maxChars = options.maxChars ?? MAX_CHARS;
-	const limit = Math.min(options.limit ?? passages.length, passages.length);
 	const pinned = options.glossary ?? [];
 	const learned = new Map<string, string>();
 	const translations: string[] = passages.map(() => "");
 	let storySoFar = "";
 	let cost = 0;
 
-	const toTranslate = passages
-		.slice(0, limit)
-		.map((text, index) => ({ index, text: text.trim() }))
-		.filter(
-			({ text }) => needsTranslation(text) && !options.skipPattern?.test(text),
-		);
+	const batches = planBatches(passages, options);
+	const toTranslate = batches.flat();
 	// translation length / source length, for every passage so far
 	const ratios: number[] = [];
-
-	const batches: Array<typeof toTranslate> = [];
-	let current: typeof toTranslate = [];
-	let chars = 0;
-	for (const passage of toTranslate) {
-		if (
-			current.length > 0 &&
-			(current.length >= maxItems || chars + passage.text.length > maxChars)
-		) {
-			batches.push(current);
-			current = [];
-			chars = 0;
-		}
-		current.push(passage);
-		chars += passage.text.length;
-	}
-	if (current.length > 0) {
-		batches.push(current);
-	}
 
 	let done = 0;
 	for (const batch of batches) {
@@ -294,7 +301,7 @@ async function translateWholePassages(
 		context: Omit<BatchRequest, "items" | "targetLanguage">,
 		purpose = "",
 	): Promise<BatchResult> {
-		const key = cacheKey(
+		const key = await cacheKey(
 			`${options.modelId ?? ""}${purpose ? `|${purpose}` : ""}`,
 			options.targetLanguage,
 			items,
@@ -417,48 +424,139 @@ function needsTranslation(text: string): boolean {
 	);
 }
 
-function cacheKey(
+type BatchPlanOptions = Pick<
+	TranslateOptions,
+	"limit" | "only" | "batchBreaks" | "skipPattern" | "maxItems" | "maxChars"
+>;
+
+/** The passages to translate, grouped into requests. */
+function planBatches(
+	passages: string[],
+	options: BatchPlanOptions,
+): Array<Array<{ index: number; text: string }>> {
+	const maxItems = options.maxItems ?? MAX_ITEMS;
+	const maxChars = options.maxChars ?? MAX_CHARS;
+	const limit = Math.min(options.limit ?? passages.length, passages.length);
+	const toTranslate = passages
+		.slice(0, limit)
+		.map((text, index) => ({ index, text: text.trim() }))
+		.filter(
+			({ index, text }) =>
+				(!options.only || options.only.has(index)) &&
+				needsTranslation(text) &&
+				!options.skipPattern?.test(text),
+		);
+	const breaks = [...(options.batchBreaks ?? [])].sort((a, b) => a - b);
+	const batches: Array<typeof toTranslate> = [];
+	let current: typeof toTranslate = [];
+	let chars = 0;
+	for (const passage of toTranslate) {
+		const previousIndex = current.at(-1)?.index ?? -1;
+		const crossesBreak = breaks.some(
+			(start) => start > previousIndex && start <= passage.index,
+		);
+		if (
+			current.length > 0 &&
+			(crossesBreak ||
+				current.length >= maxItems ||
+				chars + passage.text.length > maxChars)
+		) {
+			batches.push(current);
+			current = [];
+			chars = 0;
+		}
+		current.push(passage);
+		chars += passage.text.length;
+	}
+	if (current.length > 0) {
+		batches.push(current);
+	}
+	return batches;
+}
+
+type TranslationEstimate = {
+	paragraphs: number;
+	characters: number;
+	requests: number;
+	inputTokens: number;
+	outputTokens: number;
+	/** At the given prices; undefined without them. */
+	cost?: number;
+	seconds: number;
+};
+
+// Calibrated on Voltaire's Candide with openai/gpt-6-luna (December 2026):
+// 412 paragraphs, 9 minutes, $0.057.
+const CHARS_PER_TOKEN = 3.6;
+const PROMPT_TOKENS = Math.round(1900 / CHARS_PER_TOKEN);
+const CONTEXT_TOKENS = 450;
+const ANSWER_TOKENS = 600;
+const SECONDS_PER_REQUEST = 3;
+const SECONDS_PER_OUTPUT_TOKEN = 0.005;
+
+/**
+ * What translating these passages will take: requests, tokens, time, and
+ * cost at the given prices (US dollars per token).
+ */
+function estimateTranslation(
+	passages: string[],
+	options: BatchPlanOptions = {},
+	prices?: { input: number; output: number },
+): TranslationEstimate {
+	const batches = planBatches(splitPassages(passages, options), options);
+	const characters = batches.flat().reduce((sum, p) => sum + p.text.length, 0);
+	const paragraphs = new Set(batches.flat().map((p) => p.index)).size;
+	const requests = batches.length;
+	const textTokens = characters / CHARS_PER_TOKEN;
+	const inputTokens = Math.round(
+		requests * (PROMPT_TOKENS + CONTEXT_TOKENS) + textTokens + paragraphs * 8,
+	);
+	const outputTokens = Math.round(
+		requests * ANSWER_TOKENS + textTokens * 1.1 + paragraphs * 10,
+	);
+	return {
+		paragraphs,
+		characters,
+		requests,
+		inputTokens,
+		outputTokens,
+		...(prices
+			? { cost: inputTokens * prices.input + outputTokens * prices.output }
+			: {}),
+		seconds: Math.round(
+			requests * SECONDS_PER_REQUEST + outputTokens * SECONDS_PER_OUTPUT_TOKEN,
+		),
+	};
+}
+
+/** Long passages count as their pieces, as translatePassages sends them. */
+function splitPassages(
+	passages: string[],
+	options: BatchPlanOptions,
+): string[] {
+	return passages.some((passage) => passage.length > MAX_PASSAGE_CHARS) &&
+		!options.only &&
+		!options.batchBreaks
+		? passages.flatMap((passage) =>
+				splitLongPassage(passage, MAX_PASSAGE_CHARS),
+			)
+		: passages;
+}
+
+/** sha256 of the request, so a cache from another model or text is not reused. */
+async function cacheKey(
 	model: string,
 	targetLanguage: string,
 	items: Array<{ id: string; text: string }>,
-): string {
-	const hash = createHash("sha256");
-	hash.update(JSON.stringify([model, targetLanguage, items]));
-	return hash.digest("hex");
+): Promise<string> {
+	const data = new TextEncoder().encode(
+		JSON.stringify([model, targetLanguage, items]),
+	);
+	const digest = await globalThis.crypto.subtle.digest("SHA-256", data);
+	return Array.from(new Uint8Array(digest), (byte) =>
+		byte.toString(16).padStart(2, "0"),
+	).join("");
 }
-
-/** Reads a cache file of JSON lines ({key, result}); a missing file is empty. */
-async function loadCache(path: string): Promise<Map<string, BatchResult>> {
-	const cache = new Map<string, BatchResult>();
-	let text = "";
-	try {
-		text = await readFile(path, "utf8");
-	} catch {
-		return cache;
-	}
-	for (const line of text.split("\n")) {
-		if (!line.trim()) {
-			continue;
-		}
-		try {
-			const { key, result } = JSON.parse(line) as {
-				key: string;
-				result: BatchResult;
-			};
-			cache.set(key, result);
-		} catch {
-			// a line cut short by an interrupted run
-		}
-	}
-	return cache;
-}
-
-function cacheWriter(path: string) {
-	return async (key: string, result: BatchResult) => {
-		await appendFile(path, `${JSON.stringify({ key, result })}\n`, "utf8");
-	};
-}
-export { cacheWriter };
 
 /** Reads `source = target` lines; `#` starts a comment. */
 function parseGlossary(text: string): GlossaryTerm[] {

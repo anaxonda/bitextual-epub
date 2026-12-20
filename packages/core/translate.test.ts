@@ -329,6 +329,7 @@ test("DeepL: request shape, line breaks, context, and answer", async () => {
 	});
 	assert.equal(calls[0]?.url, "https://api-free.deepl.com/v2/translate");
 	const headers = calls[0]?.init.headers as Record<string, string>;
+	// biome-ignore lint/complexity/useLiteralKeys: index signature access
 	assert.equal(headers["Authorization"], "DeepL-Auth-Key key:fx");
 	const body = JSON.parse(String(calls[0]?.init.body));
 	assert.deepEqual(body.text, ["Primera línea<br/>segunda &amp; última"]);

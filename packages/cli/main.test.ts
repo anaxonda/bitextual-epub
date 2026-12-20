@@ -1,10 +1,8 @@
 import { strict as assert } from "node:assert";
 import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { fixturePath } from "@bitextual/test/util.ts";
-import beautify from "js-beautify";
 import JSZip from "jszip";
 import { go, goTranslate } from "./main.ts";
 
@@ -17,20 +15,25 @@ test("main", { timeout: 120_000 }, async (t) => {
 });
 
 async function testMainHtml() {
-	const __filename = fileURLToPath(import.meta.url);
-	const __dirname = dirname(__filename);
-	const alignedPath = join(__dirname, "test", "bovary.aligned.cli.html");
-	const expected = await readFile(alignedPath, "utf-8");
-
 	const bovaryFrench = fixturePath("bovary.french.epub");
 	const bovaryEnglish = fixturePath("bovary.english.epub");
-	const result = await go(["--html", bovaryFrench, bovaryEnglish]);
-	const resultText = new TextDecoder().decode(result);
-
-	// beautification simplifies diff
-	const resultBeautified = beautify.html(resultText);
-	const expectedBeautified = beautify.html(expected);
-	assert.strictEqual(resultBeautified, expectedBeautified);
+	const html = new TextDecoder().decode(
+		await go(["--html", bovaryFrench, bovaryEnglish]),
+	);
+	// one self-contained page: no external scripts, styles or images
+	assert.doesNotMatch(
+		html,
+		/<script[^>]+src=|<link[^>]+stylesheet|src="https?:/,
+	);
+	const pairs = html.match(/class="pair[ "]/g) ?? [];
+	assert.ok(pairs.length > 2500, `${pairs.length} paragraph pairs`);
+	assert.match(html, /<nav id="toc"/);
+	assert.match(html, /<h1>Madame Bovary<\/h1>/);
+	// the first chapter's opening, with its translation beside it
+	assert.match(
+		html,
+		/Nous étions à l'Étude[\s\S]{0,800}class="tgt"[^>]*>We were in class/,
+	);
 }
 
 async function testMainRepairEpub() {
@@ -164,4 +167,68 @@ test("--translate writes machine-translated footnotes", async () => {
 	assert.match(all, /bitextual-note-ref/);
 	// the cache now holds the finished batch
 	assert.ok((await readFile(cache, "utf8")).includes("Machine passage"));
+});
+
+test("--translate --chapters translates only those chapters", async () => {
+	const { mkdtemp } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const cache = join(await mkdtemp(join(tmpdir(), "bt-")), "cache.jsonl");
+	const listing = new TextDecoder().decode(
+		await goTranslate([fixturePath("bovary.french.epub"), "--list-chapters"]),
+	);
+	assert.match(listing, /^\s+1\. .+\(\d+ paragraphs?/m);
+	assert.match(listing, /Whole book: \d+ paragraphs/);
+	const seen: string[] = [];
+	const epub = await goTranslate(
+		[fixturePath("bovary.french.epub"), "--chapters", "3", "--cache", cache],
+		async (request) => {
+			seen.push(...request.items.map((item) => item.text));
+			return {
+				translations: request.items.map(({ id }) => ({ id, text: `MT ${id}` })),
+				storySoFar: "",
+				newTerms: [],
+			};
+		},
+	);
+	const chapterThree = listing.match(/^\s+3\. .+\((\d+) paragraphs?/m);
+	assert.ok(chapterThree);
+	assert.ok(seen.length > 0 && seen.length <= Number(chapterThree[1]));
+	const zip = await JSZip.loadAsync(epub);
+	const notes = (
+		await Promise.all(
+			Object.values(zip.files)
+				.filter((file) => file.name.includes("bitextual-notes"))
+				.map((file) => file.async("text")),
+		)
+	).join("");
+	// a long paragraph is sent in pieces, so there can be fewer notes than pieces
+	const noteCount = (notes.match(/<aside/g) ?? []).length;
+	assert.ok(noteCount > 0 && noteCount <= seen.length, `${noteCount} notes`);
+});
+
+test("--translate --html writes the reader", async () => {
+	const html = new TextDecoder().decode(
+		await goTranslate(
+			[
+				fixturePath("bovary.french.epub"),
+				"--limit",
+				"12",
+				"--html",
+				"--cache",
+				join(
+					await (await import("node:fs/promises")).mkdtemp(
+						join((await import("node:os")).tmpdir(), "bt-"),
+					),
+					"c.jsonl",
+				),
+			],
+			async (request) => ({
+				translations: request.items.map(({ id }) => ({ id, text: `MT ${id}` })),
+				storySoFar: "",
+				newTerms: [],
+			}),
+		),
+	);
+	assert.match(html, /class="mt-note"/);
+	assert.match(html, /class="tgt"[^>]*>MT \d+/);
 });

@@ -87,8 +87,10 @@ const CONTAINER_TAGS = new Set([
 	"main",
 ]);
 const MAX_BLOCKS_PER_PART = 90;
-// biome-ignore lint/complexity/useLiteralKeys: tsconfig requires bracket access for index signatures
-const ENABLE_SPLITTING = process.env["BITEXTUAL_ENABLE_EPUB_SPLIT"] === "1";
+const ENABLE_SPLITTING =
+	typeof process !== "undefined" &&
+	// biome-ignore lint/complexity/useLiteralKeys: tsconfig requires bracket access for index signatures
+	process.env["BITEXTUAL_ENABLE_EPUB_SPLIT"] === "1";
 
 async function createBilingualEpub(
 	sourceEpubBytes: ArrayBuffer,

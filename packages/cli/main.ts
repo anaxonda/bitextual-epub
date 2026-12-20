@@ -7,38 +7,49 @@ import {
 	type AlignmentConfig,
 	type AlignmentReport,
 	alignTextSectionsWithReport,
-	alignTexts,
 	mergeTargetChapterRangesForSource,
 	splitSectionsAtChapterHeadings,
 	withoutGutenbergLicense,
 } from "@bitextual/core/align.ts";
 import {
 	type BilingualEpubMode,
-	createBilingualEpub,
 	createTranslatedEpub,
 	repairSourceEpub,
-	translationUnits,
 } from "@bitextual/core/bilingual-epub.ts";
+import { readBookForTranslation } from "@bitextual/core/book.ts";
+import {
+	type Chapter,
+	parseChapterSelection,
+} from "@bitextual/core/chapters.ts";
 import {
 	epubSections,
 	epubSpineDocuments,
 	epubToText,
 } from "@bitextual/core/epub.ts";
+import {
+	alignBooks,
+	bilingualEpubFromAlignment,
+} from "@bitextual/core/pipeline.ts";
+import { createReaderHtml } from "@bitextual/core/reader.ts";
 import { createAlignmentSidecar } from "@bitextual/core/sidecar.ts";
 import {
 	type BatchResult,
-	cacheWriter,
 	createDeeplGlossary,
 	createDeeplTranslator,
 	createLlmTranslator,
 	deeplTargetLanguage,
 	deleteDeeplGlossary,
+	estimateTranslation,
 	languageCode,
-	loadCache,
 	parseGlossary,
+	type TranslationEstimate,
 	type Translator,
 	translatePassages,
 } from "@bitextual/core/translate.ts";
+import {
+	cacheWriter,
+	loadCache,
+} from "@bitextual/core/translate-cache-node.ts";
 import { franc } from "franc-min";
 import pkg from "./package.json" with { type: "json" };
 
@@ -54,24 +65,26 @@ async function main() {
 	}
 }
 
-async function go(args: string[]): Promise<Uint8Array> {
-	if (args[0] === "--translate") {
-		return goTranslate(args.slice(1));
+async function go(allArgs: string[]): Promise<Uint8Array> {
+	if (allArgs[0] === "--translate") {
+		return goTranslate(allArgs.slice(1));
 	}
+	const repair = !allArgs.includes("--no-repair");
+	const args = allArgs.filter((arg) => arg !== "--no-repair");
 	if (args.length !== 3) {
 		throw new Error(`Invalid number of arguments: ${args.length}`);
 	}
 
 	const [outFormat, sourcePath, targetPath] = args as [string, string, string];
 	if (outFormat === "--html") {
-		const html = await goHtml(sourcePath, targetPath);
-		return new TextEncoder().encode(html);
+		const epub = await goEpub(sourcePath, targetPath, "footnotes", repair);
+		return new TextEncoder().encode(await createReaderHtml(epub));
 	}
 	if (outFormat === "--epub") {
-		return goEpub(sourcePath, targetPath, "footnotes");
+		return goEpub(sourcePath, targetPath, "footnotes", repair);
 	}
 	if (outFormat === "--inline-epub") {
-		return goEpub(sourcePath, targetPath, "inline");
+		return goEpub(sourcePath, targetPath, "inline", repair);
 	}
 	if (outFormat === "--repair-epub") {
 		return goRepairEpub(sourcePath, targetPath);
@@ -116,38 +129,54 @@ async function goRepairEpub(sourcePath: string, targetPath: string) {
 	return repaired.epub;
 }
 
-async function goHtml(sourcePath: string, targetPath: string) {
-	const ctx = await alignmentContext(sourcePath, targetPath);
-	return alignTexts(
-		ctx.sourceText.title,
-		ctx.sourceText.text,
-		ctx.targetText.text,
-		ctx.alignConfig,
-	);
-}
-
 async function goEpub(
 	sourcePath: string,
 	targetPath: string,
 	mode: BilingualEpubMode,
-) {
-	const ctx = await alignmentContext(sourcePath, targetPath);
-	const { alignedParagraphs, report } = await alignTextSectionsWithReport(
-		ctx.sourceText.text,
-		ctx.targetText.text,
-		ctx.sourceSections,
-		ctx.targetSections,
-		ctx.alignConfig,
+	repair: boolean,
+): Promise<Uint8Array> {
+	const [source, target] = await Promise.all([
+		readFile(sourcePath),
+		readFile(targetPath),
+	]);
+	const books = await alignBooks(
+		source,
+		target,
+		loadDictionaryFromDisk,
+		new Map([["version", `${pkg.name}@${pkg.version}`]]),
 	);
-	writeAlignmentReport(report);
-	return createBilingualEpub(
-		ctx.sourceEpubBytes,
-		ctx.sourceText.title,
-		ctx.alignConfig.targetLang,
-		alignedParagraphs,
-		ctx.sourceSpineDocuments,
-		mode,
-	);
+	if (!books.dictionaryFound) {
+		console.error(
+			`No dictionary found for ${books.sourceLang}-${books.targetLang}`,
+		);
+	}
+	writeAlignmentReport(books.report);
+	const { epub, repaired } = await bilingualEpubFromAlignment(books, mode, {
+		repair,
+	});
+	if (repaired.length > 0) {
+		console.error(
+			`restored ${repaired.length} chapter headings the original was missing, from the translation (--no-repair to keep the original's)`,
+		);
+	}
+	return epub;
+}
+
+async function loadDictionaryFromDisk(
+	targetLang: string,
+	sourceLang: string,
+): Promise<Uint8Array | undefined> {
+	try {
+		return await readFile(
+			fileURLToPath(
+				import.meta.resolve(
+					`@bitextual/core/dictionaries/${targetLang}-${sourceLang}.dic`,
+				),
+			),
+		);
+	} catch {
+		return undefined;
+	}
 }
 
 async function goSidecar(sourcePath: string, targetPath: string) {
@@ -276,6 +305,10 @@ async function goTranslate(
 			skip: { type: "string" },
 			cache: { type: "string" },
 			inline: { type: "boolean", default: false },
+			html: { type: "boolean", default: false },
+			chapters: { type: "string" },
+			"list-chapters": { type: "boolean", default: false },
+			estimate: { type: "boolean", default: false },
 			help: { type: "boolean", default: false },
 		},
 	});
@@ -283,15 +316,38 @@ async function goTranslate(
 		throw new Error(TRANSLATE_HELP);
 	}
 	const bookPath = positionals[0] as string;
-	const bookBytes = Uint8Array.from(await readFile(bookPath)).buffer;
-	const [book, spine] = await Promise.all([
-		epubToText(bookBytes),
-		epubSpineDocuments(bookBytes),
-	]);
-	// One unit per paragraph element of the book, the elements the notes
-	// attach to; text outside any paragraph has nowhere to go.
-	const units = gutenbergBody(translationUnits(spine));
+	const book = await readBookForTranslation(await readFile(bookPath));
+	const { spine, units, chapters } = book;
+	const bookBytes = book.bytes;
 	const passages = units.map((unit) => unit.text);
+	const chosen = values.chapters
+		? parseChapterSelection(values.chapters, chapters.length)
+		: undefined;
+	const only = chosen
+		? new Set(
+				chosen.flatMap((number) => {
+					const chapter = chapters[number - 1];
+					return chapter
+						? Array.from(
+								{ length: chapter.end - chapter.start },
+								(_, i) => chapter.start + i,
+							)
+						: [];
+				}),
+			)
+		: undefined;
+	if (values["list-chapters"] || values.estimate) {
+		const prices = await modelPrices(values.provider, values.model);
+		return new TextEncoder().encode(
+			describeTranslation(chapters, passages, {
+				...(only ? { only } : {}),
+				batchBreaks: book.chapterStarts,
+				...(prices ? { prices } : {}),
+				listChapters: values["list-chapters"],
+				...(chosen ? { chosen } : {}),
+			}),
+		);
+	}
 	const glossary = values.glossary
 		? parseGlossary(await readFile(values.glossary, "utf8"))
 		: [];
@@ -306,7 +362,7 @@ async function goTranslate(
 		const targetLang = deeplTargetLanguage(values.to);
 		const sourceLang = values.from
 			? deeplTargetLanguage(values.from).split("-")[0]
-			: deeplSourceLanguage(book.text);
+			: deeplSourceLanguage(units.map((unit) => unit.text).join("\n"));
 		if (glossary.length > 0) {
 			if (!sourceLang) {
 				throw new Error(
@@ -354,6 +410,8 @@ async function goTranslate(
 	const started = Date.now();
 	const pairs = await translatePassages(passages, {
 		...(skipPattern ? { skipPattern } : {}),
+		...(only ? { only } : {}),
+		batchBreaks: book.chapterStarts,
 		onWarning: (message) => console.error(`warning: ${message}`),
 		targetLanguage: values.to,
 		translator,
@@ -377,15 +435,102 @@ async function goTranslate(
 	if (deeplGlossary) {
 		await deleteDeeplGlossary(deeplGlossary.apiKey, deeplGlossary.id);
 	}
-	return createTranslatedEpub(
+	const epub = await createTranslatedEpub(
 		bookBytes,
 		spine,
 		units,
 		pairs.map(([, translation]) => translation[0] ?? ""),
 		languageCode(values.to),
-		values.inline ? "inline" : "footnotes",
+		values.inline && !values.html ? "inline" : "footnotes",
 		{ machineTranslation: true },
 	);
+	return values.html
+		? new TextEncoder().encode(await createReaderHtml(epub))
+		: epub;
+}
+
+/** US dollars per token for an OpenRouter model, from its public price list. */
+async function modelPrices(
+	provider: string,
+	model: string | undefined,
+): Promise<{ input: number; output: number } | undefined> {
+	if (provider !== "openrouter") {
+		return undefined;
+	}
+	const id = model ?? "openai/gpt-6-luna";
+	try {
+		const response = await fetch("https://openrouter.ai/api/v1/models", {
+			headers: { "User-Agent": "bitextual-epub" },
+			signal: AbortSignal.timeout(20_000),
+		});
+		const data = (await response.json()) as {
+			data: Array<{
+				id: string;
+				pricing: { prompt: string; completion: string };
+			}>;
+		};
+		const entry = data.data.find((item) => item.id === id);
+		return entry
+			? {
+					input: Number(entry.pricing.prompt),
+					output: Number(entry.pricing.completion),
+				}
+			: undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function describeTranslation(
+	chapters: Chapter[],
+	passages: string[],
+	options: {
+		only?: Set<number>;
+		batchBreaks: Set<number>;
+		prices?: { input: number; output: number };
+		listChapters: boolean;
+		chosen?: number[];
+	},
+): string {
+	const money = (estimate: TranslationEstimate) =>
+		estimate.cost == null
+			? ""
+			: estimate.cost < 0.001
+				? ", under $0.001"
+				: `, about $${estimate.cost.toFixed(estimate.cost < 0.1 ? 3 : 2)}`;
+	const lines: string[] = [];
+	if (options.listChapters) {
+		for (const chapter of chapters) {
+			const range = new Set(
+				Array.from(
+					{ length: chapter.end - chapter.start },
+					(_, i) => chapter.start + i,
+				),
+			);
+			const estimate = estimateTranslation(
+				passages,
+				{ only: range, batchBreaks: options.batchBreaks },
+				options.prices,
+			);
+			const mark = options.chosen?.includes(chapter.number) ? "*" : " ";
+			lines.push(
+				`${mark}${String(chapter.number).padStart(3)}. ${chapter.title.slice(0, 60)} (${chapter.paragraphs} paragraph${chapter.paragraphs === 1 ? "" : "s"}${money(estimate)})`,
+			);
+		}
+	}
+	const total = estimateTranslation(
+		passages,
+		{
+			...(options.only ? { only: options.only } : {}),
+			batchBreaks: options.batchBreaks,
+		},
+		options.prices,
+	);
+	const minutes = Math.max(1, Math.round(total.seconds / 60));
+	lines.push(
+		`${options.chosen ? `Chapters ${options.chosen.join(",")}` : "Whole book"}: ${total.paragraphs} paragraphs, ${total.requests} requests, about ${minutes} min${money(total)}${options.prices ? "" : " (no price known for this model)"}`,
+	);
+	return `${lines.join("\n")}\n`;
 }
 
 async function llmConfig(values: {
@@ -417,6 +562,7 @@ async function llmConfig(values: {
 		}
 		return {
 			url: `${values["base-url"].replace(/\/$/, "")}/chat/completions`,
+			// biome-ignore lint/complexity/useLiteralKeys: index signature access
 			apiKey: env["LLM_API_KEY"] ?? "none",
 			model: values.model,
 		};
@@ -479,19 +625,6 @@ function deeplSourceLanguage(text: string): string | undefined {
 
 // Project Gutenberg books carry a licence before "*** START OF THE PROJECT
 // GUTENBERG EBOOK …" and after "*** END OF …": not part of the book.
-function gutenbergBody<T extends { text: string }>(units: T[]): T[] {
-	const start = units.findIndex((unit) =>
-		/\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(unit.text),
-	);
-	const end = units.findIndex((unit) =>
-		/\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(unit.text),
-	);
-	if (start < 0 && end < 0) {
-		return units;
-	}
-	return units.slice(start + 1, end < 0 ? units.length : end);
-}
-
 function requireKey(
 	env: Record<string, string | undefined>,
 	...names: string[]

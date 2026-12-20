@@ -21,6 +21,7 @@
 		"@bitextual/hunalign": "^0.0.3",
 		"@xmldom/xmldom": "^0.9.8",
 		"html-to-text": "^9.0.5",
-		"jszip": "^3.10.1"
+		"jszip": "^3.10.1",
+		"franc-min": "^6.2.0"
 	}
 }

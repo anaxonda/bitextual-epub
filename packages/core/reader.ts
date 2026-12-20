@@ -1,0 +1,535 @@
+// A bilingual book as one self-contained HTML file for reading in a
+// browser: original and translation paragraph by paragraph, with a table of
+// contents, search, three layouts and remembered position. It is built from
+// a footnote EPUB (either kind: aligned or machine-translated), so the
+// book's own formatting, headings and images carry over.
+
+import type { Element, Node } from "@xmldom/xmldom";
+import { DOMParser, MIME_TYPE } from "@xmldom/xmldom";
+import JSZip from "jszip";
+import { epubTableOfContents, type TocEntry } from "./chapters.ts";
+import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
+
+export { createReaderHtml, READER_SCRIPT };
+
+type Block =
+	| {
+			kind: "pair";
+			source: string;
+			target: string;
+			machine: boolean;
+			tag: string;
+	  }
+	| { kind: "text"; html: string; tag: string }
+	| { kind: "image"; src: string; alt: string };
+
+type Section = { title: string; depth: number; blocks: Block[] };
+
+const INLINE_TAGS = new Set([
+	"em",
+	"i",
+	"b",
+	"strong",
+	"u",
+	"small",
+	"sup",
+	"sub",
+	"span",
+	"a",
+	"cite",
+	"abbr",
+	"q",
+	"s",
+	"del",
+	"ins",
+	"mark",
+	"code",
+	"var",
+	"dfn",
+	"bdi",
+	"bdo",
+]);
+const KEEP_INLINE = new Set([
+	"em",
+	"i",
+	"b",
+	"strong",
+	"u",
+	"small",
+	"sup",
+	"sub",
+	"cite",
+	"q",
+	"s",
+	"del",
+	"mark",
+	"code",
+]);
+const BLOCK_TAGS = new Set([
+	"p",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+	"li",
+	"dd",
+	"dt",
+	"figcaption",
+	"caption",
+	"td",
+	"th",
+	"pre",
+]);
+const MAX_IMAGE_BYTES = 1_500_000;
+
+async function createReaderHtml(
+	footnoteEpub: Uint8Array | ArrayBuffer,
+): Promise<string> {
+	const zip = await JSZip.loadAsync(footnoteEpub);
+	const parser = new DOMParser({ onError: () => {} });
+	const container = await zip.file("META-INF/container.xml")?.async("string");
+	const opfPath = container?.match(/full-path="([^"]+)"/)?.[1] ?? "";
+	const opfText = (await zip.file(opfPath)?.async("string")) ?? "";
+	const opf = parser.parseFromString(opfText, MIME_TYPE.XML_TEXT);
+	const meta = (tag: string) =>
+		(opf.getElementsByTagName(tag)[0]?.textContent ?? "").trim();
+	const title = meta("dc:title") || "Book";
+	const author = meta("dc:creator");
+	const sourceLang = meta("dc:language");
+
+	const manifest = new Map<string, { href: string; type: string }>();
+	for (const item of Array.from(opf.getElementsByTagName("item"))) {
+		manifest.set(item.getAttribute("id") ?? "", {
+			href: resolve(opfPath, item.getAttribute("href") ?? ""),
+			type: item.getAttribute("media-type") ?? "",
+		});
+	}
+	const spinePaths = Array.from(opf.getElementsByTagName("itemref"))
+		.map((ref) => manifest.get(ref.getAttribute("idref") ?? "")?.href ?? "")
+		.filter((path) => path && !path.includes(".bitextual-notes."));
+
+	// Every note, by "<notes file>#<id>".
+	const notes = new Map<
+		string,
+		{ html: string; machine: boolean; lang: string }
+	>();
+	for (const name of Object.keys(zip.files)) {
+		if (!name.includes(".bitextual-notes.")) {
+			continue;
+		}
+		const doc = parser.parseFromString(
+			(await zip.file(name)?.async("string")) ?? "",
+			MIME_TYPE.XML_APPLICATION,
+		);
+		for (const aside of Array.from(doc.getElementsByTagName("aside"))) {
+			const p = aside.getElementsByTagName("p")[0];
+			notes.set(`${name}#${aside.getAttribute("id") ?? ""}`, {
+				html: p ? inlineHtml(p) : "",
+				machine: (aside.getAttribute("class") ?? "").includes(
+					"bitextual-machine-translation",
+				),
+				lang: p?.getAttribute("lang") ?? "",
+			});
+		}
+	}
+
+	const toc = (await epubTableOfContents(footnoteEpub)).filter(
+		(entry) => entry.depth <= 1,
+	);
+	const sections: Section[] = [{ title: "", depth: 0, blocks: [] }];
+	let targetLang = "";
+	let machine = false;
+
+	const startSection = (entry: TocEntry) => {
+		const last = sections.at(-1);
+		if (last && last.blocks.length === 0 && !last.title) {
+			last.title = entry.label;
+			last.depth = entry.depth;
+			return;
+		}
+		sections.push({ title: entry.label, depth: entry.depth, blocks: [] });
+	};
+
+	for (const path of spinePaths) {
+		const text = await zip.file(path)?.async("string");
+		if (!text) {
+			continue;
+		}
+		const doc = parser.parseFromString(text, MIME_TYPE.XML_APPLICATION);
+		const body = doc.getElementsByTagName("body")[0];
+		if (!body) {
+			continue;
+		}
+		const entriesHere = toc.filter((entry) => entry.path === path);
+		const byFragment = new Map(
+			entriesHere.filter((e) => e.fragment).map((e) => [e.fragment, e]),
+		);
+		for (const entry of entriesHere.filter((e) => !e.fragment)) {
+			startSection(entry);
+		}
+		const visit = (node: Node) => {
+			if (node.nodeType !== 1) {
+				return;
+			}
+			const element = node as Element;
+			const tag = element.tagName.toLowerCase();
+			const id = element.getAttribute("id");
+			const entry = id ? byFragment.get(id) : undefined;
+			if (entry) {
+				startSection(entry);
+				byFragment.delete(id ?? "");
+			}
+			if (tag === "img" || tag === "image") {
+				const src = imageRef(element, path);
+				if (src) {
+					current().blocks.push({
+						kind: "image",
+						src,
+						alt: element.getAttribute("alt") ?? "",
+					});
+				}
+				return;
+			}
+			const ref = noteRef(element);
+			if (ref && (BLOCK_TAGS.has(tag) || !hasBlockChild(element))) {
+				const href = ref.getAttribute("href") ?? "";
+				const [file = "", fragment = ""] = href.split("#");
+				const note = notes.get(`${resolve(path, file)}#${fragment}`);
+				if (note) {
+					targetLang ||= note.lang;
+					machine ||= note.machine;
+				}
+				pushImages(element, path);
+				current().blocks.push({
+					kind: "pair",
+					source: inlineHtml(element, ref),
+					target: note?.html ?? "",
+					machine: note?.machine ?? false,
+					tag: /^h[1-6]$/.test(tag) ? tag : "p",
+				});
+				return;
+			}
+			if (BLOCK_TAGS.has(tag) && !hasBlockChild(element)) {
+				pushImages(element, path);
+				const html = inlineHtml(element);
+				if (html.replace(/<[^>]+>/g, "").trim()) {
+					current().blocks.push({
+						kind: "text",
+						html,
+						tag: /^h[1-6]$/.test(tag) ? tag : "p",
+					});
+				}
+				return;
+			}
+			for (let child = element.firstChild; child; child = child.nextSibling) {
+				visit(child);
+			}
+		};
+		const current = () => sections.at(-1) as Section;
+		const pushImages = (element: Element, base: string) => {
+			for (const img of [
+				...Array.from(element.getElementsByTagName("img")),
+				...Array.from(element.getElementsByTagName("image")),
+			]) {
+				const src = imageRef(img, base);
+				if (src) {
+					current().blocks.push({
+						kind: "image",
+						src,
+						alt: img.getAttribute("alt") ?? "",
+					});
+				}
+			}
+		};
+		for (let child = body.firstChild; child; child = child.nextSibling) {
+			visit(child);
+		}
+	}
+
+	// Without a usable table of contents, headings make the chapters.
+	const kept = sections.filter((section) => section.blocks.length > 0);
+	const finalSections =
+		kept.length > 1 ? kept : splitAtHeadings(kept[0]?.blocks ?? []);
+	await embedImages(finalSections, zip);
+	return renderHtml({
+		title,
+		author,
+		sourceLang,
+		targetLang,
+		machine,
+		sections: finalSections,
+	});
+}
+
+function splitAtHeadings(blocks: Block[]): Section[] {
+	const sections: Section[] = [];
+	for (const block of blocks) {
+		const heading =
+			block.kind !== "image" && /^h[1-3]$/.test(block.tag)
+				? plain(block.kind === "pair" ? block.source : block.html)
+				: "";
+		if (heading || sections.length === 0) {
+			sections.push({ title: heading, depth: 0, blocks: [] });
+		}
+		sections.at(-1)?.blocks.push(block);
+	}
+	return sections;
+}
+
+function noteRef(element: Element): Element | undefined {
+	for (const a of Array.from(element.getElementsByTagName("a"))) {
+		if ((a.getAttribute("class") ?? "").includes("bitextual-note-ref")) {
+			return a;
+		}
+	}
+	return undefined;
+}
+
+function hasBlockChild(element: Element): boolean {
+	for (let child = element.firstChild; child; child = child.nextSibling) {
+		if (child.nodeType === 1) {
+			const tag = (child as Element).tagName.toLowerCase();
+			if (
+				!INLINE_TAGS.has(tag) &&
+				tag !== "br" &&
+				tag !== "img" &&
+				tag !== "image"
+			) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+/** The element's contents as safe inline HTML: emphasis kept, the rest as text. */
+function inlineHtml(element: Element, skip?: Element): string {
+	let out = "";
+	for (let child = element.firstChild; child; child = child.nextSibling) {
+		if (child === skip) {
+			continue;
+		}
+		if (child.nodeType === 3 || child.nodeType === 4) {
+			out += escapeHtml(child.nodeValue ?? "");
+			continue;
+		}
+		if (child.nodeType !== 1) {
+			continue;
+		}
+		const tag = (child as Element).tagName.toLowerCase();
+		if (tag === "br") {
+			out += "<br>";
+			continue;
+		}
+		if (tag === "img" || tag === "image") {
+			continue;
+		}
+		const inner = inlineHtml(child as Element, skip);
+		out += KEEP_INLINE.has(tag) ? `<${tag}>${inner}</${tag}>` : inner;
+	}
+	return out
+		.replace(/\s+/g, " ")
+		.replace(/\s*<br>\s*/g, "<br>")
+		.trim();
+}
+
+/** A placeholder "zip:<path>" for the image, embedded later. */
+function imageRef(element: Element, base: string): string | undefined {
+	const href =
+		element.getAttribute("src") ??
+		element.getAttribute("xlink:href") ??
+		element.getAttribute("href") ??
+		"";
+	if (!href || href.startsWith("data:")) {
+		return href || undefined;
+	}
+	return `zip:${resolve(base, decodeURIComponent(href))}`;
+}
+
+const IMAGE_TYPES: Record<string, string> = {
+	jpg: "image/jpeg",
+	jpeg: "image/jpeg",
+	png: "image/png",
+	gif: "image/gif",
+	svg: "image/svg+xml",
+	webp: "image/webp",
+};
+
+/** Replaces "zip:" image placeholders with data URIs; drops missing or huge ones. */
+async function embedImages(sections: Section[], zip: JSZip): Promise<void> {
+	const cache = new Map<string, string | undefined>();
+	for (const section of sections) {
+		const kept: Block[] = [];
+		for (const block of section.blocks) {
+			if (block.kind !== "image" || !block.src.startsWith("zip:")) {
+				kept.push(block);
+				continue;
+			}
+			const path = block.src.slice(4);
+			if (!cache.has(path)) {
+				const file = zip.file(path);
+				const bytes = file ? await file.async("base64") : "";
+				const type = IMAGE_TYPES[path.split(".").pop()?.toLowerCase() ?? ""];
+				cache.set(
+					path,
+					bytes && type && bytes.length * 0.75 <= MAX_IMAGE_BYTES
+						? `data:${type};base64,${bytes}`
+						: undefined,
+				);
+			}
+			const src = cache.get(path);
+			if (src) {
+				kept.push({ ...block, src });
+			}
+		}
+		section.blocks = kept;
+	}
+}
+
+function plain(html: string): string {
+	return html
+		.replace(/<[^>]+>/g, "")
+		.replace(/&[a-z#0-9]+;/gi, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function escapeHtml(text: string): string {
+	return text
+		.replaceAll("&", "&amp;")
+		.replaceAll("<", "&lt;")
+		.replaceAll(">", "&gt;");
+}
+
+function escapeAttr(text: string): string {
+	return escapeHtml(text).replaceAll('"', "&quot;");
+}
+
+function resolve(base: string, href: string): string {
+	const parts = base.split("/").slice(0, -1);
+	for (const part of href.split("/")) {
+		if (part === "..") {
+			parts.pop();
+		} else if (part && part !== ".") {
+			parts.push(part);
+		}
+	}
+	return parts.join("/");
+}
+
+const LANGUAGE_NAMES: Record<string, string> = {
+	en: "English",
+	eng: "English",
+	fr: "French",
+	fra: "French",
+	es: "Spanish",
+	spa: "Spanish",
+	de: "German",
+	deu: "German",
+	it: "Italian",
+	ita: "Italian",
+	pt: "Portuguese",
+	por: "Portuguese",
+	nl: "Dutch",
+	nld: "Dutch",
+	ru: "Russian",
+	rus: "Russian",
+	ja: "Japanese",
+	jpn: "Japanese",
+	zh: "Chinese",
+	cmn: "Chinese",
+	tr: "Turkish",
+	tur: "Turkish",
+	pl: "Polish",
+	pol: "Polish",
+	sv: "Swedish",
+	swe: "Swedish",
+};
+
+function languageName(code: string): string {
+	const key = code.toLowerCase().split("-")[0] ?? "";
+	return LANGUAGE_NAMES[key] ?? code;
+}
+
+function renderHtml(book: {
+	title: string;
+	author: string;
+	sourceLang: string;
+	targetLang: string;
+	machine: boolean;
+	sections: Section[];
+}): string {
+	let pairIndex = 0;
+	const sectionsHtml = book.sections
+		.map((section, index) => {
+			const blocks = section.blocks
+				.map((block) => {
+					if (block.kind === "image") {
+						return `<figure class="img"><img src="${escapeAttr(block.src)}" alt="${escapeAttr(block.alt)}" loading="lazy"></figure>`;
+					}
+					if (block.kind === "text") {
+						return `<${block.tag} class="solo">${block.html}</${block.tag}>`;
+					}
+					pairIndex += 1;
+					const heading = block.tag !== "p" ? ` heading ${block.tag}` : "";
+					const target = block.target
+						? `<div class="tgt" lang="${escapeAttr(book.targetLang)}">${block.target}</div>`
+						: `<div class="tgt none"></div>`;
+					return `<div class="pair${heading}" id="p${pairIndex}"><div class="src" lang="${escapeAttr(book.sourceLang)}">${block.source}</div>${target}</div>`;
+				})
+				.join("\n");
+			return `<section class="chapter" id="c${index + 1}" data-title="${escapeAttr(section.title || `Part ${index + 1}`)}">\n${blocks}\n</section>`;
+		})
+		.join("\n");
+	const tocHtml = book.sections
+		.map(
+			(section, index) =>
+				`<li class="d${section.depth}"><a href="#c${index + 1}">${escapeHtml(section.title || `Part ${index + 1}`)}</a></li>`,
+		)
+		.join("");
+	const languages = [book.sourceLang, book.targetLang]
+		.filter(Boolean)
+		.map(languageName)
+		.join(" → ");
+	return `<!DOCTYPE html>
+<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="generator" content="bitextual-epub">
+<title>${escapeHtml(book.title)}</title>
+<style>${READER_CSS}</style>
+</head>
+<body class="layout-side">
+<div id="progress"><div></div></div>
+<header class="bar">
+<button id="toc-toggle" title="Contents (T)" aria-label="Contents">☰</button>
+<div class="bar-title">${escapeHtml(book.title)}</div>
+<input id="search" type="search" placeholder="Search" aria-label="Search both languages">
+<span id="search-count"></span>
+<div class="seg" role="group" aria-label="Layout">
+<button data-layout="side" title="Side by side">Side</button><button data-layout="alt" title="Alternating">Alternate</button><button data-layout="reveal" title="Tap a paragraph to reveal its translation (R)">Reveal</button>
+</div>
+<button id="font-down" title="Smaller text" aria-label="Smaller text">A−</button><button id="font-up" title="Larger text" aria-label="Larger text">A+</button>
+<button id="theme" title="Theme" aria-label="Theme">◐</button>
+</header>
+<nav id="toc" aria-label="Contents"><div class="toc-head">Contents</div><ol>${tocHtml}</ol></nav>
+<main>
+<div class="titlepage">
+<h1>${escapeHtml(book.title)}</h1>
+${book.author ? `<p class="author">${escapeHtml(book.author)}</p>` : ""}
+${languages ? `<p class="langs">${escapeHtml(languages)}</p>` : ""}
+${book.machine ? `<p class="mt-note">The translation is machine-made: a reading aid, not a published translation.</p>` : ""}
+</div>
+${sectionsHtml}
+<div class="chapter-nav"><button id="prev-ch">← Previous chapter</button><button id="next-ch">Next chapter →</button></div>
+<footer>Made with <a href="https://github.com/anaxonda/bitextual-epub">bitextual-epub</a></footer>
+</main>
+<script>${READER_SCRIPT}</script>
+</body>
+</html>
+`;
+}
