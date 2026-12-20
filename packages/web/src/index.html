@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="description" content="Turn an EPUB into a bilingual edition for Kobo, KOReader or your browser, in your browser.">
+<title>bitextual-epub: bilingual books for e-readers</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="top">
+	<a class="brand" href="./">bitextual<span>·epub</span></a>
+	<a class="top-link" href="https://github.com/anaxonda/bitextual-epub">Source</a>
+</header>
+
+<main>
+<section class="hero">
+	<h1>Read a book with its translation one tap away</h1>
+	<p>Turn an EPUB into a bilingual edition for Kobo, KOReader or your browser. Pair it with a published translation, or have a language model translate it. It all happens on this page: your books are never uploaded.</p>
+</section>
+
+<form id="app" novalidate>
+	<section class="step">
+		<h2><span class="num">1</span>Book</h2>
+		<label class="drop" id="drop-original">
+			<input type="file" id="original" accept=".epub,application/epub+zip">
+			<strong>Choose the book</strong>
+			<small>An EPUB in the language you're reading</small>
+		</label>
+	</section>
+
+	<section class="step">
+		<h2><span class="num">2</span>Translation</h2>
+		<div class="seg" role="radiogroup" aria-label="Translation" id="source-seg">
+			<button type="button" role="radio" data-value="published" aria-checked="true">Published translation</button>
+			<button type="button" role="radio" data-value="machine" aria-checked="false">Machine translation</button>
+		</div>
+
+		<div id="published-panel">
+			<label class="drop" id="drop-translation">
+				<input type="file" id="translation" accept=".epub,application/epub+zip">
+				<strong>Choose the translation</strong>
+				<small>An EPUB of the same book in your language</small>
+			</label>
+			<label class="check"><input type="checkbox" id="repair" checked> Restore chapter headings the book is missing, using the translation's</label>
+			<p class="hint">Free: the two books are matched paragraph by paragraph on your device.</p>
+		</div>
+
+		<div id="machine-panel" hidden>
+			<div class="fields">
+				<label>Provider
+					<select id="provider">
+						<option value="openrouter">OpenRouter</option>
+						<option value="openai">OpenAI</option>
+						<option value="local">Local server (Ollama, LM Studio…)</option>
+					</select>
+				</label>
+				<label>Model
+					<input id="model" list="models" value="openai/gpt-6-luna" spellcheck="false" autocomplete="off">
+					<datalist id="models"></datalist>
+				</label>
+				<label>Translate into
+					<input id="target" value="English" autocomplete="off">
+				</label>
+				<label id="base-url-row" hidden>Server address
+					<input id="base-url" value="http://localhost:11434/v1" spellcheck="false">
+				</label>
+			</div>
+
+			<div class="key" id="key-box">
+				<div id="key-connected" hidden>
+					<span class="dot"></span><span id="key-status">Key ready</span>
+					<button type="button" class="link" id="key-forget">Forget key</button>
+				</div>
+				<div id="key-entry">
+					<div class="key-row">
+						<button type="button" class="secondary" id="connect">Connect OpenRouter</button>
+						<span class="or" id="key-or">or</span>
+						<input id="key" type="password" placeholder="Paste an API key" autocomplete="off" spellcheck="false" aria-label="API key">
+					</div>
+					<label class="check small"><input type="checkbox" id="remember"> Remember the key on this device</label>
+					<p class="hint" id="connect-hint">Connecting makes a key for this site, capped at $<input id="cap" type="number" value="5" min="1" step="1" class="tiny" aria-label="Spending cap in dollars"> and expiring in 30 days. Your key goes only to the provider, straight from this page.</p>
+				</div>
+			</div>
+
+			<div id="chapters-box" hidden>
+				<div class="chapters-head">
+					<strong>Chapters</strong>
+					<button type="button" class="link" id="select-all">All</button>
+					<button type="button" class="link" id="select-none">None</button>
+					<span class="hint">Shift-click selects a range</span>
+				</div>
+				<ol id="chapters" aria-label="Chapters to translate"></ol>
+			</div>
+		</div>
+	</section>
+
+	<section class="step">
+		<h2><span class="num">3</span>Output</h2>
+		<div class="seg" role="radiogroup" aria-label="Output" id="output-seg">
+			<button type="button" role="radio" data-value="footnotes" aria-checked="true">Footnote EPUB</button>
+			<button type="button" role="radio" data-value="inline" aria-checked="false">Inline EPUB</button>
+			<button type="button" role="radio" data-value="reader" aria-checked="false">Web reader</button>
+		</div>
+		<p class="hint" id="output-hint"></p>
+	</section>
+
+	<div class="actions">
+		<p id="estimate" aria-live="polite"></p>
+		<div class="buttons">
+			<button type="button" class="secondary" id="trial" hidden>Try 30 paragraphs</button>
+			<button type="submit" class="primary" id="make" disabled>Make bilingual book</button>
+		</div>
+	</div>
+</form>
+
+<section id="progress-box" class="panel" hidden aria-live="polite">
+	<div class="bar"><div id="bar-fill"></div></div>
+	<p id="progress-text">Starting…</p>
+	<p class="hint">Keep this tab open. If it closes, choose the same book and settings again: finished parts are reused at no cost.</p>
+	<button type="button" class="link" id="cancel">Cancel</button>
+</section>
+
+<p id="error" class="panel error" role="alert" hidden></p>
+
+<section id="result-box" class="panel" hidden>
+	<h2>Ready</h2>
+	<ul id="summary"></ul>
+	<div class="buttons">
+		<a class="button primary" id="download" download>Download</a>
+		<button type="button" class="secondary" id="open-reader" hidden>Read it here</button>
+	</div>
+	<details>
+		<summary>Getting it onto your e-reader</summary>
+		<p><b>Kobo:</b> connect it by USB and copy the EPUB anywhere onto it. Tap ↔ after a paragraph to see its translation.</p>
+		<p><b>KOReader:</b> copy it over as for any book. To show one translation at a time at the bottom of the screen, turn on <i>Settings → Links → Show footnotes in popup</i>; to print all of a page's translations at its foot, use <i>Style tweaks → In-page footnotes</i>.</p>
+		<p><b>Web reader:</b> open the HTML file in any browser, on a phone too. It works offline.</p>
+	</details>
+</section>
+</main>
+
+<footer>
+	<p>Your books and key stay in your browser; text goes only to the translation provider you choose. No tracking.</p>
+	<p>Based on <a href="https://github.com/wydengyre/bitextual">bitextual</a> by Wyden and Gyre · <a href="https://github.com/anaxonda/bitextual-epub">Source and command-line tool</a></p>
+</footer>
+
+<div id="reader-overlay" hidden>
+	<div class="overlay-bar">
+		<button type="button" class="secondary" id="close-reader">Close</button>
+		<a id="reader-tab" target="_blank" rel="noopener">Open in a new tab</a>
+	</div>
+	<iframe id="reader-frame" title="Bilingual reader"></iframe>
+</div>
+</body>
+</html>

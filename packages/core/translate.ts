@@ -622,6 +622,8 @@ type LlmConfig = {
 	reportCost?: boolean;
 	timeoutMs?: number;
 	minIntervalMs?: number;
+	/** Extra request headers; set in a browser, which sends its own User-Agent. */
+	headers?: Record<string, string>;
 };
 
 class FatalLlmError extends Error {}
@@ -712,7 +714,7 @@ function createLlmTranslator(config: LlmConfig): Translator {
 					headers: {
 						"Content-Type": "application/json",
 						Authorization: `Bearer ${config.apiKey}`,
-						"User-Agent": "bitextual-epub",
+						...(config.headers ?? { "User-Agent": "bitextual-epub" }),
 					},
 					body: JSON.stringify(body),
 					signal: AbortSignal.timeout(config.timeoutMs ?? 300_000),

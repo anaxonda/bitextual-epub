@@ -14,13 +14,11 @@
 	"devDependencies": {
 		"@bitextual/test": "*",
 		"@tsconfig/strictest": "2.0.5",
-		"@types/js-beautify": "^1.14.3",
 		"@types/node": "24.3.1",
 		"typescript": "5.9.2"
 	},
 	"dependencies": {
 		"@bitextual/core": "*",
-		"franc-min": "^6.2.0",
-		"js-beautify": "1.15.4"
+		"franc-min": "^6.2.0"
 	}
 }

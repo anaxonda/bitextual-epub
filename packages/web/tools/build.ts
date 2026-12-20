@@ -1,0 +1,81 @@
+// Builds the website into dist/: the page and its worker as bundles, the
+// aligner's WebAssembly and word lists beside them, and index.html with a
+// Content-Security-Policy that names exactly what the site may load.
+
+import { createHash } from "node:crypto";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { READER_CSS, READER_SCRIPT } from "@bitextual/core/reader-assets.ts";
+import { type BuildOptions, build } from "esbuild";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const dist = join(root, "dist");
+
+const sha256 = (text: string) =>
+	`'sha256-${createHash("sha256").update(text, "utf8").digest("base64")}'`;
+
+// The reader opened on the page (in a frame, from a blob: address) runs
+// under this page's policy, so its inline script and style are allowed by
+// their hashes and nothing else inline is.
+const CSP = [
+	"default-src 'none'",
+	`script-src 'self' 'wasm-unsafe-eval' ${sha256(READER_SCRIPT)}`,
+	`style-src 'self' ${sha256(READER_CSS)}`,
+	"img-src 'self' data: blob:",
+	"connect-src 'self' https://openrouter.ai https://api.openai.com http://localhost:* http://127.0.0.1:*",
+	"worker-src 'self'",
+	"frame-src blob:",
+	"base-uri 'none'",
+	"form-action 'none'",
+	"object-src 'none'",
+].join("; ");
+
+await rm(dist, { recursive: true, force: true });
+await mkdir(join(dist, "dictionaries"), { recursive: true });
+
+const common: BuildOptions = {
+	bundle: true,
+	minify: true,
+	sourcemap: true,
+	format: "esm",
+	target: "es2022",
+	platform: "browser",
+	// hunalign's Emscripten loader imports "module" only when run in Node
+	external: ["module"],
+	logLevel: "warning",
+	legalComments: "linked",
+};
+await Promise.all([
+	build({
+		...common,
+		entryPoints: [join(root, "src/main.ts")],
+		outfile: join(dist, "main.js"),
+	}),
+	build({
+		...common,
+		entryPoints: [join(root, "src/worker.ts")],
+		outfile: join(dist, "worker.js"),
+	}),
+]);
+
+const html = await readFile(join(root, "src/index.html"), "utf8");
+await writeFile(join(dist, "index.html"), html.replace("__CSP__", CSP));
+await cp(join(root, "src/style.css"), join(dist, "style.css"));
+await cp(join(root, "static"), dist, { recursive: true });
+await cp(
+	fileURLToPath(import.meta.resolve("@bitextual/hunalign/hunalign.wasm")),
+	join(dist, "hunalign.wasm"),
+);
+await cp(
+	dirname(
+		fileURLToPath(
+			import.meta.resolve("@bitextual/core/dictionaries/eng-spa.dic"),
+		),
+	),
+	join(dist, "dictionaries"),
+	{ recursive: true },
+);
+// GitHub Pages: serve files as they are
+await writeFile(join(dist, ".nojekyll"), "");
+console.log(`built ${dist}`);

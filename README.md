@@ -7,7 +7,8 @@ paragraph, and writes:
   after each passage that opens its translation as a footnote (on KOReader and
   Kobo, as a popup)
 - an inline bilingual EPUB, with each translation right after its passage
-- bilingual HTML, side by side
+- a **web reader**: one HTML file for any browser, with a table of contents,
+  search, and side-by-side, alternating or tap-to-reveal layouts
 - a KOReader sidecar JSON file, for the experimental KOReader plugin in this repo
 
 It is meant for reading translated literature in the original language. For a book
@@ -17,6 +18,11 @@ translation** by a language model (see [Machine translation](#machine-translatio
 **Start with the footnote EPUB.** It needs nothing installed, works in KOReader and
 in Kobo's own reader, and each translation is tied to its passage, so it is always
 the right one.
+
+**Use it in your browser:** [anaxonda.github.io/bitextual-epub](https://anaxonda.github.io/bitextual-epub/).
+The website does everything the command line does, on your device: your books are
+never uploaded, and for machine translation your API key goes only to the provider
+you choose. See [Website](#website).
 
 ## Ways to read
 
@@ -43,13 +49,19 @@ Marx-Aveling's English translation; both public domain), made from the books in
   EPUB, for the KOReader plugin in `koreader-plugins/bitextualpopup.koplugin`.
   Nothing in the book changes. See [KOReader plugin](#koreader-plugin-experimental)
   for its limits.
-- **HTML** (`--html`): the two texts in columns, for a browser.
+- **Web reader** (`--html`): one self-contained HTML file. It keeps the book's
+  formatting, headings and images, and has a table of contents that follows
+  where you are, search in both languages, three layouts, adjustable text size,
+  and remembers your place. Dark by default; follows the browser's light or dark
+  setting. Works offline and prints cleanly.
 
 > **This is a fork** of [bitextual](https://github.com/wydengyre/bitextual) by
 > wydengyre, which powers [bitextual.net](https://bitextual.net). It builds on
-> that project's alignment and HTML output, and adds the EPUB and KOReader
-> outputs, chapter-aware alignment for long novels, EPUB chapter repair, and a
-> KOReader plugin. The website code is left out here; use the original for that.
+> that project's alignment, and adds the EPUB, web reader and KOReader outputs,
+> chapter-aware alignment for long novels, EPUB chapter repair, machine
+> translation and a KOReader plugin. Its website (`packages/web`) is rebuilt
+> around these outputs; the original's site is
+> [bitextual.net](https://bitextual.net).
 
 Footnote EPUBs made with it work with
 [koreader-vocabanki](https://github.com/anaxonda/koreader-vocabanki), which turns
@@ -79,16 +91,22 @@ KOReader sidecar, named after the book so the plugin finds it:
 node packages/cli/main.ts --sidecar "book.epub" "translation.epub" > "book.bitextual.json"
 ```
 
-HTML:
+Web reader:
 
 ```sh
 node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/bovary.english.epub > bovary.html
 ```
 
-![Madame Bovary in French and English in the HTML output](docs/html-output.png)
+![Madame Bovary in French and English in the web reader](docs/web-reader.png)
 
-Repair missing chapter headings and navigation in the source EPUB, using the
-translation as a structural reference:
+Keys in the reader: ← and → move between chapters, T opens the contents, R
+switches to tap-to-reveal, / searches.
+
+**Missing chapters are restored automatically.** When the original has lost its
+chapter headings and table of contents (common in converted EPUBs) and the
+translation still has them, `--epub`, `--inline-epub` and `--html` put them back,
+from the translation, and say so. `--no-repair` keeps the original as it is. To
+repair the original without making a bilingual book:
 
 ```sh
 node packages/cli/main.ts --repair-epub "source.epub" "translation.epub" > "source-fixed.epub"
@@ -146,6 +164,14 @@ node packages/cli/main.ts --translate "book.epub" --to English \
   (`~/.cache/bitextual-epub/`, or `--cache PATH`), so an interrupted run picks up
   where it stopped and a second run costs nothing.
 - **Trying it out:** `--limit 40` translates only the first 40 passages.
+- **Choosing chapters:** `--list-chapters` lists the book's chapters with their
+  paragraph counts and estimated cost; `--chapters 1-3,7` translates only those,
+  and the rest of the book stays as it is. Translating more chapters later reuses
+  the finished ones from the cache at no cost.
+- **Cost before spending:** `--estimate` prints the paragraphs, requests, time and
+  cost (from OpenRouter's price list) for the book or the chosen chapters, and
+  translates nothing.
+- **Web reader:** `--html` writes the web reader instead of an EPUB.
 - **Marked as machine-made:** every note carries the class
   `bitextual-machine-translation`. [koreader-vocabanki](https://github.com/anaxonda/koreader-vocabanki)
   labels cards from such books "machine translation", and tells the model the
@@ -161,6 +187,45 @@ drop towards the end, and names stayed consistent across all 30 chapters
 (Cunégonde, Thunder-ten-tronckh, "the old woman" every time). A full-length novel
 (about 700,000 characters) comes to roughly $0.20–0.30 and 30–40 minutes. Treat it
 as a reading aid, and prefer a published translation when there is one.
+
+## Website
+
+[anaxonda.github.io/bitextual-epub](https://anaxonda.github.io/bitextual-epub/)
+runs the same code as the command line, entirely in the browser: choose the book,
+then a published translation or machine translation, then the output.
+
+<img alt="The website with a book chosen, machine translation selected and a chapter list with per-chapter costs" src="docs/website.png" width="560">
+
+- **Published translation:** free. The two books are matched on your device, in a
+  background thread; missing chapters are restored from the translation (a
+  checkbox turns that off). You get a short summary of how well they matched.
+- **Machine translation:** OpenRouter, OpenAI or a local server (Ollama, LM
+  Studio; allow the site's address in the server's settings). Pick chapters from
+  a list showing each one's estimated cost: click to toggle, Shift-click for a
+  range, or All/None. *Try 30 paragraphs* checks the quality for a fraction of a
+  cent before you commit.
+- **Your key:** *Connect OpenRouter* signs you in on OpenRouter and gives this
+  page a new key capped at a limit you set ($5 by default) that expires in 30
+  days; or paste a key. Either way it stays in the page's memory and is lost on
+  closing the tab, unless you tick *Remember the key on this device*. It is sent
+  only to the provider. The site loads nothing from other servers, and its
+  Content-Security-Policy lets the page talk only to OpenRouter, OpenAI and your
+  own computer.
+- **Interrupted?** Finished requests are kept in the browser (IndexedDB). Choose
+  the same book and settings again and it carries on where it stopped, at no cost
+  for what was done.
+- **Results:** download the EPUB or the web reader, or read it right on the page.
+
+Build and try it locally:
+
+```sh
+npm install
+node packages/web/tools/build.ts && node packages/web/tools/serve.ts
+```
+
+The site is published to GitHub Pages by `.github/workflows/pages.yml` on every
+push to `main`. Its tests drive the built site in a headless Chromium and check
+that a book aligned on the page is identical to the command line's.
 
 ## Alignment planning
 

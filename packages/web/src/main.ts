@@ -1,0 +1,850 @@
+// The website's page: choosing books and settings, the chapter picker, API
+// keys (memory only unless remembered), progress and results. The heavy
+// work happens in worker.ts.
+
+import type { LlmConfig } from "@bitextual/core/translate.ts";
+import { pendingPut, pendingTake } from "./store.ts";
+import type { ChapterInfo, FromWorker, Output, ToWorker } from "./worker.ts";
+
+type Source = "published" | "machine";
+type Provider = "openrouter" | "openai" | "local";
+type Prices = { input: number; output: number };
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
+	document.getElementById(id) as T;
+
+const els = {
+	form: $<HTMLFormElement>("app"),
+	original: $<HTMLInputElement>("original"),
+	translation: $<HTMLInputElement>("translation"),
+	dropOriginal: $("drop-original"),
+	dropTranslation: $("drop-translation"),
+	sourceSeg: $("source-seg"),
+	outputSeg: $("output-seg"),
+	publishedPanel: $("published-panel"),
+	machinePanel: $("machine-panel"),
+	repair: $<HTMLInputElement>("repair"),
+	provider: $<HTMLSelectElement>("provider"),
+	model: $<HTMLInputElement>("model"),
+	models: $<HTMLDataListElement>("models"),
+	target: $<HTMLInputElement>("target"),
+	baseUrlRow: $("base-url-row"),
+	baseUrl: $<HTMLInputElement>("base-url"),
+	keyBox: $("key-box"),
+	keyConnected: $("key-connected"),
+	keyStatus: $("key-status"),
+	keyForget: $("key-forget"),
+	keyEntry: $("key-entry"),
+	key: $<HTMLInputElement>("key"),
+	keyOr: $("key-or"),
+	connect: $<HTMLButtonElement>("connect"),
+	connectHint: $("connect-hint"),
+	remember: $<HTMLInputElement>("remember"),
+	cap: $<HTMLInputElement>("cap"),
+	chaptersBox: $("chapters-box"),
+	chapters: $<HTMLOListElement>("chapters"),
+	selectAll: $("select-all"),
+	selectNone: $("select-none"),
+	outputHint: $("output-hint"),
+	estimate: $("estimate"),
+	trial: $<HTMLButtonElement>("trial"),
+	make: $<HTMLButtonElement>("make"),
+	progressBox: $("progress-box"),
+	barFill: $("bar-fill"),
+	progressText: $("progress-text"),
+	cancel: $("cancel"),
+	error: $("error"),
+	resultBox: $("result-box"),
+	summary: $("summary"),
+	download: $<HTMLAnchorElement>("download"),
+	openReader: $<HTMLButtonElement>("open-reader"),
+	overlay: $("reader-overlay"),
+	closeReader: $("close-reader"),
+	readerTab: $<HTMLAnchorElement>("reader-tab"),
+	readerFrame: $<HTMLIFrameElement>("reader-frame"),
+};
+
+const OUTPUT_HINTS: Record<Output, string> = {
+	footnotes:
+		"Tap ↔ after a paragraph to see its translation. Works in KOReader and in Kobo's own reader.",
+	inline: "Each paragraph is followed by its translation, in grey italics.",
+	reader:
+		"One HTML file for any browser: side by side, alternating, or tap a paragraph to reveal its translation. Works offline.",
+};
+
+const state = {
+	source: "published" as Source,
+	output: "footnotes" as Output,
+	original: undefined as { name: string; bytes: ArrayBuffer } | undefined,
+	translation: undefined as { name: string; bytes: ArrayBuffer } | undefined,
+	chapters: [] as ChapterInfo[],
+	selected: new Set<number>(),
+	anchor: undefined as number | undefined,
+	keys: new Map<Provider, string>(),
+	prices: new Map<string, Prices>(),
+	busy: false,
+	urls: [] as string[],
+};
+
+// ------------------------------------------------------------------ worker
+
+let worker = startWorker();
+let nextId = 1;
+let current: { id: number; resolve: (m: FromWorker) => void } | undefined;
+let started = 0;
+
+function startWorker(): Worker {
+	const w = new Worker(new URL("worker.js", import.meta.url), {
+		type: "module",
+	});
+	w.addEventListener("message", (event: MessageEvent<FromWorker>) => {
+		const message = event.data;
+		if (!current || message.id !== current.id) {
+			return;
+		}
+		if (message.type === "progress") {
+			showProgress(message);
+			return;
+		}
+		current.resolve(message);
+	});
+	w.addEventListener("error", (event) => {
+		current?.resolve({
+			type: "error",
+			id: current.id,
+			message:
+				event.message || "Something went wrong in the background worker.",
+		});
+	});
+	return w;
+}
+
+type Request = ToWorker extends infer T
+	? T extends { id: number }
+		? Omit<T, "id">
+		: never
+	: never;
+
+function ask(
+	request: Request,
+	transfer: Transferable[] = [],
+): Promise<FromWorker> {
+	const id = nextId++;
+	return new Promise((resolve) => {
+		current = { id, resolve };
+		worker.postMessage({ ...request, id } as ToWorker, transfer);
+	});
+}
+
+function cancel() {
+	worker.terminate();
+	if (current) {
+		current.resolve({
+			type: "error",
+			id: current.id,
+			message: "Cancelled. Finished parts are kept.",
+		});
+	}
+	worker = startWorker();
+}
+
+// ------------------------------------------------------------------ choices
+
+function segmented(container: HTMLElement, onChange: (value: string) => void) {
+	const buttons = Array.from(
+		container.querySelectorAll<HTMLButtonElement>("button"),
+	);
+	const select = (value: string) => {
+		for (const button of buttons) {
+			button.setAttribute(
+				"aria-checked",
+				String(button.getAttribute("data-value") === value),
+			);
+		}
+		onChange(value);
+	};
+	for (const button of buttons) {
+		button.addEventListener("click", () =>
+			select(button.getAttribute("data-value") ?? ""),
+		);
+		button.addEventListener("keydown", (event) => {
+			const index = buttons.indexOf(button);
+			const step =
+				event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+			if (step) {
+				const next = buttons[(index + step + buttons.length) % buttons.length];
+				next?.focus();
+				next?.click();
+			}
+		});
+	}
+	return select;
+}
+
+const selectSource = segmented(els.sourceSeg, (value) => {
+	state.source = value as Source;
+	els.resultBox.hidden = true;
+	hideError();
+	els.publishedPanel.hidden = state.source !== "published";
+	els.machinePanel.hidden = state.source !== "machine";
+	if (state.source === "machine") {
+		void loadPrices();
+		void inspect();
+	}
+	update();
+});
+
+segmented(els.outputSeg, (value) => {
+	state.output = value as Output;
+	els.outputHint.textContent = OUTPUT_HINTS[state.output];
+	update();
+});
+els.outputHint.textContent = OUTPUT_HINTS.footnotes;
+
+function fileInput(
+	input: HTMLInputElement,
+	drop: HTMLElement,
+	onFile: (file: { name: string; bytes: ArrayBuffer }) => void,
+) {
+	const take = async (file: File | undefined) => {
+		if (!file) {
+			return;
+		}
+		onFile({ name: file.name, bytes: await file.arrayBuffer() });
+		markChosen(drop, file.name);
+	};
+	input.addEventListener("change", () => void take(input.files?.[0]));
+	drop.addEventListener("dragover", (event) => {
+		event.preventDefault();
+		drop.classList.add("over");
+	});
+	drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+	drop.addEventListener("drop", (event) => {
+		event.preventDefault();
+		drop.classList.remove("over");
+		void take(event.dataTransfer?.files[0]);
+	});
+}
+
+function markChosen(drop: HTMLElement, name: string) {
+	drop.classList.add("chosen");
+	const strong = drop.querySelector("strong");
+	if (strong) {
+		strong.textContent = name;
+	}
+	const small = drop.querySelector("small");
+	if (small) {
+		small.textContent = "Choose another file to replace it";
+	}
+}
+
+fileInput(els.original, els.dropOriginal, (file) => {
+	state.original = file;
+	state.chapters = [];
+	if (state.source === "machine") {
+		void inspect();
+	}
+	update();
+});
+fileInput(els.translation, els.dropTranslation, (file) => {
+	state.translation = file;
+	update();
+});
+
+// ------------------------------------------------------------------ chapters
+
+async function inspect() {
+	if (!state.original || state.chapters.length > 0 || state.busy) {
+		return;
+	}
+	els.chaptersBox.hidden = false;
+	els.chapters.innerHTML = "";
+	const loading = document.createElement("li");
+	loading.textContent = "Reading the book…";
+	els.chapters.append(loading);
+	const reply = await ask({
+		type: "inspect",
+		book: state.original.bytes.slice(0),
+	});
+	if (reply.type === "inspected") {
+		state.chapters = reply.chapters;
+		state.selected = new Set(reply.chapters.map((chapter) => chapter.number));
+		renderChapters();
+	} else if (reply.type === "error") {
+		showError(reply.message);
+		els.chaptersBox.hidden = true;
+	}
+	update();
+}
+
+function renderChapters() {
+	els.chapters.innerHTML = "";
+	const prices = currentPrices();
+	for (const chapter of state.chapters) {
+		const item = document.createElement("li");
+		item.setAttribute("role", "checkbox");
+		item.tabIndex = 0;
+		item.setAttribute("data-number", String(chapter.number));
+		const box = document.createElement("span");
+		box.className = "box";
+		const title = document.createElement("span");
+		title.className = "ch-title";
+		title.textContent = chapter.title || `Part ${chapter.number}`;
+		title.title = title.textContent;
+		const meta = document.createElement("span");
+		meta.className = "ch-meta";
+		const cost = prices ? priceOf(chapter, prices) : undefined;
+		meta.textContent = `${chapter.paragraphs} ¶${cost == null ? "" : ` · ${money(cost)}`}`;
+		item.append(box, title, meta);
+		els.chapters.append(item);
+	}
+	paintSelection();
+}
+
+function paintSelection() {
+	for (const item of Array.from(els.chapters.children) as HTMLElement[]) {
+		const number = Number(item.getAttribute("data-number"));
+		item.setAttribute("aria-checked", String(state.selected.has(number)));
+	}
+	update();
+}
+
+function clickChapter(number: number, shift: boolean) {
+	if (shift && state.anchor !== undefined) {
+		// a range takes the state of the chapter clicked before it
+		const on = state.selected.has(state.anchor);
+		const [from, to] = [
+			Math.min(state.anchor, number),
+			Math.max(state.anchor, number),
+		];
+		for (let n = from; n <= to; n += 1) {
+			if (on) {
+				state.selected.add(n);
+			} else {
+				state.selected.delete(n);
+			}
+		}
+	} else {
+		// a plain or Ctrl/Cmd click toggles just this chapter
+		if (state.selected.has(number)) {
+			state.selected.delete(number);
+		} else {
+			state.selected.add(number);
+		}
+		state.anchor = number;
+	}
+	paintSelection();
+}
+
+els.chapters.addEventListener("click", (event) => {
+	const item = (event.target as HTMLElement).closest<HTMLElement>(
+		"li[data-number]",
+	);
+	if (item) {
+		clickChapter(Number(item.getAttribute("data-number")), event.shiftKey);
+	}
+});
+els.chapters.addEventListener("keydown", (event) => {
+	const item = (event.target as HTMLElement).closest<HTMLElement>(
+		"li[data-number]",
+	);
+	if (!item) {
+		return;
+	}
+	if (event.key === " " || event.key === "Enter") {
+		event.preventDefault();
+		clickChapter(Number(item.getAttribute("data-number")), event.shiftKey);
+	} else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+		event.preventDefault();
+		const next = (
+			event.key === "ArrowDown"
+				? item.nextElementSibling
+				: item.previousElementSibling
+		) as HTMLElement | null;
+		next?.focus();
+		if (next && event.shiftKey) {
+			clickChapter(Number(next.getAttribute("data-number")), true);
+		}
+	}
+});
+els.selectAll.addEventListener("click", () => {
+	state.selected = new Set(state.chapters.map((chapter) => chapter.number));
+	paintSelection();
+});
+els.selectNone.addEventListener("click", () => {
+	state.selected.clear();
+	paintSelection();
+});
+
+// ------------------------------------------------------------------ prices and estimate
+
+let pricesLoading: Promise<void> | undefined;
+
+function loadPrices(): Promise<void> {
+	pricesLoading ??= (async () => {
+		try {
+			const response = await fetch("https://openrouter.ai/api/v1/models");
+			const data = (await response.json()) as {
+				data: Array<{
+					id: string;
+					pricing?: { prompt?: string; completion?: string };
+				}>;
+			};
+			const options = document.createDocumentFragment();
+			for (const model of data.data.sort((a, b) => a.id.localeCompare(b.id))) {
+				const input = Number(model.pricing?.prompt);
+				const output = Number(model.pricing?.completion);
+				if (Number.isFinite(input) && Number.isFinite(output) && input >= 0) {
+					state.prices.set(model.id, { input, output });
+				}
+				const option = document.createElement("option");
+				option.value = model.id;
+				options.append(option);
+			}
+			els.models.replaceChildren(options);
+			renderChapters();
+		} catch {
+			// prices are only for the estimate; translation works without them
+		}
+	})();
+	return pricesLoading;
+}
+
+function currentPrices(): Prices | undefined {
+	const provider = els.provider.value as Provider;
+	const model = els.model.value.trim();
+	if (provider === "local") {
+		return { input: 0, output: 0 };
+	}
+	return (
+		state.prices.get(provider === "openai" ? `openai/${model}` : model) ??
+		state.prices.get(model)
+	);
+}
+
+function priceOf(chapter: ChapterInfo, prices: Prices): number {
+	return (
+		chapter.inputTokens * prices.input + chapter.outputTokens * prices.output
+	);
+}
+
+function money(cost: number): string {
+	if (cost === 0) {
+		return "free";
+	}
+	if (cost < 0.001) {
+		return "<$0.001";
+	}
+	return `$${cost.toFixed(cost < 0.1 ? 3 : 2)}`;
+}
+
+function minutes(seconds: number): string {
+	return seconds < 90
+		? "about a minute"
+		: `about ${Math.round(seconds / 60)} min`;
+}
+
+function update() {
+	const machine = state.source === "machine";
+	const provider = els.provider.value as Provider;
+	els.trial.hidden = !machine;
+	let ready = Boolean(state.original);
+	if (machine) {
+		const chosen = state.chapters.filter((chapter) =>
+			state.selected.has(chapter.number),
+		);
+		const paragraphs = chosen.reduce(
+			(sum, chapter) => sum + chapter.paragraphs,
+			0,
+		);
+		const prices = currentPrices();
+		const cost = prices
+			? chosen.reduce((sum, chapter) => sum + priceOf(chapter, prices), 0)
+			: undefined;
+		const seconds = chosen.reduce((sum, chapter) => sum + chapter.seconds, 0);
+		els.estimate.textContent = state.chapters.length
+			? `${chosen.length} of ${state.chapters.length} chapters · ${paragraphs} paragraphs · ${cost == null ? "price unknown for this model" : money(cost)} · ${minutes(seconds)}`
+			: "";
+		ready &&=
+			chosen.length > 0 && (provider === "local" || Boolean(keyFor(provider)));
+	} else {
+		els.estimate.textContent =
+			state.original && state.translation
+				? "Free · usually under a minute"
+				: "";
+		ready &&= Boolean(state.translation);
+	}
+	els.make.disabled = !ready || state.busy;
+	els.trial.disabled = !ready || state.busy;
+}
+
+// ------------------------------------------------------------------ keys
+
+function keyFor(provider: Provider): string | undefined {
+	return state.keys.get(provider);
+}
+
+function storageKey(provider: Provider) {
+	return `bitextual-epub:key:${provider}`;
+}
+
+function setKey(
+	provider: Provider,
+	key: string | undefined,
+	remember: boolean,
+) {
+	if (key) {
+		state.keys.set(provider, key);
+	} else {
+		state.keys.delete(provider);
+	}
+	try {
+		if (key && remember) {
+			localStorage.setItem(storageKey(provider), key);
+		} else {
+			localStorage.removeItem(storageKey(provider));
+		}
+	} catch {
+		// storage blocked: the key stays in memory only
+	}
+	renderKey();
+}
+
+function renderKey() {
+	const provider = els.provider.value as Provider;
+	const key = keyFor(provider);
+	els.keyBox.hidden = provider === "local";
+	els.baseUrlRow.hidden = provider !== "local";
+	els.keyConnected.hidden = !key;
+	els.keyEntry.hidden = Boolean(key);
+	els.connect.hidden = provider !== "openrouter";
+	els.keyOr.hidden = provider !== "openrouter";
+	els.connectHint.hidden = provider !== "openrouter";
+	if (key) {
+		let remembered = false;
+		try {
+			remembered = localStorage.getItem(storageKey(provider)) === key;
+		} catch {}
+		els.keyStatus.textContent = `${provider === "openai" ? "OpenAI" : "OpenRouter"} key ready (…${key.slice(-4)})${remembered ? ", remembered on this device" : ", for this visit only"}`;
+	}
+	update();
+}
+
+for (const provider of ["openrouter", "openai"] as const) {
+	try {
+		const saved = localStorage.getItem(storageKey(provider));
+		if (saved) {
+			state.keys.set(provider, saved);
+		}
+	} catch {}
+}
+
+els.key.addEventListener("change", () => {
+	const key = els.key.value.trim();
+	els.key.value = "";
+	if (key) {
+		setKey(els.provider.value as Provider, key, els.remember.checked);
+	}
+});
+els.keyForget.addEventListener("click", () =>
+	setKey(els.provider.value as Provider, undefined, false),
+);
+els.provider.addEventListener("change", () => {
+	const provider = els.provider.value as Provider;
+	if (provider === "openai" && els.model.value.startsWith("openai/")) {
+		els.model.value = els.model.value.slice("openai/".length);
+	} else if (provider === "openrouter" && !els.model.value.includes("/")) {
+		els.model.value = `openai/${els.model.value}`;
+	} else if (provider === "local") {
+		els.model.value = "";
+		els.model.placeholder = "e.g. qwen3:8b";
+	}
+	renderKey();
+	renderChapters();
+});
+els.model.addEventListener("input", () => renderChapters());
+
+// OpenRouter's sign-in (OAuth with PKCE): the page sends a hashed secret,
+// OpenRouter returns a one-time code to this page, and the page trades the
+// code and the secret for a key. The key is never seen by anyone else.
+els.connect.addEventListener("click", async () => {
+	const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+	const challenge = base64url(
+		new Uint8Array(
+			await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)),
+		),
+	);
+	sessionStorage.setItem("bitextual-epub:verifier", verifier);
+	sessionStorage.setItem(
+		"bitextual-epub:settings",
+		JSON.stringify({
+			model: els.model.value,
+			target: els.target.value,
+			output: state.output,
+			remember: els.remember.checked,
+		}),
+	);
+	if (state.original) {
+		await pendingPut(state.original);
+	}
+	const cap = Math.max(1, Math.round(Number(els.cap.value) || 5));
+	const callback = location.origin + location.pathname;
+	location.href = `https://openrouter.ai/auth?${new URLSearchParams({
+		callback_url: callback,
+		code_challenge: challenge,
+		code_challenge_method: "S256",
+		limit: String(cap),
+		expiration: "30-days",
+	})}`;
+});
+
+async function finishConnect() {
+	const params = new URLSearchParams(location.search);
+	const code = params.get("code");
+	if (!code) {
+		return;
+	}
+	history.replaceState(null, "", location.pathname);
+	const verifier = sessionStorage.getItem("bitextual-epub:verifier");
+	sessionStorage.removeItem("bitextual-epub:verifier");
+	const settings = JSON.parse(
+		sessionStorage.getItem("bitextual-epub:settings") ?? "{}",
+	) as {
+		model?: string;
+		target?: string;
+		output?: Output;
+		remember?: boolean;
+	};
+	sessionStorage.removeItem("bitextual-epub:settings");
+	selectSource("machine");
+	if (settings.model) {
+		els.model.value = settings.model;
+	}
+	if (settings.target) {
+		els.target.value = settings.target;
+	}
+	if (settings.output) {
+		els.outputSeg
+			.querySelector<HTMLButtonElement>(`[data-value="${settings.output}"]`)
+			?.click();
+	}
+	els.remember.checked = Boolean(settings.remember);
+	const book = await pendingTake();
+	if (book) {
+		state.original = book;
+		markChosen(els.dropOriginal, book.name);
+		void inspect();
+	}
+	if (!verifier) {
+		showError("The OpenRouter sign-in expired. Connect again.");
+		return;
+	}
+	try {
+		const response = await fetch("https://openrouter.ai/api/v1/auth/keys", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				code,
+				code_verifier: verifier,
+				code_challenge_method: "S256",
+			}),
+		});
+		const data = (await response.json()) as { key?: string };
+		if (!response.ok || !data.key) {
+			throw new Error();
+		}
+		els.provider.value = "openrouter";
+		setKey("openrouter", data.key, els.remember.checked);
+	} catch {
+		showError(
+			"OpenRouter didn't finish connecting. Try again, or paste a key instead.",
+		);
+	}
+}
+
+function base64url(bytes: Uint8Array): string {
+	let text = "";
+	for (const byte of bytes) {
+		text += String.fromCharCode(byte);
+	}
+	return btoa(text)
+		.replaceAll("+", "-")
+		.replaceAll("/", "_")
+		.replace(/=+$/, "");
+}
+
+// ------------------------------------------------------------------ running
+
+function llmConfig(): LlmConfig {
+	const provider = els.provider.value as Provider;
+	const model = els.model.value.trim();
+	if (provider === "openrouter") {
+		return {
+			url: "https://openrouter.ai/api/v1/chat/completions",
+			apiKey: keyFor(provider) ?? "",
+			model: model || "openai/gpt-6-luna",
+			reportCost: true,
+			headers: {
+				"HTTP-Referer": location.origin + location.pathname,
+				"X-Title": "bitextual-epub",
+			},
+		};
+	}
+	if (provider === "openai") {
+		return {
+			url: "https://api.openai.com/v1/chat/completions",
+			apiKey: keyFor(provider) ?? "",
+			model: model || "gpt-6-luna",
+			headers: {},
+		};
+	}
+	return {
+		url: `${els.baseUrl.value.trim().replace(/\/$/, "")}/chat/completions`,
+		apiKey: "none",
+		model,
+		headers: {},
+	};
+}
+
+async function run(trial: boolean) {
+	if (!state.original || state.busy) {
+		return;
+	}
+	if (
+		state.source === "machine" &&
+		els.provider.value === "local" &&
+		!els.model.value.trim()
+	) {
+		showError("Enter the model name your local server runs.");
+		return;
+	}
+	state.busy = true;
+	update();
+	hideError();
+	els.resultBox.hidden = true;
+	els.progressBox.hidden = false;
+	els.barFill.style.width = "0";
+	els.progressText.textContent = "Starting…";
+	started = Date.now();
+	const reply =
+		state.source === "published" && state.translation
+			? await ask({
+					type: "align",
+					original: state.original.bytes.slice(0),
+					translation: state.translation.bytes.slice(0),
+					output: state.output,
+					repair: els.repair.checked,
+				})
+			: await ask({
+					type: "translate",
+					book: state.original.bytes.slice(0),
+					chapters: [...state.selected].sort((a, b) => a - b),
+					...(trial ? { limit: 30 } : {}),
+					output: state.output,
+					targetLanguage: els.target.value.trim() || "English",
+					llm: llmConfig(),
+					modelId: `${els.provider.value}:${els.model.value.trim()}:${els.provider.value === "local" ? els.baseUrl.value.trim() : ""}`,
+				});
+	state.busy = false;
+	els.progressBox.hidden = true;
+	if (reply.type === "done") {
+		showResult(reply, trial);
+	} else if (reply.type === "error") {
+		showError(reply.message);
+	}
+	update();
+}
+
+function showProgress(message: Extract<FromWorker, { type: "progress" }>) {
+	if (message.total > 0) {
+		const fraction = message.done / message.total;
+		els.barFill.style.width = `${Math.round(100 * fraction)}%`;
+		const elapsed = (Date.now() - started) / 1000;
+		const left =
+			fraction > 0.02 ? (elapsed / fraction) * (1 - fraction) : undefined;
+		els.progressText.textContent = `Translated ${message.done} of ${message.total} paragraphs${message.cost > 0 ? ` · $${message.cost.toFixed(3)} so far` : ""}${left == null ? "" : ` · ${minutes(left)} left`}`;
+	} else {
+		els.progressText.textContent = `${message.phase}…`;
+	}
+}
+
+function showResult(
+	reply: Extract<FromWorker, { type: "done" }>,
+	trial: boolean,
+) {
+	for (const url of state.urls) {
+		URL.revokeObjectURL(url);
+	}
+	const fileUrl = URL.createObjectURL(
+		new Blob([reply.file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
+	);
+	state.urls = [fileUrl];
+	els.download.href = fileUrl;
+	els.download.download = reply.name;
+	els.download.textContent = `Download ${reply.name.endsWith(".html") ? "the web reader" : "the EPUB"}`;
+	els.summary.replaceChildren(
+		...[
+			...reply.summary,
+			...(trial
+				? [
+						"This was a trial of the first 30 paragraphs; translating the rest reuses them at no cost.",
+					]
+				: []),
+		].map((line) => {
+			const item = document.createElement("li");
+			item.textContent = line;
+			return item;
+		}),
+	);
+	if (reply.reader) {
+		const readerUrl = URL.createObjectURL(
+			new Blob([reply.reader], { type: "text/html" }),
+		);
+		state.urls.push(readerUrl);
+		els.readerTab.href = readerUrl;
+		els.openReader.hidden = false;
+	} else {
+		els.openReader.hidden = true;
+	}
+	els.resultBox.hidden = false;
+	els.resultBox.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function showError(message: string) {
+	els.error.textContent = message;
+	els.error.hidden = false;
+}
+
+function hideError() {
+	els.error.hidden = true;
+}
+
+els.form.addEventListener("submit", (event) => {
+	event.preventDefault();
+	void run(false);
+});
+els.trial.addEventListener("click", () => void run(true));
+els.cancel.addEventListener("click", cancel);
+els.openReader.addEventListener("click", () => {
+	els.readerFrame.src = els.readerTab.href;
+	els.overlay.hidden = false;
+	document.body.style.overflow = "hidden";
+});
+els.closeReader.addEventListener("click", () => {
+	els.overlay.hidden = true;
+	els.readerFrame.removeAttribute("src");
+	document.body.style.overflow = "";
+});
+window.addEventListener("keydown", (event) => {
+	if (event.key === "Escape" && !els.overlay.hidden) {
+		els.closeReader.click();
+	}
+});
+window.addEventListener("beforeunload", (event) => {
+	if (state.busy) {
+		event.preventDefault();
+	}
+});
+
+renderKey();
+void finishConnect();

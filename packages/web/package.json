@@ -1,0 +1,25 @@
+{
+	"name": "@bitextual/web",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "node tools/build.ts",
+		"serve": "node tools/serve.ts",
+		"test": "node tools/build.ts && node --test 'test/*.test.ts'",
+		"typecheck": "tsc"
+	},
+	"devDependencies": {
+		"@tsconfig/strictest": "2.0.5",
+		"@types/node": "24.3.1",
+		"esbuild": "0.25.9",
+		"typescript": "5.9.2",
+		"playwright-core": "1.66.1",
+		"@bitextual/test": "*",
+		"jszip": "^3.10.1"
+	},
+	"dependencies": {
+		"@bitextual/core": "*",
+		"@bitextual/hunalign": "^0.0.3"
+	}
+}
