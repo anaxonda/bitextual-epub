@@ -284,6 +284,45 @@ then a published translation or machine translation, then the output.
   for what was done.
 - **Results:** download the EPUB or the web reader, or read it right on the page.
 
+### My books
+
+Books you make are kept in **My books** on the page, in the browser's own
+storage on that device: nothing is uploaded. From there you can:
+
+- **Read** a book full-screen in the web reader, with its contents, layouts,
+  footnote popups, definitions and selection translations. The card shows where
+  you stopped ("XIII · 58%").
+- **Download** it again in any format: footnote EPUB, inline EPUB or web reader,
+  with the paragraph-break style of your choice. Each book is kept once, as its
+  footnote EPUB, and the others are made from it when asked for.
+- **Open a file** made earlier or on another device: a bilingual EPUB (either
+  layout) or a web reader `.html`, which gets today's reader script.
+- **Download all** as one `.zip`, as a backup or to move the library to another
+  device, where *Open a file* brings it in.
+
+Keeping books is a setting (*Keep my books in this browser*). Turning it off
+deletes the saved books and the saved translation batches from the browser;
+then nothing is stored, and opening a file just reads it.
+
+**Install it as an app.** The site can be added to the Home Screen (iPhone,
+iPad, Android) or installed from the address bar (Chrome, Edge). Once visited,
+it works offline: making books from a published translation, and reading. Only
+machine translation and look-ups need a connection. A new version of the site
+waits until you choose *Reload* on the notice that appears.
+
+**Where it works.** It uses only standard browser features (IndexedDB, a service
+worker), so it should work in any recent browser. The tests run it in Chromium,
+at desktop and phone sizes; Safari and Firefox haven't been tested yet. The library belongs to one browser on one device; nothing syncs
+between devices (use *Download all*). Browsers may clear a site's storage when
+space runs low, and Safari on iPhone and iPad does so after a few weeks without
+a visit unless the site is on the Home Screen, so keep a downloaded copy of
+books you care about.
+
+**On iPhone and iPad**, a downloaded web reader `.html` opens in a preview
+that doesn't run its script; read it in My books instead. The footnote EPUB also
+opens in Apple Books, which should show each ↔ note as a popup (not yet checked
+on a device).
+
 Build and try it locally:
 
 ```sh

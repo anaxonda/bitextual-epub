@@ -5,7 +5,8 @@
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import type { GapKind } from "@bitextual/core/book.ts";
 import type { LlmConfig } from "@bitextual/core/translate.ts";
-import { pendingPut, pendingTake } from "./store.ts";
+import { initLibrary, keepBooks, readInOverlay, saveBook } from "./library.ts";
+import { libraryDelete, pendingPut, pendingTake } from "./store.ts";
 import type { ChapterInfo, FromWorker, Output, ToWorker } from "./worker.ts";
 
 type Source = "published" | "machine";
@@ -73,6 +74,9 @@ const els = {
 	closeReader: $("close-reader"),
 	readerTab: $<HTMLAnchorElement>("reader-tab"),
 	readerFrame: $<HTMLIFrameElement>("reader-frame"),
+	saved: $("saved"),
+	update: $("update"),
+	updateReload: $<HTMLButtonElement>("update-reload"),
 };
 
 const OUTPUT_HINTS: Record<Output, string> = {
@@ -95,6 +99,7 @@ const state = {
 	prices: new Map<string, Prices>(),
 	busy: false,
 	urls: [] as string[],
+	reader: undefined as string | undefined,
 };
 
 // ------------------------------------------------------------------ worker
@@ -813,6 +818,7 @@ async function run(trial: boolean) {
 					translation: state.translation.bytes.slice(0),
 					output: state.output,
 					repair: els.repair.checked,
+					...(keepBooks() ? {} : { noStorage: true }),
 					paragraphBreaks: els.breaks.value as ParagraphBreaks,
 					...(els.fill.checked
 						? {
@@ -833,11 +839,12 @@ async function run(trial: boolean) {
 					targetLanguage: els.target.value.trim() || "English",
 					llm: llmConfig(),
 					modelId: modelId(),
+					...(keepBooks() ? {} : { noStorage: true }),
 				});
 	state.busy = false;
 	els.progressBox.hidden = true;
 	if (reply.type === "done") {
-		showResult(reply, trial);
+		await showResult(reply, trial);
 	} else if (reply.type === "error") {
 		showError(reply.message);
 	}
@@ -857,7 +864,7 @@ function showProgress(message: Extract<FromWorker, { type: "progress" }>) {
 	}
 }
 
-function showResult(
+async function showResult(
 	reply: Extract<FromWorker, { type: "done" }>,
 	trial: boolean,
 ) {
@@ -885,16 +892,36 @@ function showResult(
 			return item;
 		}),
 	);
-	if (reply.reader) {
-		const readerUrl = URL.createObjectURL(
-			new Blob([reply.reader], { type: "text/html" }),
-		);
-		state.urls.push(readerUrl);
-		els.readerTab.href = readerUrl;
-		els.openReader.hidden = false;
-	} else {
-		els.openReader.hidden = true;
+	// Kept in the library (unless that's off, or this was a trial).
+	els.saved.replaceChildren();
+	const savedId =
+		!trial && reply.master && reply.info
+			? await saveBook(reply.info, reply.master)
+			: undefined;
+	if (savedId) {
+		const undo = document.createElement("button");
+		undo.type = "button";
+		undo.className = "link";
+		undo.textContent = "Undo";
+		undo.addEventListener("click", async () => {
+			await libraryDelete(savedId);
+			els.saved.textContent = "Removed from My books.";
+			window.dispatchEvent(new Event("pageshow"));
+		});
+		els.saved.append("Saved to My books ✓ ", undo);
+	} else if (!trial && !keepBooks()) {
+		els.saved.textContent =
+			"Not kept: keeping books in this browser is off. Download it to keep it.";
 	}
+	state.reader = reply.reader
+		? savedId
+			? reply.reader.replace(
+					/<html(\s|>)/u,
+					`<html data-book-id="${savedId}"$1`,
+				)
+			: reply.reader
+		: undefined;
+	els.openReader.hidden = !state.reader;
 	els.resultBox.hidden = false;
 	els.resultBox.scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -915,14 +942,17 @@ els.form.addEventListener("submit", (event) => {
 els.trial.addEventListener("click", () => void run(true));
 els.cancel.addEventListener("click", cancel);
 els.openReader.addEventListener("click", () => {
-	els.readerFrame.src = els.readerTab.href;
-	els.overlay.hidden = false;
-	document.body.style.overflow = "hidden";
+	if (state.reader) {
+		readInOverlay(state.reader, () =>
+			window.dispatchEvent(new Event("pageshow")),
+		);
+	}
 });
 els.closeReader.addEventListener("click", () => {
 	els.overlay.hidden = true;
 	els.readerFrame.removeAttribute("src");
 	document.body.style.overflow = "";
+	window.dispatchEvent(new Event("bitextual:overlay-closed"));
 });
 window.addEventListener("keydown", (event) => {
 	if (event.key === "Escape" && !els.overlay.hidden) {
@@ -945,3 +975,49 @@ showModelPanel();
 update();
 renderKey();
 void finishConnect();
+initLibrary();
+registerServiceWorker();
+
+// Installable, and works offline once visited. A new version waits until
+// the user reloads, so a page never mixes two versions' files.
+function registerServiceWorker() {
+	if (!("serviceWorker" in navigator) || location.protocol === "file:") {
+		return;
+	}
+	// Reload only when the user asked for the new version, not when the
+	// first service worker takes over on a first visit.
+	let updating = false;
+	navigator.serviceWorker.addEventListener("controllerchange", () => {
+		if (updating) {
+			updating = false;
+			location.reload();
+		}
+	});
+	navigator.serviceWorker
+		.register("sw.js")
+		.then((registration) => {
+			const offer = () => {
+				const waiting = registration.waiting;
+				if (waiting && navigator.serviceWorker.controller) {
+					els.update.hidden = false;
+					els.updateReload.onclick = () => {
+						if (
+							state.busy &&
+							!window.confirm("A book is being made. Reload anyway?")
+						) {
+							return;
+						}
+						updating = true;
+						waiting.postMessage("skip-waiting");
+					};
+				}
+			};
+			offer();
+			registration.addEventListener("updatefound", () => {
+				registration.installing?.addEventListener("statechange", offer);
+			});
+		})
+		.catch(() => {
+			// not available (private browsing, or not served over https)
+		});
+}

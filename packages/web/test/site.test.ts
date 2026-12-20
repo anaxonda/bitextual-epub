@@ -44,6 +44,9 @@ before(async () => {
 				".js": "text/javascript",
 				".css": "text/css",
 				".wasm": "application/wasm",
+				".png": "image/png",
+				".svg": "image/svg+xml",
+				".webmanifest": "application/manifest+json",
 			};
 			response.writeHead(200, {
 				"Content-Type": types[extname(path || ".html")] ?? "text/html",
@@ -136,6 +139,9 @@ test(
 		]);
 		assert.ok(expectedNotes.length > 2500);
 		assert.deepEqual(pageNotes, expectedNotes);
+		// and it is kept in My books
+		assert.match((await page.textContent("#saved")) ?? "", /Saved to My books/);
+		assert.equal((await page.$$("#lib-list .book")).length, 1);
 
 		// the reader opens on the page under the site's security policy
 		await page.click("#open-reader");
@@ -324,6 +330,144 @@ test(
 		assert.ok(requests > 0);
 		assert.ok(machine.length > 0, "some notes machine-translated");
 		assert.ok(notes.length - machine.length > 2500, "published notes kept");
+		assert.deepEqual(problems, []);
+	},
+);
+
+test(
+	"My books: keeping, reading, converting, moving and offline",
+	{ skip: !chrome && "no Chromium", timeout: 300_000 },
+	async () => {
+		const { createTranslatedEpub } = await import(
+			"@bitextual/core/bilingual-epub.ts"
+		);
+		const { readBookForTranslation } = await import("@bitextual/core/book.ts");
+		const { createReaderHtml } = await import("@bitextual/core/reader.ts");
+		const book = await readBookForTranslation(
+			await readFile(fixturePath("bovary.french.epub")),
+		);
+		const epub = await createTranslatedEpub(
+			book.bytes.slice(0),
+			book.spine,
+			book.units,
+			book.units.map((_, i) => (i % 2 ? `EN ${i}.` : "")),
+			"en",
+			"footnotes",
+			{ machineTranslation: true },
+		);
+		// a web reader made by an older version: another script, fewer buttons
+		const current = await createReaderHtml(epub);
+		const old = current
+			.slice(0, current.lastIndexOf("<script>"))
+			.concat("<script>window.old=1</script></body></html>")
+			.replace(
+				/<button id="define".*?<\/button><button id="lookup-settings".*?<\/button>/u,
+				"",
+			)
+			.replace(/<title>[^<]*<\/title>/u, "<title>Older reader</title>");
+
+		const { page, problems } = await openPage();
+		page.on("dialog", (dialog) => void dialog.accept());
+		await page.setInputFiles("#lib-open", {
+			name: "bovary.epub",
+			mimeType: "application/epub+zip",
+			buffer: Buffer.from(epub),
+		});
+		await page.waitForSelector("#lib-list .book");
+		await page.reload();
+		await page.waitForSelector("#lib-list .book");
+		assert.match(
+			(await page.textContent("#lib-list .book")) ?? "",
+			/Bovary[\s\S]*French → English[\s\S]*machine translation/,
+		);
+
+		// read it, and the place is remembered
+		await page.click("#lib-list .book button:has-text('Read')");
+		const frame = page.frameLocator("#reader-frame");
+		await frame.locator(".pair").first().waitFor();
+		assert.ok((await frame.locator(".pair").count()) > 1000);
+		await frame
+			.locator(".pair")
+			.nth(1500)
+			.evaluate((pair) => pair.scrollIntoView());
+		await page.waitForTimeout(400);
+		await page.click("#close-reader");
+		await page.waitForFunction(() =>
+			/\d+%/.test(
+				document.querySelector("#lib-list .book-where")?.textContent ?? "",
+			),
+		);
+
+		// download it inline
+		await page.click("#lib-list .book button:has-text('Download')");
+		await page.selectOption("#lib-list .book-download select", "inline");
+		const [download] = await Promise.all([
+			page.waitForEvent("download"),
+			page.click("#lib-list .book-download button"),
+		]);
+		const inline = await JSZip.loadAsync(
+			await readFile((await download.path()) as string),
+		);
+		let translations = 0;
+		for (const name of Object.keys(inline.files)) {
+			const text = (await inline.file(name)?.async("string")) ?? "";
+			assert.ok(!text.includes("bitextual-note-ref"), name);
+			translations += (text.match(/bitextual-inline-translation/g) ?? [])
+				.length;
+		}
+		assert.ok(translations > 1000, `${translations} inline translations`);
+
+		// an older reader file gets today's script and buttons
+		await page.setInputFiles("#lib-open", {
+			name: "older.html",
+			mimeType: "text/html",
+			buffer: Buffer.from(old),
+		});
+		await page.waitForFunction(
+			() => document.querySelectorAll("#lib-list .book").length === 2,
+		);
+		await page.click(
+			"#lib-list .book:has-text('Older reader') button:has-text('Read')",
+		);
+		await frame.locator("#define").waitFor();
+		await page.click("#close-reader");
+
+		// everything as one file, opened in another browser
+		const [backup] = await Promise.all([
+			page.waitForEvent("download"),
+			page.click("#lib-export"),
+		]);
+		const other = await openPage();
+		await other.page.setInputFiles(
+			"#lib-open",
+			(await backup.path()) as string,
+		);
+		await other.page.waitForFunction(
+			() => document.querySelectorAll("#lib-list .book").length === 2,
+		);
+		await other.page.close();
+
+		// offline, once visited
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.reload();
+		await page.context().setOffline(true);
+		await page.reload();
+		await page.waitForSelector("#lib-list .book");
+		await page.click(
+			"#lib-list .book:has-text('Bovary') button:has-text('Read')",
+		);
+		await frame.locator(".pair").first().waitFor();
+		await page.click("#close-reader");
+		await page.context().setOffline(false);
+
+		// turned off: nothing kept
+		await page.click("#lib-keep");
+		await page.waitForFunction(
+			() => document.querySelectorAll("#lib-list .book").length === 0,
+		);
+		await page.reload();
+		assert.equal((await page.$$("#lib-list .book")).length, 0);
+		assert.equal(await page.isChecked("#lib-keep"), false);
 		assert.deepEqual(problems, []);
 	},
 );

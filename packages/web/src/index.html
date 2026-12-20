@@ -9,6 +9,11 @@
 <meta name="description" content="Turn an EPUB into a bilingual edition for Kobo, KOReader or your browser, in your browser.">
 <title>bitextual-epub: bilingual books for e-readers</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#121417">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="bitextual">
 <link rel="stylesheet" href="style.css">
 <script type="module" src="main.js"></script>
 </head>
@@ -23,6 +28,21 @@
 	<h1>Read a book with its translation one tap away</h1>
 	<p>Turn an EPUB into a bilingual edition for Kobo, KOReader or your browser. Pair it with a published translation, or have a language model translate it. It all happens on this page: your books are never uploaded.</p>
 	<a class="example" href="examples/candide.html">See an example: Voltaire's <i>Candide</i>, in French with its English translation →</a>
+</section>
+
+<section id="library" class="library" aria-labelledby="library-title">
+	<div class="lib-head">
+		<h2 id="library-title">My books</h2>
+		<label class="button secondary small file-button">Open a file<input type="file" id="lib-open" accept=".epub,.html,.htm,.zip,application/epub+zip,text/html,application/zip" multiple></label>
+	</div>
+	<ul id="lib-list"></ul>
+	<p id="lib-empty" class="hint" hidden>Books you make below are kept here, on this device only, to read here or download again in any format. You can also open a bilingual EPUB or web reader file made before.</p>
+	<p id="lib-message" class="hint" role="status" aria-live="polite"></p>
+	<p id="lib-warning" class="hint warn" hidden>On iPhone and iPad, Safari can clear a site's saved books after a few weeks without a visit. To keep them, add this page to your Home Screen (Share → Add to Home Screen), and keep a downloaded copy.</p>
+	<div class="lib-foot">
+		<label class="check small"><input type="checkbox" id="lib-keep" checked> Keep my books in this browser</label>
+		<button type="button" class="link" id="lib-export" hidden>Download all (to keep, or for another device)</button>
+	</div>
 </section>
 
 <form id="app" novalidate>
@@ -152,6 +172,7 @@
 <section id="result-box" class="panel" hidden>
 	<h2>Ready</h2>
 	<ul id="summary"></ul>
+	<p id="saved" class="hint" role="status"></p>
 	<div class="buttons">
 		<a class="button primary" id="download" download>Download</a>
 		<button type="button" class="secondary" id="open-reader" hidden>Read it here</button>
@@ -169,6 +190,8 @@
 	<p>Your books and key stay in your browser; text goes only to the translation provider you choose. No tracking.</p>
 	<p>Based on <a href="https://github.com/wydengyre/bitextual">bitextual</a> by Wyden and Gyre · <a href="https://github.com/anaxonda/bitextual-epub">Source and command-line tool</a></p>
 </footer>
+
+<div id="update" class="update" hidden role="status">A new version of this site is ready. <button type="button" class="link" id="update-reload">Reload</button></div>
 
 <div id="reader-overlay" hidden>
 	<div class="overlay-bar">

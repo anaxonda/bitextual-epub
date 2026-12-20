@@ -174,3 +174,36 @@ footer a { color: var(--muted); }
 .needs { color: var(--accent); font-size: 14px; margin: 0; flex-basis: 100%; }
 .key.missing { border-top-color: var(--accent); }
 .key.missing #key { border-color: var(--accent); }
+
+/* My books */
+.library { margin: 0 0 28px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lib-head h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.small { padding: 6px 12px; font-size: 14px; }
+.file-button { position: relative; overflow: hidden; cursor: pointer; }
+.file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+#lib-list { list-style: none; margin: 12px 0 0; padding: 0; }
+#lib-list:empty { margin: 0; }
+.book { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.book:first-child { border-top: 0; }
+.book-main { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.book-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.book-meta, .book-where { color: var(--muted); font-size: 13px; }
+.book-where { color: var(--accent); }
+.book-actions { display: flex; align-items: center; gap: 8px; }
+.book-download { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.book-download select { flex: 1 1 160px; min-width: 0; max-width: 100%; }
+.book-download .primary { flex: 0 0 auto; }
+.book.removed { color: var(--muted); font-size: 14px; }
+.lib-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 10px; }
+.lib-foot .check { margin-top: 0; }
+#lib-message:empty { display: none; }
+.warn { color: var(--text); }
+.update { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; padding: 10px 16px; border-radius: 10px; background: var(--raised); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.3); font-size: 14px; }
+.check > span { min-width: 0; }
+.inline-select { max-width: 100%; }
+@media (max-width: 480px) {
+	.library { padding: 14px; }
+	.book-download { display: grid; grid-template-columns: minmax(0, 1fr); }
+	.book-download select { width: 100%; }
+}

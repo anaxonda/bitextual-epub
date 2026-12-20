@@ -104,7 +104,7 @@ ${LOOKUP_CSS}`;
 
 const READER_SCRIPT = `(function(){
 var d=document,b=d.body,root=d.documentElement;
-var key="bt:"+location.pathname.split("/").pop()+":"+d.title;
+var bookId=root.getAttribute("data-book-id"),key=bookId?"bt:lib:"+bookId:"bt:"+location.pathname.split("/").pop()+":"+d.title;
 var pairs=null,store={get:function(k){try{return localStorage.getItem(key+":"+k)}catch(e){return null}},set:function(k,v){try{localStorage.setItem(key+":"+k,v)}catch(e){}}};
 function topPair(){if(!pairs)return null;var lo=0,hi=pairs.length-1,best=null;while(lo<=hi){var mid=(lo+hi)>>1;if(pairs[mid].getBoundingClientRect().top<=90){best=pairs[mid];lo=mid+1}else hi=mid-1}return best||pairs[0]||null}
 function setLayout(name){var a=topPair(),r,ratio=0;if(a){r=a.getBoundingClientRect();ratio=r.height>0?Math.min(1,Math.max(0,(90-r.top)/r.height)):0}
@@ -134,7 +134,8 @@ var bar=d.querySelector("#progress div"),ticking=false;pairs=[].slice.call(d.que
 function onScroll(){ticking=false;var h=root.scrollHeight-innerHeight;bar.style.width=(h>0?100*scrollY/h:0)+"%";
  var c=currentChapter();links.forEach(function(a,i){a.classList.toggle("here",i===c)});
  var y=scrollY+90,lo=0,hi=pairs.length-1,best=null;while(lo<=hi){var mid=(lo+hi)>>1;if(pairs[mid].offsetTop<=y){best=pairs[mid];lo=mid+1}else hi=mid-1}
- if(best)store.set("pos",best.id)}
+ if(best)store.set("pos",best.id);
+ if(bookId)store.set("where",JSON.stringify({chapter:links[c]?links[c].textContent:"",percent:h>0?Math.round(100*scrollY/h):0}))}
 addEventListener("scroll",function(){if(!ticking){ticking=true;requestAnimationFrame(onScroll)}},{passive:true});
 var saved=store.get("pos");if(saved&&!location.hash){var el=d.getElementById(saved);if(el)setTimeout(function(){el.scrollIntoView()},0)}
 var input=d.getElementById("search"),count=d.getElementById("search-count"),marks=[],cur=-1,timer;

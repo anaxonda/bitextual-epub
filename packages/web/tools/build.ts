@@ -25,6 +25,7 @@ const CSP = [
 	"img-src 'self' data: blob:",
 	"connect-src 'self' https://openrouter.ai https://api.openai.com https://en.wiktionary.org http://localhost:* http://127.0.0.1:*",
 	"worker-src 'self'",
+	"manifest-src 'self'",
 	"frame-src blob:",
 	"base-uri 'none'",
 	"form-action 'none'",
@@ -75,6 +76,31 @@ await cp(
 	),
 	join(dist, "dictionaries"),
 	{ recursive: true },
+);
+// The service worker: the site's own files kept for offline use, as one
+// version named by their contents. Word lists and the examples are kept
+// once fetched.
+const precache = [
+	"index.html",
+	"main.js",
+	"worker.js",
+	"style.css",
+	"hunalign.wasm",
+	"favicon.svg",
+	"manifest.webmanifest",
+	"icon-192.png",
+	"icon-512.png",
+	"apple-touch-icon.png",
+];
+const version = createHash("sha256");
+for (const file of precache) {
+	version.update(await readFile(join(dist, file)));
+}
+await writeFile(
+	join(dist, "sw.js"),
+	(await readFile(join(root, "src/sw.js"), "utf8"))
+		.replace("__VERSION__", version.digest("hex").slice(0, 16))
+		.replace("__FILES__", JSON.stringify(["./", ...precache])),
 );
 // GitHub Pages: serve files as they are
 await writeFile(join(dist, ".nojekyll"), "");
