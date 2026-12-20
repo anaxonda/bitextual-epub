@@ -277,10 +277,20 @@ async function createReaderHtml(
 				});
 				return;
 			}
+			if (
+				BLOCK_TAGS.has(tag) &&
+				!hasBlockChild(element) &&
+				!/^h[1-6]$/.test(tag) &&
+				hasDoubleBreak(element)
+			) {
+				// several paragraphs in one, parted by <br/><br/>
+				walk(element, footnote);
+				return;
+			}
 			if (BLOCK_TAGS.has(tag) && !hasBlockChild(element)) {
 				pushImages(element, path);
 				idsWithin(element, path);
-				const html = inlineHtml(element, undefined, ctx);
+				const html = trimBreaks(inlineHtml(element, undefined, ctx));
 				if (html.replace(/<[^>]+>/g, "").trim()) {
 					push({
 						kind: "text",
@@ -291,9 +301,105 @@ async function createReaderHtml(
 				}
 				return;
 			}
-			for (let child = element.firstChild; child; child = child.nextSibling) {
-				visit(child, footnote);
+			walk(element, footnote);
+		};
+		// The children of a container, in order. Text written straight into
+		// a container (a <div>, <blockquote> or <body> rather than a <p>), as
+		// some converters do, often as spans parted by <br/><br/>, is not
+		// lost: each run of it between blocks, and each part of a run between
+		// double line breaks, is a paragraph.
+		const walk = (parent: Element, footnote: boolean) => {
+			let run: Node[] = [];
+			for (let child = parent.firstChild; child; child = child.nextSibling) {
+				if (isInlineNode(child)) {
+					run.push(child);
+				} else {
+					paragraphsOf(run, footnote);
+					run = [];
+					visit(child, footnote);
+				}
 			}
+			paragraphsOf(run, footnote);
+		};
+		const paragraphsOf = (run: Node[], footnote: boolean) => {
+			const groups: Node[][] = [[]];
+			let breaks: Node[] = [];
+			for (const node of run) {
+				const group = groups.at(-1) as Node[];
+				if (isBr(node) || (breaks.length > 0 && isBlank(node))) {
+					breaks.push(node);
+					continue;
+				}
+				if (breaks.filter(isBr).length >= 2) {
+					groups.push([node]);
+				} else {
+					group.push(...breaks, node);
+				}
+				breaks = [];
+			}
+			for (const group of groups) {
+				paragraph(group, footnote);
+			}
+		};
+		const paragraph = (group: Node[], footnote: boolean) => {
+			if (!group.some((node) => (node.textContent ?? "").trim())) {
+				// no text: anchors and images only, as before
+				for (const node of group) {
+					visit(node, footnote);
+				}
+				return;
+			}
+			const elements = group.filter(
+				(node): node is Element => node.nodeType === 1,
+			);
+			for (const element of elements) {
+				for (const inner of [
+					element,
+					...Array.from(element.getElementsByTagName("*")),
+				]) {
+					const id = inner.getAttribute("id");
+					const entry = id ? byFragment.get(id) : undefined;
+					if (entry) {
+						startSection(entry);
+						byFragment.delete(id ?? "");
+					}
+					if (id) {
+						pending.push(`${path}#${id}`);
+					}
+				}
+				pushImages(element, path);
+			}
+			const ref = elements
+				.map((element) =>
+					(element.getAttribute("class") ?? "").includes("bitextual-note-ref")
+						? element
+						: noteRef(element),
+				)
+				.find(Boolean);
+			const html = trimBreaks(inlineNodesHtml(group, ref, ctx));
+			if (!html.replace(/<[^>]+>/g, "").trim()) {
+				return;
+			}
+			if (ref) {
+				const [file = "", fragment = ""] = (
+					ref.getAttribute("href") ?? ""
+				).split("#");
+				const note = notes.get(`${resolve(path, file)}#${fragment}`);
+				if (note) {
+					targetLang ||= note.lang;
+					machine ||= note.machine;
+				}
+				push({
+					kind: "pair",
+					source: html,
+					target: note?.html ?? "",
+					machine: note?.machine ?? false,
+					tag: "p",
+					footnote,
+				});
+				return;
+			}
+			push({ kind: "text", html, tag: "p", footnote });
 		};
 		const pushImages = (element: Element, base: string) => {
 			for (const img of [
@@ -310,9 +416,7 @@ async function createReaderHtml(
 				}
 			}
 		};
-		for (let child = body.firstChild; child; child = child.nextSibling) {
-			visit(child);
-		}
+		walk(body, false);
 	}
 
 	withoutGutenbergBoilerplate(sections);
@@ -329,7 +433,30 @@ async function createReaderHtml(
 	const finalSections =
 		kept.length > 1 ? kept : splitAtHeadings(kept[0]?.blocks ?? []);
 	await embedImages(finalSections, zip);
+	// A book without translations (any EPUB): its paragraphs are written as
+	// pairs with no translation, so the reader keeps the place in it, and
+	// the page is laid out for one language.
+	const plainBook = !finalSections.some((section) =>
+		section.blocks.some((block) => block.kind === "pair" && block.target),
+	);
+	if (plainBook) {
+		for (const section of finalSections) {
+			section.blocks = section.blocks.map((block) =>
+				block.kind === "text" && block.tag === "p" && !block.footnote
+					? {
+							kind: "pair",
+							source: block.html,
+							target: "",
+							machine: false,
+							tag: "p",
+							...(block.anchors ? { anchors: block.anchors } : {}),
+						}
+					: block,
+			);
+		}
+	}
 	return renderHtml({
+		plain: plainBook,
 		title,
 		author,
 		sourceLang,
@@ -416,6 +543,57 @@ function noteRef(element: Element): Element | undefined {
 	return undefined;
 }
 
+function isBr(node: Node): boolean {
+	return (
+		node.nodeType === 1 && (node as Element).tagName.toLowerCase() === "br"
+	);
+}
+
+/** Line breaks at a paragraph's start or end only add space. */
+function trimBreaks(html: string): string {
+	return html.replace(/^(?:<br>)+|(?:<br>)+$/g, "");
+}
+
+function hasDoubleBreak(element: Element): boolean {
+	let breaks = 0;
+	for (let child = element.firstChild; child; child = child.nextSibling) {
+		if (isBr(child)) {
+			breaks += 1;
+			if (breaks >= 2) {
+				return true;
+			}
+		} else if (!isBlank(child)) {
+			breaks = 0;
+		}
+	}
+	return false;
+}
+
+function isBlank(node: Node): boolean {
+	return (
+		(node.nodeType === 3 || node.nodeType === 4) &&
+		!(node.nodeValue ?? "").trim()
+	);
+}
+
+/** Text, or an inline element holding no blocks: part of a paragraph. */
+function isInlineNode(node: Node): boolean {
+	if (node.nodeType === 3 || node.nodeType === 4) {
+		return true;
+	}
+	if (node.nodeType !== 1) {
+		return false;
+	}
+	const element = node as Element;
+	const tag = element.tagName.toLowerCase();
+	return (
+		(INLINE_TAGS.has(tag) || tag === "br") &&
+		!hasBlockChild(element) &&
+		!isFootnote(element) &&
+		!(element.getAttribute("class") ?? "").includes("pg-boilerplate")
+	);
+}
+
 function hasBlockChild(element: Element): boolean {
 	for (let child = element.firstChild; child; child = child.nextSibling) {
 		if (child.nodeType === 1) {
@@ -439,8 +617,21 @@ function inlineHtml(
 	skip?: Element,
 	ctx?: LinkContext,
 ): string {
-	let out = "";
+	const children: Node[] = [];
 	for (let child = element.firstChild; child; child = child.nextSibling) {
+		children.push(child);
+	}
+	return inlineNodesHtml(children, skip, ctx);
+}
+
+/** Text and inline elements, as in a paragraph: see inlineHtml. */
+function inlineNodesHtml(
+	nodes: Node[],
+	skip?: Element,
+	ctx?: LinkContext,
+): string {
+	let out = "";
+	for (const child of nodes) {
 		if (child === skip) {
 			continue;
 		}
@@ -638,6 +829,7 @@ function languageName(code: string): string {
 }
 
 function renderHtml(book: {
+	plain?: boolean;
 	title: string;
 	author: string;
 	sourceLang: string;
@@ -802,7 +994,7 @@ function renderHtml(book: {
 		.map(languageName)
 		.join(" → ");
 	return `<!DOCTYPE html>
-<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}">
+<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}" data-target-code="${escapeAttr(book.targetLang)}"${book.plain ? " data-plain" : ""}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

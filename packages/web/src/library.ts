@@ -1,11 +1,13 @@
-// "My books": bilingual books kept in this browser (IndexedDB), read in the
-// web reader on the page, downloaded in any format, or brought in from a
-// file. Keeping books can be turned off; nothing is then stored, and
-// opening a file just reads it.
+// "My books": books kept in this browser (IndexedDB), read in the web
+// reader on the page, downloaded in any format, given a translation, or
+// brought in from a file: any EPUB, bilingual or not. Keeping books can be
+// turned off; nothing is then stored, and opening a file just reads it.
 //
 // A book is kept as its footnote EPUB where there is one; the inline EPUB
-// and the web reader are made from it when asked for. A web reader file
-// brought in is kept as it is, with today's script.
+// and the web reader are made from it when asked for. A plain EPUB is kept
+// as it is until a translation is added. The EPUB a book came from is kept
+// too, as uploaded. A web reader file brought in is kept as it is, with
+// today's script.
 
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import {
@@ -13,13 +15,29 @@ import {
 	type LibraryBook,
 	libraryDelete,
 	libraryGet,
+	libraryGetOriginal,
 	libraryList,
 	libraryPut,
+	libraryReplace,
+	libraryStoredOriginal,
 	libraryTouch,
 } from "./store.ts";
 import type { BookInfo, FromWorker, Output, ToWorker } from "./worker.ts";
 
-export { initLibrary, keepBooks, readInOverlay, saveBook };
+export {
+	fileName,
+	initLibrary,
+	keepBooks,
+	onAddTranslation,
+	readInOverlay,
+	replaceBook,
+	saveBook,
+	saveFile,
+	withBookId,
+};
+
+/** A download: a format made from the book, or the EPUB it came from. */
+type Format = Output | "original";
 
 const KEEP = "bitextual-epub:keep";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
@@ -43,6 +61,12 @@ const LANGUAGES = new Intl.DisplayNames(["en"], { type: "language" });
 const readers = new Map<string, string>();
 let overlayUrl: string | undefined;
 let onClose: (() => void) | undefined;
+let addTranslation: ((book: LibraryBook) => void) | undefined;
+
+/** What "Add a translation" on a book does: the page's form, set up for it. */
+function onAddTranslation(handler: (book: LibraryBook) => void) {
+	addTranslation = handler;
+}
 
 // ------------------------------------------------------------------ worker
 
@@ -88,10 +112,14 @@ function keepBooks(): boolean {
 
 let askedToPersist = false;
 
-/** Keeps a finished book; returns its id, or undefined if not kept. */
+/**
+ * Keeps a book, with the EPUB it came from (given when it differs from the
+ * book's own copy); returns its id, or undefined if not kept.
+ */
 async function saveBook(
 	info: BookInfo,
 	data: Uint8Array,
+	original?: { kind: "plain" | "bilingual"; bytes?: Uint8Array },
 ): Promise<string | undefined> {
 	if (!keepBooks()) {
 		return undefined;
@@ -100,8 +128,16 @@ async function saveBook(
 	const now = Date.now();
 	try {
 		await libraryPut(
-			{ ...info, id, added: now, opened: now, size: data.byteLength },
+			{
+				...info,
+				id,
+				added: now,
+				opened: now,
+				size: data.byteLength,
+				...(original ? { original: original.kind } : {}),
+			},
 			data,
+			original?.bytes,
 		);
 	} catch {
 		say(
@@ -156,6 +192,7 @@ function card(book: LibraryBook): HTMLLIElement {
 	const meta = [
 		book.author,
 		languages,
+		book.layout === "plain" ? "no translation" : "",
 		book.machine ? "machine translation" : "",
 		book.layout === "reader" ? "web reader file" : "",
 		size(book.size),
@@ -173,20 +210,34 @@ function card(book: LibraryBook): HTMLLIElement {
 	});
 	const remove = button("Remove", "link", () => void removeBook(book, item));
 	remove.setAttribute("aria-label", `Remove ${book.title}`);
-	actions.append(read, download, remove);
+	actions.append(read);
+	if (book.layout !== "reader") {
+		const add = button("Add translation", "secondary small", () =>
+			addTranslation?.(book),
+		);
+		add.setAttribute("aria-label", `Add a translation to ${book.title}`);
+		actions.append(add);
+	}
+	actions.append(download, remove);
 
 	const panel = el("div", "book-download");
 	panel.hidden = true;
 	const format = document.createElement("select");
 	format.setAttribute("aria-label", "Format");
-	const formats: [Output, string][] =
+	const original: [Format, string][] = book.original
+		? [["original", "Original EPUB (as uploaded)"]]
+		: [];
+	const formats: [Format, string][] =
 		book.layout === "reader"
 			? [["reader", "Web reader (.html)"]]
-			: [
-					["footnotes", "Footnote EPUB (Kobo, KOReader)"],
-					["inline", "Inline EPUB"],
-					["reader", "Web reader (.html)"],
-				];
+			: book.layout === "plain"
+				? [...original, ["reader", "Web reader (.html)"]]
+				: [
+						["footnotes", "Footnote EPUB (Kobo, KOReader)"],
+						["inline", "Inline EPUB"],
+						["reader", "Web reader (.html)"],
+						...original,
+					];
 	for (const [value, label] of formats) {
 		format.append(new Option(label, value));
 	}
@@ -200,7 +251,7 @@ function card(book: LibraryBook): HTMLLIElement {
 		breaks.append(new Option(label, value));
 	}
 	const showBreaks = () => {
-		breaks.hidden = format.value === "reader" || book.layout === "reader";
+		breaks.hidden = !["footnotes", "inline"].includes(format.value);
 	};
 	format.addEventListener("change", showBreaks);
 	showBreaks();
@@ -210,7 +261,7 @@ function card(book: LibraryBook): HTMLLIElement {
 		() =>
 			void downloadBook(
 				book,
-				format.value as Output,
+				format.value as Format,
 				breaks.value as ParagraphBreaks,
 				get,
 			),
@@ -310,10 +361,24 @@ function overlayClosed() {
 
 async function downloadBook(
 	book: LibraryBook,
-	output: Output,
+	output: Format,
 	breaks: ParagraphBreaks,
 	trigger: HTMLButtonElement,
 ) {
+	if (output === "original") {
+		const original = await libraryGetOriginal(book);
+		if (!original) {
+			say("That book's original is missing from this browser's storage.");
+			return;
+		}
+		saveFile(
+			new Blob([original as Uint8Array<ArrayBuffer>], {
+				type: "application/epub+zip",
+			}),
+			`${fileName(book.title)}${book.layout === "plain" ? "" : ".original"}.epub`,
+		);
+		return;
+	}
 	const data = await libraryGet(book.id);
 	if (!data) {
 		say("That book's file is missing from this browser's storage.");
@@ -342,14 +407,109 @@ async function downloadBook(
 		output === "reader" && reply.reader
 			? new TextEncoder().encode(withBookId(reply.reader, book.id))
 			: reply.file;
-	save(
+	saveFile(
 		new Blob([file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
 		reply.name,
 	);
 }
 
+/**
+ * A kept book's copy replaced by a new one, a translation added: the title
+ * and the reading place kept. Returns a function that undoes it.
+ */
+async function replaceBook(
+	book: LibraryBook,
+	data: Uint8Array,
+	info: BookInfo,
+	reader?: string,
+): Promise<(() => Promise<void>) | undefined> {
+	const old = await libraryGet(book.id);
+	const oldOriginal = await libraryStoredOriginal(book.id);
+	const posKey = `bt:lib:${book.id}:pos`;
+	let pos: string | null = null;
+	try {
+		pos = localStorage.getItem(posKey);
+	} catch {}
+	// the place: the paragraph read last, found again by its text
+	let newPos: string | undefined;
+	if (pos && reader) {
+		const before = await readerHtml(book);
+		newPos = before ? samePlace(before, reader, pos) : undefined;
+	}
+	const updated: LibraryBook = {
+		...book,
+		...info,
+		title: book.title,
+		author: book.author || info.author,
+		sourceLang: book.sourceLang || info.sourceLang,
+		size: data.byteLength,
+		opened: Date.now(),
+		// a book kept before originals were: its copy until now is its original
+		original: book.original ?? "bilingual",
+	};
+	try {
+		await libraryReplace(updated, data);
+	} catch {
+		say(
+			"This browser wouldn't keep the book (storage full or not allowed). Download it instead.",
+		);
+		return undefined;
+	}
+	readers.delete(book.id);
+	try {
+		if (newPos) {
+			localStorage.setItem(posKey, newPos);
+		}
+	} catch {}
+	await render();
+	return async () => {
+		if (old) {
+			await libraryPut(book, old, oldOriginal);
+		}
+		readers.delete(book.id);
+		try {
+			if (pos) {
+				localStorage.setItem(posKey, pos);
+			}
+		} catch {}
+		await render();
+	};
+}
+
+/** The id, in a book's new reader, of the paragraph with the old one's text. */
+function samePlace(
+	before: string,
+	after: string,
+	id: string,
+): string | undefined {
+	const parser = new DOMParser();
+	const normal = (text: string | null | undefined) =>
+		(text ?? "").replace(/\s+/gu, " ").trim();
+	const old = parser.parseFromString(before, "text/html").getElementById(id);
+	const text = normal((old?.querySelector(".src") ?? old)?.textContent);
+	if (!text) {
+		return undefined;
+	}
+	const sources = Array.from(
+		parser.parseFromString(after, "text/html").querySelectorAll(".pair > .src"),
+	);
+	for (const needle of [text.slice(0, 80), text.slice(0, 30)]) {
+		if (needle.length < 12) {
+			continue;
+		}
+		const found = sources.find((source) =>
+			normal(source.textContent).includes(needle),
+		);
+		if (found?.parentElement?.id) {
+			return found.parentElement.id;
+		}
+	}
+	return undefined;
+}
+
 async function removeBook(book: LibraryBook, item: HTMLLIElement) {
 	const data = await libraryGet(book.id);
+	const original = await libraryStoredOriginal(book.id);
 	await libraryDelete(book.id);
 	readers.delete(book.id);
 	const note = el("li", "book removed");
@@ -357,7 +517,7 @@ async function removeBook(book: LibraryBook, item: HTMLLIElement) {
 		el("span", "", `Removed ${book.title}. `),
 		button("Undo", "link", async () => {
 			if (data) {
-				await libraryPut(book, data);
+				await libraryPut(book, data, original);
 			}
 			await render();
 		}),
@@ -407,7 +567,16 @@ async function openFiles(files: FileList) {
 		}
 		let last: LibraryBook | undefined;
 		for (const opened of reply.books) {
-			const id = await saveBook(opened.info, opened.book);
+			const id = await saveBook(
+				opened.info,
+				opened.book,
+				opened.original
+					? {
+							kind: opened.original,
+							...(opened.originalBook ? { bytes: opened.originalBook } : {}),
+						}
+					: undefined,
+			);
 			if (!id) {
 				// not keeping books: just read it
 				const html =
@@ -447,22 +616,28 @@ async function openFiles(files: FileList) {
 
 async function exportAll() {
 	const books = await libraryList();
-	const items: { info: BookInfo; book: Uint8Array }[] = [];
+	const items: { info: BookInfo; book: Uint8Array; original?: Uint8Array }[] =
+		[];
 	for (const book of books) {
 		const data = await libraryGet(book.id);
 		if (data) {
 			const { id: _id, added: _a, opened: _o, size: _s, ...info } = book;
-			items.push({ info, book: data });
+			const original = await libraryStoredOriginal(book.id);
+			items.push({ info, book: data, ...(original ? { original } : {}) });
 		}
 	}
 	els.exportAll.disabled = true;
 	const reply = await ask(
 		{ type: "export", books: items },
-		items.map((item) => item.book.buffer as ArrayBuffer),
+		items.flatMap((item) =>
+			[item.book, item.original]
+				.filter((bytes) => bytes != null)
+				.map((bytes) => bytes.buffer as ArrayBuffer),
+		),
 	);
 	els.exportAll.disabled = false;
 	if (reply.type === "done") {
-		save(
+		saveFile(
 			new Blob([reply.file as Uint8Array<ArrayBuffer>], { type: reply.mime }),
 			reply.name,
 		);
@@ -504,7 +679,7 @@ function withBookId(html: string, id: string): string {
 	return html.replace(/<html(\s|>)/u, `<html data-book-id="${id}"$1`);
 }
 
-function save(blob: Blob, name: string) {
+function saveFile(blob: Blob, name: string) {
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
 	link.href = url;
@@ -513,6 +688,18 @@ function save(blob: Blob, name: string) {
 	link.click();
 	link.remove();
 	setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function fileName(title: string): string {
+	return (
+		title
+			.normalize("NFKD")
+			.replace(/[\u0300-\u036f]/g, "")
+			.replace(/[^\w\s-]/g, "")
+			.trim()
+			.replace(/\s+/g, "-")
+			.slice(0, 80) || "book"
+	);
 }
 
 function say(text: string) {

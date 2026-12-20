@@ -23,7 +23,7 @@ const CSP = [
 	`script-src 'self' 'wasm-unsafe-eval' ${sha256(READER_SCRIPT)}`,
 	`style-src 'self' ${sha256(READER_CSS)}`,
 	"img-src 'self' data: blob:",
-	"connect-src 'self' https://openrouter.ai https://api.openai.com https://en.wiktionary.org http://localhost:* http://127.0.0.1:*",
+	"connect-src 'self' https://openrouter.ai https://api.openai.com https://en.wiktionary.org https://translate.googleapis.com http://localhost:* http://127.0.0.1:*",
 	"worker-src 'self'",
 	"manifest-src 'self'",
 	"frame-src blob:",

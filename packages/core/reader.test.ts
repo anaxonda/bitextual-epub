@@ -137,7 +137,10 @@ test("links inside the book point at the reader's own anchors", async () => {
 		await zip.generateAsync({ type: "uint8array" }),
 	);
 	const idOf = (text: string) =>
-		html.match(new RegExp(`id="([a-z]\\d+)">${text}`))?.[1] ?? "none";
+		html.match(
+			// a book without translations: paragraphs are pairs without one
+			new RegExp(`id="([a-z]\\d+)">(?:<div class="src"[^>]*>)?${text}`),
+		)?.[1] ?? "none";
 	const linkTo = (id: string, label: string) =>
 		`<a class="inlink" href="#${id}">${label}</a>`;
 	assert.ok(html.includes(linkTo(idOf("Chapitre deux</h2>"), "Chapitre deux")));
@@ -292,4 +295,41 @@ test("file names with spaces, and long chapters in blocks", async () => {
 	// long chapters come in blocks with a height estimate, no inline styles
 	assert.match(plain, /<div class="blk" data-h="\d+">/);
 	assert.doesNotMatch(plain, /<div class="blk" style=/);
+});
+
+test("a book without translations: text outside <p>, one column, its place kept", async () => {
+	const { default: JSZip } = await import("jszip");
+	const zip = new JSZip();
+	zip.file("mimetype", "application/epub+zip");
+	zip.file(
+		"META-INF/container.xml",
+		`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`,
+	);
+	zip.file(
+		"book.opf",
+		`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Plain</dc:title><dc:language>es</dc:language></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>`,
+	);
+	// as some converters write it: spans in a <div>, parted by <br/><br/>,
+	// and paragraphs run together in one <p>
+	zip.file(
+		"a.xhtml",
+		`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><h2>Uno</h2><div><span>Primer párrafo suelto.</span><p class="x"><br/></p><span>Segundo <i>párrafo</i>.</span></div><p><br/><span>Tercero.</span><br/><br/><span>Cuarto, con una</span><br/><span>línea partida.</span></p><blockquote>Una cita.</blockquote></body></html>`,
+	);
+	const html = await createReaderHtml(
+		await zip.generateAsync({ type: "uint8array" }),
+	);
+	assert.match(html, /<html[^>]* data-plain>/);
+	const sources = [
+		...html.matchAll(
+			/<div class="pair" id="p\d+"><div class="src"[^>]*>(.*?)<\/div><div class="tgt none"><\/div><\/div>/g,
+		),
+	].map((match) => match[1]);
+	assert.deepEqual(sources, [
+		"Primer párrafo suelto.",
+		"Segundo <i>párrafo</i>.",
+		"Tercero.",
+		"Cuarto, con una<br>línea partida.",
+		"Una cita.",
+	]);
+	assert.match(html, /<h2 class="solo" id="s\d+">Uno<\/h2>/);
 });
