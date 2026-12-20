@@ -110,10 +110,17 @@ node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/
 ![Madame Bovary in French and English in the web reader](docs/web-reader.png)
 
 Layouts: side by side (also on phones, in two narrower columns), alternating,
-or tap-to-reveal. **Aa** opens the text settings: size, font (book, classic or
-sans), line spacing, width and theme (auto, dark, light or sepia), kept per
-book. Keys in the reader: ← and → move between chapters, T opens the contents,
-R switches to tap-to-reveal, + and − change the size, / searches. The book's own footnotes are set apart,
+or tap-to-reveal. **Aa** opens the text settings: scroll or pages, size, font
+(book, classic or sans), line spacing, width and theme (auto, dark, light or
+sepia), kept per book. **Pages** (or G) shows the book a page at a time, in any
+layout, plus **Facing** on wide screens: the original on the left page, its
+translation on the right, each spread holding the same paragraphs. Turn pages by
+clicking or tapping the outer third of the page (with definitions or reveal on,
+a narrow strip at each edge), swiping, the wheel, or ←/→, Page Up/Down and
+Space; chapters run on. A paragraph that doesn't fit continues on the next
+page, cut between lines. Keys in the reader: ← and → move between chapters
+(turn pages in pages mode), T opens the contents, R switches to tap-to-reveal,
++ and − change the size, / searches. The book's own footnotes are set apart,
 and their markers open them in a popup by the text; links inside the book, such
 as a contents page, work.
 
