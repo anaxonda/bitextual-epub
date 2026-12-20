@@ -80,6 +80,12 @@ test("the reader pairs each paragraph with its translation", async () => {
 	assert.match(html, /class="mt-note"/);
 	assert.match(html, /<nav id="toc"/);
 	assert.doesNotMatch(html, /<script[^>]+src=|src="https?:/);
+	// four layouts: facing pages only show in pages mode, which the script adds
+	assert.deepEqual(
+		[...html.matchAll(/data-layout="(\w+)"/g)].map((m) => m[1]),
+		["side", "alt", "reveal", "facing"],
+	);
+	assert.match(html, /<body class="layout-side">/);
 });
 
 test("a limit counts the chosen passages, not the book's first ones", async () => {

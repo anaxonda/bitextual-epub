@@ -478,3 +478,120 @@ test(
 		assert.deepEqual(problems, []);
 	},
 );
+
+test(
+	"the reader a page at a time",
+	{ skip: !chrome && "no Chromium", timeout: 300_000 },
+	async () => {
+		const { createTranslatedEpub } = await import(
+			"@bitextual/core/bilingual-epub.ts"
+		);
+		const { readBookForTranslation } = await import("@bitextual/core/book.ts");
+		const { createReaderHtml } = await import("@bitextual/core/reader.ts");
+		const book = await readBookForTranslation(
+			await readFile(fixturePath("bovary.french.epub")),
+		);
+		const epub = await createTranslatedEpub(
+			book.bytes.slice(0),
+			book.spine,
+			book.units,
+			book.units.map((_, i) => `EN ${i}.`),
+			"en",
+			"footnotes",
+			{ machineTranslation: true },
+		);
+		const html = await createReaderHtml(epub);
+		const { page, problems } = await openPage();
+		await page.setViewportSize({ width: 1280, height: 860 });
+		await page.setInputFiles("#lib-open", {
+			name: "paged.html",
+			mimeType: "text/html",
+			buffer: Buffer.from(html),
+		});
+		await page.waitForSelector("#lib-list .book");
+		const read = () => page.click("#lib-list .book button:has-text('Read')");
+		await read();
+		const frame = page.frameLocator("#reader-frame");
+		await frame.locator(".pair").first().waitFor();
+		await frame.locator("main").click({ position: { x: 500, y: 300 } });
+		const status = frame.locator("#pgstat span");
+		const shown = () =>
+			frame
+				.locator(".pg")
+				.evaluateAll((items) => items.map((item) => item.id).join(" "));
+
+		// G turns pages on; the arrow keys turn them, across chapters
+		await page.keyboard.press("g");
+		await status.waitFor();
+		const seen = new Set<string>();
+		for (let i = 0; i < 12; i++) {
+			await page.keyboard.press("ArrowRight");
+			seen.add(`${await status.textContent()} ${await shown()}`);
+		}
+		assert.equal(seen.size, 12);
+		assert.match((await status.textContent()) ?? "", / · page \d+/);
+		await page.keyboard.press("ArrowLeft");
+		await page.keyboard.press("ArrowRight");
+		const here = `${await status.textContent()} ${await shown()}`;
+		assert.ok(seen.has(here));
+		// only this page's paragraphs show, and they fit on it
+		const fits = await frame.locator(".pgnow").evaluate((section) => {
+			const bottom = section.getBoundingClientRect().bottom;
+			return [...section.querySelectorAll(".pg:not(.pgbot)")].every(
+				(item) => item.getBoundingClientRect().bottom <= bottom + 1,
+			);
+		});
+		assert.ok(fits);
+		assert.equal(
+			await frame.locator("main").evaluate((main) => main.scrollWidth),
+			await frame.locator("main").evaluate((main) => main.clientWidth),
+		);
+
+		// the place survives closing and reopening the book
+		await page.click("#close-reader");
+		await read();
+		await status.waitFor();
+		assert.equal(`${await status.textContent()} ${await shown()}`, here);
+
+		// facing pages: originals on the left, their translations on the right
+		await frame.locator('.seg button[data-layout="facing"]').click();
+		const spread = await frame.locator(".pg.pair").evaluateAll((pairs) =>
+			pairs.map((pair) => {
+				const [src, tgt] = [...pair.children].map((x) =>
+					x.getBoundingClientRect(),
+				);
+				// a side already finished on the previous page is left out
+				return {
+					right: src?.width ? src.right : 0,
+					left: tgt?.width ? tgt.left : 9999,
+				};
+			}),
+		);
+		assert.match(
+			await frame
+				.locator("body")
+				.evaluate((b) => `${b.className} ${innerWidth}`),
+			/layout-facing/,
+		);
+		assert.ok(spread.length > 0, JSON.stringify(spread));
+		const gutter = Math.max(...spread.map((x) => x.right));
+		assert.ok(
+			spread.every((x) => x.left > gutter),
+			JSON.stringify(spread),
+		);
+		await page.keyboard.press("ArrowRight");
+		assert.ok((await frame.locator(".pg.pair").count()) > 0);
+
+		// and back to scrolling, at the same paragraph
+		const first = (await shown()).split(" ")[0] ?? "";
+		await page.keyboard.press("g");
+		await frame.locator("#pgstat").waitFor({ state: "hidden" });
+		await page.waitForTimeout(500);
+		const top = await frame.locator(`[id="${first}"]`).evaluate((el) => {
+			const r = el.getBoundingClientRect();
+			return r.top < innerHeight && r.bottom > 0;
+		});
+		assert.ok(top);
+		assert.deepEqual(problems, []);
+	},
+);
