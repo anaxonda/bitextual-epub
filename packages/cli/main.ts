@@ -18,7 +18,7 @@ import {
 } from "@bitextual/core/bilingual-epub.ts";
 import {
 	type BookForTranslation,
-	gapIndexes,
+	findGaps,
 	readBookForTranslation,
 } from "@bitextual/core/book.ts";
 import {
@@ -159,9 +159,7 @@ async function fillGaps(
 	settings: Record<string, string>,
 	translatorOverride?: Translator,
 ): Promise<Uint8Array> {
-	const book = await readBookForTranslation(epub);
-	const only = gapIndexes(book.units, which);
-	const lang = languageOfEpub(book.spine) ?? "en";
+	const { book, only, language, languageName } = await findGaps(epub, which);
 	console.error(
 		`filling ${only.size} paragraph${only.size === 1 ? "" : "s"} the published translation lacks, by machine translation`,
 	);
@@ -171,7 +169,7 @@ async function fillGaps(
 	const translations = await translateBook(
 		book,
 		{
-			to: LANGUAGE_NAMES_FOR_PROMPT[lang] ?? lang,
+			to: languageName,
 			provider: settings["provider"] ?? "openrouter",
 			model: settings["model"],
 			"base-url": settings["base-url"],
@@ -187,45 +185,11 @@ async function fillGaps(
 		book.spine,
 		book.units,
 		translations,
-		lang,
+		language,
 		mode,
 		{ machineTranslation: true },
 	);
 }
-
-/** The language the notes are in, from the first note's lang attribute. */
-function languageOfEpub(spine: Array<{ html: string }>): string | undefined {
-	for (const document of spine) {
-		const at = document.html.search(
-			/bitextual-(translation-note|inline-translation)/,
-		);
-		const lang =
-			at < 0
-				? undefined
-				: document.html.slice(at, at + 400).match(/\slang="([^"]+)"/)?.[1];
-		if (lang) {
-			return lang;
-		}
-	}
-	return undefined;
-}
-
-const LANGUAGE_NAMES_FOR_PROMPT: Record<string, string> = {
-	en: "English",
-	eng: "English",
-	fr: "French",
-	fra: "French",
-	es: "Spanish",
-	spa: "Spanish",
-	de: "German",
-	deu: "German",
-	it: "Italian",
-	ita: "Italian",
-	pt: "Portuguese",
-	por: "Portuguese",
-	nl: "Dutch",
-	nld: "Dutch",
-};
 
 async function goRepairEpub(sourcePath: string, targetPath: string) {
 	const ctx = await alignmentContext(sourcePath, targetPath);

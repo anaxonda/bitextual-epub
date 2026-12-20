@@ -9,6 +9,7 @@ import {
 } from "@bitextual/core/bilingual-epub.ts";
 import {
 	type BookForTranslation,
+	findGaps,
 	readBookForTranslation,
 } from "@bitextual/core/book.ts";
 import {
@@ -50,6 +51,8 @@ type ToWorker =
 			translation: ArrayBuffer;
 			output: Output;
 			repair: boolean;
+			/** Machine-translate what the published translation lacks. */
+			fill?: { which: "all" | "notes"; llm: LlmConfig; modelId: string };
 	  }
 	| {
 			type: "translate";
@@ -150,7 +153,62 @@ async function align(message: Extract<ToWorker, { type: "align" }>) {
 		books.dictionaryFound,
 		repaired.length,
 	);
-	await finish(message.id, message.output, epub, books.title, summary);
+	if (!message.fill) {
+		await finish(message.id, message.output, epub, books.title, summary);
+		return;
+	}
+	const { book, only, language, languageName } = await findGaps(
+		epub,
+		message.fill.which,
+	);
+	if (only.size === 0) {
+		summary.push(
+			message.fill.which === "notes"
+				? "The book has no footnotes of its own to translate."
+				: "Nothing was left without a translation.",
+		);
+		await finish(message.id, message.output, epub, books.title, summary);
+		return;
+	}
+	const cache = new Map<string, BatchResult>(await cacheGetAll());
+	progress(message.id, "Translating the gaps", 0, only.size, 0);
+	let spent = 0;
+	const pairs = await translatePassages(
+		book.units.map((unit) => unit.text),
+		{
+			targetLanguage: languageName,
+			translator: createLlmTranslator(message.fill.llm),
+			only,
+			batchBreaks: book.chapterStarts,
+			cache,
+			onResult: cachePut,
+			modelId: message.fill.modelId,
+			onProgress: (done, all, cost) => {
+				spent = cost;
+				progress(message.id, "Translating the gaps", done, all, cost);
+			},
+		},
+	);
+	progress(message.id, "Writing the book");
+	const translations = pairs.map(([, translation]) => translation[0] ?? "");
+	const filled = await createTranslatedEpub(
+		book.bytes.slice(0),
+		book.spine,
+		book.units,
+		translations,
+		language,
+		mode,
+		{ machineTranslation: true },
+	);
+	const count = translations.filter(Boolean).length;
+	const what =
+		message.fill.which === "notes"
+			? `of the book's own footnote${count === 1 ? "" : "s"}`
+			: `paragraph${count === 1 ? "" : "s"} the translation lacked`;
+	summary.push(
+		`${count} ${what} machine-translated${spent > 0 ? ` (${spent < 0.01 ? "under a cent" : `$${spent.toFixed(2)}`})` : ""}, marked as such.`,
+	);
+	await finish(message.id, message.output, filled, books.title, summary);
 }
 
 async function translate(message: Extract<ToWorker, { type: "translate" }>) {

@@ -65,18 +65,18 @@ async function cacheClear(): Promise<void> {
 	await run("batches", "readwrite", (store) => store.clear());
 }
 
-async function pendingPut(book: PendingBook): Promise<void> {
-	await run("pending", "readwrite", (store) => store.put(book, "book"));
+async function pendingPut(book: PendingBook, slot = "book"): Promise<void> {
+	await run("pending", "readwrite", (store) => store.put(book, slot));
 }
 
-async function pendingTake(): Promise<PendingBook | undefined> {
+async function pendingTake(slot = "book"): Promise<PendingBook | undefined> {
 	try {
 		const book = await run<PendingBook | undefined>(
 			"pending",
 			"readonly",
-			(store) => store.get("book"),
+			(store) => store.get(slot),
 		);
-		await run("pending", "readwrite", (store) => store.delete("book"));
+		await run("pending", "readwrite", (store) => store.delete(slot));
 		return book;
 	} catch {
 		return undefined;

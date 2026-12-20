@@ -234,3 +234,75 @@ test(
 		assert.deepEqual(problems, []);
 	},
 );
+
+test(
+	"a published translation with its gaps machine-translated",
+	{ skip: !chrome && "no Chromium", timeout: 300_000 },
+	async () => {
+		const { page, problems } = await openPage();
+		let requests = 0;
+		await page
+			.context()
+			.route("https://openrouter.ai/api/v1/chat/completions", async (route) => {
+				requests += 1;
+				const body = JSON.parse(route.request().postData() ?? "{}");
+				const user = JSON.parse(body.messages.at(-1).content) as {
+					items: Array<{ id: string }>;
+				};
+				const content = JSON.stringify({
+					translations: user.items.map(({ id }) => ({ id, text: `MT ${id}` })),
+					story_so_far: "",
+					new_terms: [],
+				});
+				await route.fulfill({
+					contentType: "application/json",
+					headers: { "access-control-allow-origin": "*" },
+					body: JSON.stringify({
+						choices: [{ message: { content } }],
+						usage: { cost: 0.0004 },
+					}),
+				});
+			});
+		await page.setInputFiles("#original", fixturePath("bovary.french.epub"));
+		await page.setInputFiles(
+			"#translation",
+			fixturePath("bovary.english.epub"),
+		);
+		assert.equal(await page.isHidden("#model-panel"), true);
+		await page.check("#fill");
+		assert.equal(await page.isVisible("#model-panel"), true);
+		assert.equal(await page.isHidden("#target-row"), true);
+		// no key yet: nothing to make
+		assert.equal(await page.isDisabled("#make"), true);
+		await page.selectOption("#fill-which", "all");
+		await page.fill("#key", "sk-or-test");
+		await page.press("#key", "Tab");
+		await page.click("#make");
+		await page.waitForSelector(
+			"#result-box:not([hidden]), #error:not([hidden])",
+			{ timeout: 240_000 },
+		);
+		assert.equal(
+			await page.$eval("#error", (element) => (element as HTMLElement).hidden),
+			true,
+		);
+		assert.match(
+			(await page.textContent("#summary")) ?? "",
+			/\d+ paragraphs? the translation lacked machine-translated/,
+		);
+		const [download] = await Promise.all([
+			page.waitForEvent("download"),
+			page.click("#download"),
+		]);
+		const notes = await notesOf(
+			await readFile((await download.path()) as string),
+		);
+		const machine = notes.filter((note) =>
+			/bitextual-machine-translation/.test(note),
+		);
+		assert.ok(requests > 0);
+		assert.ok(machine.length > 0, "some notes machine-translated");
+		assert.ok(notes.length - machine.length > 2500, "published notes kept");
+		assert.deepEqual(problems, []);
+	},
+);

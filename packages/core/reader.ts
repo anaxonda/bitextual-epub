@@ -10,7 +10,7 @@ import JSZip from "jszip";
 import { epubTableOfContents, type TocEntry } from "./chapters.ts";
 import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
 
-export { createReaderHtml, READER_SCRIPT };
+export { createReaderHtml, languageName, READER_SCRIPT };
 
 type Block = (
 	| {

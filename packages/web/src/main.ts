@@ -23,7 +23,12 @@ const els = {
 	outputSeg: $("output-seg"),
 	publishedPanel: $("published-panel"),
 	machinePanel: $("machine-panel"),
+	modelPanel: $("model-panel"),
 	repair: $<HTMLInputElement>("repair"),
+	fill: $<HTMLInputElement>("fill"),
+	fillWhich: $<HTMLSelectElement>("fill-which"),
+	fillHint: $("fill-hint"),
+	targetRow: $("target-row"),
 	provider: $<HTMLSelectElement>("provider"),
 	model: $<HTMLInputElement>("model"),
 	models: $<HTMLDataListElement>("models"),
@@ -187,9 +192,31 @@ const selectSource = segmented(els.sourceSeg, (value) => {
 	hideError();
 	els.publishedPanel.hidden = state.source !== "published";
 	els.machinePanel.hidden = state.source !== "machine";
+	showModelPanel();
 	if (state.source === "machine") {
-		void loadPrices();
 		void inspect();
+	}
+	update();
+});
+
+/** Model and key: for machine translation, or to fill a published one's gaps. */
+function showModelPanel() {
+	const filling = state.source === "published" && els.fill.checked;
+	els.modelPanel.hidden = state.source !== "machine" && !filling;
+	els.targetRow.hidden = filling;
+	els.fillHint.hidden = !filling;
+	if (!els.modelPanel.hidden) {
+		void loadPrices();
+	}
+}
+els.fill.addEventListener("change", () => {
+	showModelPanel();
+	update();
+});
+els.fillWhich.addEventListener("change", () => {
+	if (!els.fill.checked) {
+		els.fill.checked = true;
+		showModelPanel();
 	}
 	update();
 });
@@ -470,9 +497,14 @@ function update() {
 	} else {
 		els.estimate.textContent =
 			state.original && state.translation
-				? "Free · usually under a minute"
+				? els.fill.checked
+					? "Matching is free · the gaps are priced as they are translated"
+					: "Free · usually under a minute"
 				: "";
 		ready &&= Boolean(state.translation);
+		if (els.fill.checked) {
+			ready &&= provider === "local" || Boolean(keyFor(provider));
+		}
 	}
 	els.make.disabled = !ready || state.busy;
 	els.trial.disabled = !ready || state.busy;
@@ -582,10 +614,15 @@ els.connect.addEventListener("click", async () => {
 			target: els.target.value,
 			output: state.output,
 			remember: els.remember.checked,
+			source: state.source,
+			fill: els.fill.checked ? els.fillWhich.value : "",
 		}),
 	);
 	if (state.original) {
 		await pendingPut(state.original);
+	}
+	if (state.source === "published" && state.translation) {
+		await pendingPut(state.translation, "translation");
 	}
 	const cap = Math.max(1, Math.round(Number(els.cap.value) || 5));
 	const callback = location.origin + location.pathname;
@@ -614,9 +651,20 @@ async function finishConnect() {
 		target?: string;
 		output?: Output;
 		remember?: boolean;
+		source?: Source;
+		fill?: string;
 	};
 	sessionStorage.removeItem("bitextual-epub:settings");
-	selectSource("machine");
+	if (settings.fill) {
+		els.fill.checked = true;
+		els.fillWhich.value = settings.fill;
+	}
+	selectSource(settings.source === "published" ? "published" : "machine");
+	const translationBook = await pendingTake("translation");
+	if (translationBook) {
+		state.translation = translationBook;
+		markChosen(els.dropTranslation, translationBook.name);
+	}
 	if (settings.model) {
 		els.model.value = settings.model;
 	}
@@ -706,15 +754,18 @@ function llmConfig(): LlmConfig {
 	};
 }
 
+function modelId(): string {
+	return `${els.provider.value}:${els.model.value.trim()}:${els.provider.value === "local" ? els.baseUrl.value.trim() : ""}`;
+}
+
 async function run(trial: boolean) {
 	if (!state.original || state.busy) {
 		return;
 	}
-	if (
-		state.source === "machine" &&
-		els.provider.value === "local" &&
-		!els.model.value.trim()
-	) {
+	const usesModel =
+		state.source === "machine" ||
+		(state.source === "published" && els.fill.checked);
+	if (usesModel && els.provider.value === "local" && !els.model.value.trim()) {
 		showError("Enter the model name your local server runs.");
 		return;
 	}
@@ -734,6 +785,15 @@ async function run(trial: boolean) {
 					translation: state.translation.bytes.slice(0),
 					output: state.output,
 					repair: els.repair.checked,
+					...(els.fill.checked
+						? {
+								fill: {
+									which: els.fillWhich.value === "all" ? "all" : "notes",
+									llm: llmConfig(),
+									modelId: modelId(),
+								},
+							}
+						: {}),
 				})
 			: await ask({
 					type: "translate",
@@ -743,7 +803,7 @@ async function run(trial: boolean) {
 					output: state.output,
 					targetLanguage: els.target.value.trim() || "English",
 					llm: llmConfig(),
-					modelId: `${els.provider.value}:${els.model.value.trim()}:${els.provider.value === "local" ? els.baseUrl.value.trim() : ""}`,
+					modelId: modelId(),
 				});
 	state.busy = false;
 	els.progressBox.hidden = true;

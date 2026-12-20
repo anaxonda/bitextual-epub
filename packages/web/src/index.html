@@ -49,9 +49,16 @@
 			</label>
 			<label class="check"><input type="checkbox" id="repair" checked> Restore chapter headings the book is missing, using the translation's</label>
 			<p class="hint">Free: the two books are matched paragraph by paragraph on your device.</p>
+			<label class="check"><input type="checkbox" id="fill"> <span>Have a model translate what the published translation lacks:
+				<select id="fill-which" class="inline-select" aria-label="What to translate">
+					<option value="notes">the book's own footnotes</option>
+					<option value="all">footnotes and passages left unmatched</option>
+				</select></span>
+			</label>
+			<p class="hint" id="fill-hint" hidden>An edition's notes are its editor's, so the translation rarely has them. These are marked as machine translation. Usually well under a cent; set the model and key below.</p>
 		</div>
 
-		<div id="machine-panel" hidden>
+		<div id="model-panel" hidden>
 			<div class="fields">
 				<label>Provider
 					<select id="provider">
@@ -64,7 +71,7 @@
 					<input id="model" list="models" value="openai/gpt-6-luna" spellcheck="false" autocomplete="off">
 					<datalist id="models"></datalist>
 				</label>
-				<label>Translate into
+				<label id="target-row">Translate into
 					<input id="target" value="English" autocomplete="off">
 				</label>
 				<label id="base-url-row" hidden>Server address
@@ -88,6 +95,9 @@
 				</div>
 			</div>
 
+		</div>
+
+		<div id="machine-panel" hidden>
 			<div id="chapters-box" hidden>
 				<div class="chapters-head">
 					<strong>Chapters</strong>
