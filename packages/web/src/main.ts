@@ -2,6 +2,7 @@
 // keys (memory only unless remembered), progress and results. The heavy
 // work happens in worker.ts.
 
+import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import type { LlmConfig } from "@bitextual/core/translate.ts";
 import { pendingPut, pendingTake } from "./store.ts";
 import type { ChapterInfo, FromWorker, Output, ToWorker } from "./worker.ts";
@@ -51,6 +52,8 @@ const els = {
 	selectAll: $("select-all"),
 	selectNone: $("select-none"),
 	outputHint: $("output-hint"),
+	breaksRow: $("breaks-row"),
+	breaks: $<HTMLSelectElement>("breaks"),
 	estimate: $("estimate"),
 	trial: $<HTMLButtonElement>("trial"),
 	make: $<HTMLButtonElement>("make"),
@@ -473,6 +476,8 @@ function minutes(seconds: number): string {
 
 function update() {
 	const machine = state.source === "machine";
+	// the web reader has its own button for this
+	els.breaksRow.hidden = machine || state.output === "reader";
 	const provider = els.provider.value as Provider;
 	els.trial.hidden = !machine;
 	let ready = Boolean(state.original);
@@ -785,6 +790,7 @@ async function run(trial: boolean) {
 					translation: state.translation.bytes.slice(0),
 					output: state.output,
 					repair: els.repair.checked,
+					paragraphBreaks: els.breaks.value as ParagraphBreaks,
 					...(els.fill.checked
 						? {
 								fill: {

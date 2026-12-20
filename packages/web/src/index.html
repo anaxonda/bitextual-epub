@@ -53,7 +53,7 @@
 			<label class="check"><input type="checkbox" id="fill"> <span>Have a model translate what the published translation lacks:
 				<select id="fill-which" class="inline-select" aria-label="What to translate">
 					<option value="notes">the book's own footnotes</option>
-					<option value="all">footnotes and passages left unmatched</option>
+					<option value="all">everything left untranslated (also picks up contents pages and title lines)</option>
 				</select></span>
 			</label>
 			<p class="hint" id="fill-hint" hidden>An edition's notes are its editor's, so the translation rarely has them. These are marked as machine translation. Usually well under a cent; set the model and key below.</p>
@@ -119,6 +119,13 @@
 			<button type="button" role="radio" data-value="reader" aria-checked="false">Web reader</button>
 		</div>
 		<p class="hint" id="output-hint"></p>
+		<label class="check" id="breaks-row"><span>Where the translation splits a paragraph into several:
+			<select id="breaks" class="inline-select" aria-label="Paragraph breaks in translations">
+				<option value="lines">each on its own line</option>
+				<option value="slash">joined by " / "</option>
+				<option value="none">one continuous paragraph</option>
+			</select></span>
+		</label>
 	</section>
 
 	<div class="actions">

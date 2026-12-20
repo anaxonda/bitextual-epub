@@ -6,6 +6,7 @@ import type { AlignmentReport } from "@bitextual/core/align.ts";
 import {
 	type BilingualEpubMode,
 	createTranslatedEpub,
+	type ParagraphBreaks,
 } from "@bitextual/core/bilingual-epub.ts";
 import {
 	type BookForTranslation,
@@ -51,6 +52,7 @@ type ToWorker =
 			translation: ArrayBuffer;
 			output: Output;
 			repair: boolean;
+			paragraphBreaks?: ParagraphBreaks;
 			/** Machine-translate what the published translation lacks. */
 			fill?: { which: "all" | "notes"; llm: LlmConfig; modelId: string };
 	  }
@@ -147,6 +149,7 @@ async function align(message: Extract<ToWorker, { type: "align" }>) {
 		message.output === "inline" ? "inline" : "footnotes";
 	const { epub, repaired } = await bilingualEpubFromAlignment(books, mode, {
 		repair: message.repair,
+		paragraphBreaks: message.paragraphBreaks ?? "lines",
 	});
 	const summary = describeAlignment(
 		books.report,

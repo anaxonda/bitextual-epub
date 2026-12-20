@@ -15,6 +15,7 @@ import {
 import {
 	type BilingualEpubMode,
 	createBilingualEpub,
+	type ParagraphBreaks,
 	repairSourceEpub,
 } from "./bilingual-epub.ts";
 import {
@@ -114,7 +115,7 @@ async function alignBooks(
 async function bilingualEpubFromAlignment(
 	books: AlignedBooks,
 	mode: BilingualEpubMode,
-	options: { repair?: boolean } = {},
+	options: { repair?: boolean; paragraphBreaks?: ParagraphBreaks } = {},
 ): Promise<{ epub: Uint8Array; repaired: ChapterRepairSummary }> {
 	let sourceBytes = books.sourceBytes;
 	let spine = books.sourceSpine;
@@ -141,6 +142,7 @@ async function bilingualEpubFromAlignment(
 		books.alignedParagraphs,
 		spine,
 		mode,
+		{ paragraphBreaks: options.paragraphBreaks ?? "lines" },
 	);
 	return { epub, repaired };
 }

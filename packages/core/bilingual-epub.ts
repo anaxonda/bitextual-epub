@@ -19,6 +19,7 @@ export {
 };
 export type {
 	BilingualEpubMode,
+	ParagraphBreaks,
 	ChapterRepair,
 	ChapterRepairResult,
 	TranslationUnit,
@@ -99,7 +100,10 @@ async function createBilingualEpub(
 	alignedParagraphs: AlignedParagraphPair[],
 	sourceSpineDocuments: EpubSpineDocument[],
 	mode: BilingualEpubMode = "footnotes",
-	options: { machineTranslation?: boolean } = {},
+	options: {
+		machineTranslation?: boolean;
+		paragraphBreaks?: ParagraphBreaks;
+	} = {},
 ): Promise<Uint8Array> {
 	const zip = await JSZip.loadAsync(sourceEpubBytes);
 	const rootPath = await getRootPathFromZip(zip);
@@ -133,6 +137,7 @@ async function createBilingualEpub(
 				targetLang,
 				mode,
 				options.machineTranslation === true,
+				options.paragraphBreaks ?? "lines",
 			);
 			if (mode === "footnotes") {
 				const externalized = externalizeFootnotes(
@@ -854,6 +859,7 @@ function injectSectionFootnotes(
 	targetLang: string,
 	mode: BilingualEpubMode,
 	machineTranslation = false,
+	breaks: ParagraphBreaks = "lines",
 ): string {
 	const parser = new DOMParser();
 	const document = parser.parseFromString(part.html, MIME_TYPE.XML_APPLICATION);
@@ -887,7 +893,7 @@ function injectSectionFootnotes(
 		if (targetParas.length === 0) {
 			continue;
 		}
-		const translation = targetParas.join(" / ");
+		const translation = targetParas.join(PARAGRAPH_JOIN);
 
 		for (const [sourceIndex, sourcePara] of sourceParas.entries()) {
 			const candidateIndex = findCandidateIndex(
@@ -924,6 +930,7 @@ function injectSectionFootnotes(
 						targetLang,
 						translation,
 						machineTranslation,
+						breaks,
 					),
 				);
 			} else {
@@ -933,6 +940,7 @@ function injectSectionFootnotes(
 					targetLang,
 					translation,
 					machineTranslation,
+					breaks,
 				);
 			}
 			injectedCount += 1;
@@ -1227,6 +1235,7 @@ function insertInlineTranslation(
 	targetLang: string,
 	translation: string,
 	machineTranslation = false,
+	breaks: ParagraphBreaks = "lines",
 ): void {
 	const parent = sourceElement.parentNode;
 	if (parent == null) {
@@ -1237,6 +1246,7 @@ function insertInlineTranslation(
 		sourceElement,
 		targetLang,
 		translation,
+		breaks,
 	);
 	if (machineTranslation) {
 		translationElement.setAttribute(
@@ -1256,6 +1266,7 @@ function buildInlineTranslationElement(
 	sourceElement: XmlElement,
 	targetLang: string,
 	translation: string,
+	breaks: ParagraphBreaks,
 ): XmlElement {
 	const parentTag =
 		sourceElement.parentNode != null && "tagName" in sourceElement.parentNode
@@ -1273,7 +1284,7 @@ function buildInlineTranslationElement(
 	element.setAttribute("xml:lang", targetLang);
 	const span = document.createElementNS(XHTML_NS, "span");
 	span.setAttribute("class", "bitextual-inline-content");
-	appendTextWithBreaks(document, span, translation);
+	appendTextWithBreaks(document, span, translation, breaks);
 	element.appendChild(span);
 	return element;
 }
@@ -1285,6 +1296,7 @@ function buildNoteAside(
 	targetLang: string,
 	translation: string,
 	machineTranslation = false,
+	breaks: ParagraphBreaks = "lines",
 ): XmlElement {
 	const aside = document.createElementNS(XHTML_NS, "aside");
 	aside.setAttribute("id", noteId);
@@ -1300,7 +1312,7 @@ function buildNoteAside(
 	const paragraph = document.createElementNS(XHTML_NS, "p");
 	paragraph.setAttribute("lang", targetLang);
 	paragraph.setAttribute("xml:lang", targetLang);
-	appendTextWithBreaks(document, paragraph, translation);
+	appendTextWithBreaks(document, paragraph, translation, breaks);
 	aside.appendChild(paragraph);
 	const backlink = document.createElementNS(XHTML_NS, "a");
 	backlink.setAttribute("href", `#${refId}`);
@@ -1310,17 +1322,40 @@ function buildNoteAside(
 	return aside;
 }
 
+// Where one passage's translation is several paragraphs of the translated
+// book. It is written in a marked span, so readers that know it (the web
+// reader) can show it their own way: as a line break, " / ", or a space.
+const PARAGRAPH_JOIN = "\u2029";
+
+/** How a translation's own paragraph breaks are shown in the EPUB. */
+type ParagraphBreaks = "lines" | "slash" | "none";
+
 // A translation of a poem or letter keeps its line breaks.
 function appendTextWithBreaks(
 	document: XmlDocument,
 	element: XmlElement,
 	text: string,
+	breaks: ParagraphBreaks = "lines",
 ): void {
 	for (const [index, line] of text.split("\n").entries()) {
 		if (index > 0) {
 			element.appendChild(document.createElementNS(XHTML_NS, "br"));
 		}
-		element.appendChild(document.createTextNode(line));
+		for (const [part, piece] of line.split(PARAGRAPH_JOIN).entries()) {
+			if (part > 0) {
+				const join = document.createElementNS(XHTML_NS, "span");
+				join.setAttribute("class", "bitextual-paragraph-break");
+				if (breaks === "lines") {
+					join.appendChild(document.createElementNS(XHTML_NS, "br"));
+				} else {
+					join.appendChild(
+						document.createTextNode(breaks === "slash" ? " / " : " "),
+					);
+				}
+				element.appendChild(join);
+			}
+			element.appendChild(document.createTextNode(piece));
+		}
 	}
 }
 

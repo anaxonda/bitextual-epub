@@ -129,8 +129,13 @@ async function createReaderHtml(
 		);
 		for (const aside of Array.from(doc.getElementsByTagName("aside"))) {
 			const p = aside.getElementsByTagName("p")[0];
+			const html = p ? inlineHtml(p) : "";
 			notes.set(`${name}#${aside.getAttribute("id") ?? ""}`, {
-				html: p ? inlineHtml(p) : "",
+				// books made before the break was marked: " / " in a note is
+				// the same join
+				html: html.includes(PARAGRAPH_BREAK)
+					? html
+					: html.replaceAll(" / ", PARAGRAPH_BREAK),
 				machine: (aside.getAttribute("class") ?? "").includes(
 					"bitextual-machine-translation",
 				),
@@ -421,6 +426,14 @@ function inlineHtml(
 			out += "<br>";
 			continue;
 		}
+		if (
+			((child as Element).getAttribute("class") ?? "").includes(
+				"bitextual-paragraph-break",
+			)
+		) {
+			out += PARAGRAPH_BREAK;
+			continue;
+		}
 		if (tag === "img" || tag === "image") {
 			continue;
 		}
@@ -436,6 +449,9 @@ function inlineHtml(
 		.replace(/\s*<br>\s*/g, "<br>")
 		.trim();
 }
+
+/** A paragraph break within one passage's translation. */
+const PARAGRAPH_BREAK = '<span class="pb"> <span>/</span> </span>';
 
 const LINK_START = "\uE000";
 const LINK_END = "\uE001";
@@ -769,6 +785,7 @@ function renderHtml(book: {
 <div class="seg" role="group" aria-label="Layout">
 <button data-layout="side" title="Side by side">Side</button><button data-layout="alt" title="Alternating">Alternate</button><button data-layout="reveal" title="Tap a paragraph to reveal its translation (R)">Reveal</button>
 </div>
+<button id="breaks" title="Paragraph breaks in translations (P)" aria-label="Paragraph breaks in translations">¶</button>
 <button id="font-down" title="Smaller text" aria-label="Smaller text">A−</button><button id="font-up" title="Larger text" aria-label="Larger text">A+</button>
 <button id="theme" title="Theme" aria-label="Theme">◐</button>
 </header>

@@ -14,6 +14,7 @@ import {
 import {
 	type BilingualEpubMode,
 	createTranslatedEpub,
+	type ParagraphBreaks,
 	repairSourceEpub,
 } from "@bitextual/core/bilingual-epub.ts";
 import {
@@ -70,6 +71,7 @@ async function main() {
 }
 
 const FILL_OPTIONS = [
+	"paragraph-breaks",
 	"fill-gaps",
 	"provider",
 	"model",
@@ -110,6 +112,12 @@ async function go(
 	if (args.length !== 3) {
 		throw new Error(`Invalid number of arguments: ${args.length}`);
 	}
+	const breaks = fill["paragraph-breaks"] ?? "lines";
+	if (breaks !== "lines" && breaks !== "slash" && breaks !== "none") {
+		throw new Error(
+			`--paragraph-breaks takes "lines", "slash" or "none", not ${breaks}`,
+		);
+	}
 	const which = fill["fill-gaps"];
 	if (which !== undefined && which !== "all" && which !== "notes") {
 		throw new Error(`--fill-gaps takes "all" or "notes", not ${which}`);
@@ -120,20 +128,20 @@ async function go(
 		which ? fillGaps(epub, mode, which, fill, translatorOverride) : epub;
 	if (outFormat === "--html") {
 		const epub = await withGaps(
-			await goEpub(sourcePath, targetPath, "footnotes", repair),
+			await goEpub(sourcePath, targetPath, "footnotes", repair, breaks),
 			"footnotes",
 		);
 		return new TextEncoder().encode(await createReaderHtml(epub));
 	}
 	if (outFormat === "--epub") {
 		return withGaps(
-			await goEpub(sourcePath, targetPath, "footnotes", repair),
+			await goEpub(sourcePath, targetPath, "footnotes", repair, breaks),
 			"footnotes",
 		);
 	}
 	if (outFormat === "--inline-epub") {
 		return withGaps(
-			await goEpub(sourcePath, targetPath, "inline", repair),
+			await goEpub(sourcePath, targetPath, "inline", repair, breaks),
 			"inline",
 		);
 	}
@@ -229,6 +237,7 @@ async function goEpub(
 	targetPath: string,
 	mode: BilingualEpubMode,
 	repair: boolean,
+	paragraphBreaks: ParagraphBreaks = "lines",
 ): Promise<Uint8Array> {
 	const [source, target] = await Promise.all([
 		readFile(sourcePath),
@@ -248,6 +257,7 @@ async function goEpub(
 	writeAlignmentReport(books.report);
 	const { epub, repaired } = await bilingualEpubFromAlignment(books, mode, {
 		repair,
+		paragraphBreaks,
 	});
 	if (repaired.length > 0) {
 		console.error(

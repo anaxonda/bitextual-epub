@@ -129,6 +129,12 @@ node packages/cli/main.ts --epub "source.epub" "translation.epub" --fill-gaps no
 For Candide, its 50 French editor's notes cost under a cent ($0.008); see the
 [example](https://anaxonda.github.io/bitextual-epub/examples/candide.html).
 
+**Paragraph breaks in a translation.** Where the translation splits one of the
+original's paragraphs into several, `--paragraph-breaks` sets how the EPUB shows
+it: `lines` (each on its own line; the default), `slash` (joined by " / ") or
+`none` (one continuous paragraph). The web reader has the same choice as a
+button (¶, or the P key), whatever the book was made with.
+
 **Missing chapters are restored automatically.** When the original has lost its
 chapter headings and table of contents (common in converted EPUBs) and the
 translation still has them, `--epub`, `--inline-epub` and `--html` put them back,

@@ -20,6 +20,9 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 #search{width:180px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 #search-count{font:12px system-ui,sans-serif;color:var(--muted);min-width:3em}
 .seg{display:flex}
+.breaks-lines .pb{display:block;height:.55em}
+.breaks-none .pb span,.breaks-lines .pb span{display:none}
+#breaks.lines,#breaks.slash{color:var(--accent)}
 .seg button{border-radius:0;margin-left:-1px}
 .seg button:first-child{border-radius:8px 0 0 8px}
 .seg button:last-child{border-radius:0 8px 8px 0}
@@ -107,6 +110,10 @@ var fs=Number(store.get("fs"))||20;function setFs(v){fs=Math.max(14,Math.min(30,
 d.getElementById("font-down").onclick=function(){setFs(fs-1)};d.getElementById("font-up").onclick=function(){setFs(fs+1)};
 var themes=["auto","dark","light"],theme=store.get("theme")||"auto";function setTheme(t){theme=t;root.dataset.theme=t;store.set("theme",t);d.getElementById("theme").title="Theme: "+t}setTheme(theme);
 d.getElementById("theme").onclick=function(){setTheme(themes[(themes.indexOf(theme)+1)%3])};
+var breakModes=["lines","slash","none"],breakNames={lines:"new lines",slash:"shown as /",none:"hidden"},breaks=store.get("breaks");if(breakModes.indexOf(breaks)<0)breaks="lines";
+function setBreaks(m){breakModes.forEach(function(x){b.classList.toggle("breaks-"+x,x===m)});breaks=m;var e=d.getElementById("breaks");e.className=m;e.textContent=m==="slash"?"¶/":"¶";e.title="Paragraph breaks in translations: "+breakNames[m]+" (P)";store.set("breaks",m)}
+setBreaks(breaks);
+d.getElementById("breaks").onclick=function(){var a=topPair(),r=a&&a.getBoundingClientRect(),top=r?r.top:0;setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%3]);if(a){scrollBy(0,a.getBoundingClientRect().top-top)}};
 function toggleToc(force){b.classList.toggle("toc-open",force)}
 d.getElementById("toc-toggle").onclick=function(e){e.stopPropagation();toggleToc()};
 d.getElementById("toc").addEventListener("click",function(e){if(e.target.tagName==="A")toggleToc(false)});
@@ -137,7 +144,7 @@ input.addEventListener("input",function(){clearTimeout(timer);timer=setTimeout(f
 input.addEventListener("keydown",function(e){if(e.key==="Enter"){e.preventDefault();step(e.shiftKey?-1:1)}if(e.key==="Escape"){input.value="";clearMarks();input.blur()}});
 d.addEventListener("keydown",function(e){if(e.target===input||e.ctrlKey||e.metaKey||e.altKey)return;
  if(e.key==="ArrowRight"){go(currentChapter()+1)}else if(e.key==="ArrowLeft"){go(currentChapter()-1)}
- else if(e.key==="t"||e.key==="T"){toggleToc()}else if(e.key==="r"||e.key==="R"){setLayout(b.classList.contains("layout-reveal")?"side":"reveal")}
+ else if(e.key==="t"||e.key==="T"){toggleToc()}else if(e.key==="r"||e.key==="R"){setLayout(b.classList.contains("layout-reveal")?"side":"reveal")}else if(e.key==="p"||e.key==="P"){d.getElementById("breaks").click()}
  else if(e.key==="/"){e.preventDefault();input.focus()}else if(e.key==="Escape"){toggleToc(false)}});
 var pop=null;function closePop(){if(pop){pop.remove();pop=null}}
 function openPop(a){closePop();var t=d.getElementById(a.getAttribute("href").slice(1));if(!t)return;
