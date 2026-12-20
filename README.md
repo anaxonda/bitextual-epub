@@ -1,5 +1,9 @@
 # bitextual-epub
 
+### [▶ Open the web app](https://anaxonda.github.io/bitextual-epub/) · [See an example: *Candide*, French ↔ English](https://anaxonda.github.io/bitextual-epub/examples/candide.html)
+
+Nothing to install: it runs in your browser, and your books are never uploaded.
+
 bitextual-epub takes an EPUB and its translation, aligns them paragraph by
 paragraph, and writes:
 
@@ -19,20 +23,16 @@ translation** by a language model (see [Machine translation](#machine-translatio
 in Kobo's own reader, and each translation is tied to its passage, so it is always
 the right one.
 
-**Use it in your browser:** [anaxonda.github.io/bitextual-epub](https://anaxonda.github.io/bitextual-epub/).
-The website does everything the command line does, on your device: your books are
-never uploaded, and for machine translation your API key goes only to the provider
-you choose. See [Website](#website).
+**The [web app](https://anaxonda.github.io/bitextual-epub/)** does everything the
+command line does, on your device: your books are never uploaded, and for machine
+translation your API key goes only to the provider you choose. See [Website](#website).
 
-**See an example:** [Voltaire's *Candide* in the web reader](https://anaxonda.github.io/bitextual-epub/examples/candide.html),
-the French original with the 1918 English translation from Project Gutenberg.
-The French edition's 50 editor's notes, which the English has no counterpart
-for, were machine-translated with `--fill-gaps notes` (marked MT; $0.008). Made
-with:
-
-```sh
-node packages/cli/main.ts --html candide-fr.epub candide-en.epub --fill-gaps notes > candide.html
-```
+**The [example](https://anaxonda.github.io/bitextual-epub/examples/candide.html)** is
+Voltaire's *Candide* in the web reader: the French original with the 1918 English
+translation, both from Project Gutenberg. The French edition's 50 editor's notes,
+which the English has no counterpart for, were machine-translated with
+`--fill-gaps notes` (marked MT; $0.008). It is built by
+`packages/web/tools/example.ts`.
 
 ## Ways to read
 

@@ -37,6 +37,10 @@ body.toc-open #toc{transform:none}
 #toc a.here{color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
 main{max-width:1180px;margin:0 auto;padding:24px 24px 80px}
 .titlepage{text-align:center;padding:56px 0 40px;border-bottom:1px solid var(--line);margin-bottom:32px}
+.made-with{font-size:.8em;color:var(--muted);margin-top:1.4em}.made-with a{color:inherit}
+.banner{display:block;text-align:center;padding:10px 16px;background:var(--panel);color:var(--accent);border-bottom:1px solid var(--line);text-decoration:none;font-family:system-ui,sans-serif;font-size:15px}
+.banner:hover{text-decoration:underline}
+@media print{.banner,.made-with{display:none}}
 .titlepage h1{font-size:2.2em;line-height:1.15;margin:0 0 .3em;font-weight:500}
 .author{font-size:1.15em;margin:0;color:var(--muted)}
 .langs{font:13px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:1.4em}
@@ -83,7 +87,7 @@ footer a{color:var(--muted)}
 @media (max-width:760px){
  .pair{grid-template-columns:1fr;gap:0}
  body.layout-side .tgt{padding-left:1em;border-left:2px solid var(--line)}
- #search{width:110px}.bar-title{display:none}
+ html{scroll-padding-top:100px}.bar{flex-wrap:wrap;row-gap:6px;padding:8px 12px}#search{flex:1 1 120px;width:auto}.bar-title{display:none}
  .seg button{padding:6px 7px}
  main{padding:16px 16px 80px}
 }

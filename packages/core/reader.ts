@@ -88,8 +88,14 @@ const BLOCK_TAGS = new Set([
 ]);
 const MAX_IMAGE_BYTES = 1_500_000;
 
+const SITE = "https://anaxonda.github.io/bitextual-epub/";
+
 async function createReaderHtml(
 	footnoteEpub: Uint8Array | ArrayBuffer,
+	options: {
+		/** A banner under the toolbar, e.g. on the website's example. */
+		banner?: { text: string; href: string };
+	} = {},
 ): Promise<string> {
 	const zip = await JSZip.loadAsync(footnoteEpub);
 	const parser = new DOMParser({ onError: () => {} });
@@ -308,6 +314,7 @@ async function createReaderHtml(
 		machine,
 		sections: finalSections,
 		links,
+		...(options.banner ? { banner: options.banner } : {}),
 	});
 }
 
@@ -608,6 +615,7 @@ function renderHtml(book: {
 	machine: boolean;
 	sections: Section[];
 	links?: string[];
+	banner?: { text: string; href: string };
 }): string {
 	// Every block's id, then where each in-book link lands.
 	const blockIds = new Map<Block, string>();
@@ -789,6 +797,7 @@ function renderHtml(book: {
 <button id="font-down" title="Smaller text" aria-label="Smaller text">A−</button><button id="font-up" title="Larger text" aria-label="Larger text">A+</button>
 <button id="theme" title="Theme" aria-label="Theme">◐</button>
 </header>
+${book.banner ? `<a class="banner" href="${escapeAttr(book.banner.href)}">${escapeHtml(book.banner.text)}</a>` : ""}
 <nav id="toc" aria-label="Contents"><div class="toc-head">Contents</div><ol>${tocHtml}</ol></nav>
 <main>
 <div class="titlepage">
@@ -802,6 +811,7 @@ ${
 			? `<p class="mt-note">The translation is machine-made: a reading aid, not a published translation.</p>`
 			: ""
 }
+<p class="made-with">Made with <a href="${SITE}">bitextual-epub</a></p>
 </div>
 ${sectionsHtml}
 <div class="chapter-nav"><button id="prev-ch">← Previous chapter</button><button id="next-ch">Next chapter →</button></div>
