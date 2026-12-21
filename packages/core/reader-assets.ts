@@ -1,6 +1,7 @@
 // Styles and script of the HTML reader (see reader.ts). Kept as constants so
 // the script's hash is fixed: the website allows exactly this inline script.
 
+import { EXTRAS_CSS, EXTRAS_SCRIPT } from "./reader-extras.ts";
 import { LOOKUP_CSS, LOOKUP_SCRIPT } from "./reader-lookup.ts";
 
 export { READER_CSS, READER_SCRIPT };
@@ -187,10 +188,12 @@ footer a{color:var(--muted)}
  body.layout-reveal .tgt{display:block}
  .tgt{color:#444}.pair{break-inside:avoid}
 }
-${LOOKUP_CSS}`;
+${LOOKUP_CSS}${EXTRAS_CSS}`;
 
 const READER_SCRIPT = `(function(){
-var d=document,b=d.body,root=d.documentElement;
+var d=document,b=d.body,root=d.documentElement,inFrame=parent!==window;
+// a saved copy of the page as it came, for its own "Web page (.html)" download
+var PRISTINE=!inFrame&&d.querySelector('#bt-download [data-format="reader-html"]')?"<!DOCTYPE html>\\n"+root.outerHTML:null;
 d.querySelectorAll(".blk[data-h]").forEach(function(x){x.style.containIntrinsicSize="auto "+x.getAttribute("data-h")+"em"});
 // pictures kept in the text (drop caps, symbols) are sized to the text
 d.querySelectorAll("img[data-em]").forEach(function(x){x.style.height=x.getAttribute("data-em")+"em"});
@@ -200,7 +203,7 @@ var bookId=root.getAttribute("data-book-id"),key=bookId?"bt:lib:"+bookId:"bt:"+l
 var pairs=null,store={get:function(k){try{return localStorage.getItem(key+":"+k)}catch(e){return null}},set:function(k,v){try{localStorage.setItem(key+":"+k,v)}catch(e){}}};
 // The paragraph just under the toolbar, found by asking what's on screen there
 // (cheap, and right even while far-off blocks haven't been laid out).
-function topPair(){if(!pairs)return null;var bar=d.querySelector(".bar"),y0=bar?bar.getBoundingClientRect().bottom+4:90,m=d.querySelector("main"),mr=m?m.getBoundingClientRect():{left:0,width:innerWidth};
+function topPair(){if(!pairs)return null;var bar=d.querySelector(".bar"),y0=bar?Math.max(0,bar.getBoundingClientRect().bottom)+4:90,m=d.querySelector("main"),mr=m?m.getBoundingClientRect():{left:0,width:innerWidth};
  for(var y=y0;y<y0+innerHeight/2;y+=10){for(var k=0;k<3;k++){var e=d.elementFromPoint(mr.left+mr.width*[0.3,0.5,0.75][k],y),pr=e&&e.closest&&e.closest(".pair");if(pr)return pr}}var lo=0,hi=pairs.length-1,best=null;while(lo<=hi){var mid=(lo+hi)>>1;if(pairs[mid].getBoundingClientRect().top<=90){best=pairs[mid];lo=mid+1}else hi=mid-1}return best||pairs[0]||null}
 // Keeps the paragraph at the top of the screen in place while the page
 // changes under it, for a few frames, as blocks above take their real height.
@@ -257,15 +260,10 @@ function toggleToc(force){b.classList.toggle("toc-open",force)}
 d.getElementById("toc-toggle").onclick=function(e){e.stopPropagation();toggleToc()};
 // a back button, where the page showing the reader asked for one (readerHtml's back option)
 var backBtn=d.getElementById("bt-back");if(backBtn)backBtn.onclick=function(e){e.stopPropagation();parent.postMessage("close","*")};
-// the download menu asks the page showing the reader; opened on its own there is none to ask
-var dlBtn=d.getElementById("bt-dl-toggle"),dlMenu=d.getElementById("bt-dl-menu");if(dlBtn&&parent===window){dlBtn.parentNode.remove()}else if(dlBtn&&dlMenu){var dlShow=function(on){dlMenu.hidden=!on;dlBtn.setAttribute("aria-expanded",on?"true":"false")};
- dlBtn.onclick=function(e){e.stopPropagation();dlShow(dlMenu.hidden)};
- dlMenu.addEventListener("click",function(e){var x=e.target.closest("button[data-format]");if(!x)return;e.stopPropagation();dlShow(false);parent.postMessage({type:"download",format:x.getAttribute("data-format")},"*")});
- d.addEventListener("click",function(e){if(!dlMenu.hidden&&!e.target.closest("#bt-download"))dlShow(false)});
- d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!dlMenu.hidden){dlShow(false);dlBtn.focus();e.stopPropagation()}},true)}
+// the download menu: see dlSetup
 d.getElementById("toc").addEventListener("click",function(e){if(e.target.tagName==="A")toggleToc(false)});
 d.querySelector("main").addEventListener("click",function(e){toggleToc(false);
- if(b.classList.contains("layout-reveal")){var p=e.target.closest(".pair");if(p&&!e.target.closest("a")&&!(pgOn&&pgZone(e))){p.classList.toggle("shown");if(pgOn){pgDirty(p);pgGoto(p)}}}});
+ if(b.classList.contains("layout-reveal")){var p=e.target.closest(".pair");if(p&&!e.target.closest("a")&&!(pgOn&&pgZone(e))){p.classList.toggle("shown");saveShown();if(pgOn){pgDirty(p);pgGoto(p)}}}});
 var chapters=[].slice.call(d.querySelectorAll(".chapter")),links=[].slice.call(d.querySelectorAll("#toc a"));
 function currentChapter(){if(pgOn)return Math.max(0,pgSec-pgFront);var y=scrollY+90,c=0;for(var i=0;i<chapters.length;i++){if(chapters[i].offsetTop<=y)c=i}return c}
 // Long books lay out off-screen blocks only when needed, so a jump can land
@@ -310,7 +308,8 @@ d.addEventListener("keydown",function(e){if(e.target===input||e.ctrlKey||e.metaK
  else if(e.key==="ArrowRight"){go(currentChapter()+1)}else if(e.key==="ArrowLeft"){go(currentChapter()-1)}
  else if(e.key==="g"||e.key==="G"){pgToggle()}
  else if(e.key==="t"||e.key==="T"){toggleToc()}else if(e.key==="r"||e.key==="R"){setLayout(b.classList.contains("layout-reveal")?"side":"reveal")}else if(e.key==="p"||e.key==="P"){d.getElementById("breaks").click()}else if(e.key==="+"||e.key==="="){setFs(ts.fs+1)}else if(e.key==="-"){setFs(ts.fs-1)}
- else if(e.key==="/"){e.preventDefault();input.focus()}else if(e.key==="Escape"){toggleToc(false)}});
+ else if(e.key==="/"){e.preventDefault();showBar(true);input.focus()}else if(e.key==="Escape"){toggleToc(false)}
+ else if(e.key==="f"||e.key==="F"){fsToggle()}else if(e.key==="h"||e.key==="H"){openNotes("hl")}else if(e.key==="w"||e.key==="W"){openNotes("words")}else if(e.key==="?"){openKeys()}});
 // ---- Pages: the book a page at a time. Each section (the title page, then
 // each chapter) is cut into pages of whole paragraphs, measured lazily, a
 // window of paragraphs at a time, from the start of the section: a page holds
@@ -417,7 +416,7 @@ function pgTurn(dir){if(!pgOn)return;var p=pgPage+dir,st=dir>0?pgCount(pgSec,pgG
  if(p>=0&&p<st.pages.length)pgPage=p;
  else if(dir>0){if(pgG+1<pgNseg(pgSec))pgG++;else{if(pgSec+1>=pgSecs.length)return;pgSec++;pgG=0}pgCount(pgSec,pgG,1);pgPage=0}
  else{if(pgG>0)pgG--;else{if(pgSec<=0)return;pgSec--;pgG=pgNseg(pgSec)-1}pgPage=pgFinish(pgSec,pgG).pages.length-1}
- pgAt()}
+ pgAt();barAfterTurn()}
 function pgAt(){var pg=pgSeg(pgSec,pgG).pages[pgPage];pgAnchor=pg&&pgItems[pgSec][pg.s]||pgSecs[pgSec];pgAnchorY=pg?Math.max(0,pg.oL!==undefined?pg.oL:pg.o):0;pgRender()}
 function pgEdge(end){pgG=end?pgNseg(pgSec)-1:0;pgPage=end?pgFinish(pgSec,pgG).pages.length-1:0;pgCount(pgSec,pgG,1);pgAt()}
 function pgFrame(){var m=d.querySelector("main");if(scrollY)scrollTo(0,0);var top=m.getBoundingClientRect().top,mh=Math.max(160,Math.floor(innerHeight-top-pgStat.offsetHeight));
@@ -427,7 +426,7 @@ function pgRelayout(){if(!pgOn)return;var sig=pgFrame();if(sig!==pgSig){pgSig=si
 function pgSync(){if(panel)panel.querySelectorAll("button[data-pg]").forEach(function(x){x.classList.toggle("on",(x.dataset.pg==="1")===pgOn)})}
 function pgEnter(el,y){pgSetup();if(!pgSecs.length)return;if(!pgStat){pgStat=d.createElement("div");pgStat.id="pgstat";pgStat.innerHTML='<button data-turn="-1" aria-label="Previous page" title="Previous page (←)">‹</button><span aria-live="polite"></span><button data-turn="1" aria-label="Next page" title="Next page (→)">›</button>';b.appendChild(pgStat);
   pgStat.addEventListener("click",function(e){var x=e.target.closest("button");if(x)pgTurn(Number(x.dataset.turn))})}
- pgOn=true;b.classList.add("paged");store.set("paged","1");pgAnchor=el||null;pgAnchorY=y||0;pgSig="";setLayout(layoutPref);pgSync()}
+ pgOn=true;b.classList.add("paged");store.set("paged","1");pgAnchor=el||null;pgAnchorY=y||0;pgSig="";setLayout(layoutPref);pgSync();setTimeout(function(){if(pgOn)showBar(false)},1500)}
 function pgLeave(){var el=pgAnchor;pgOn=false;clearTimeout(pgTimer);pgShown.concat(pgClipped).forEach(function(x){x.classList.remove("pg","pg0","pgtop","pgbot","pghide");x.style.removeProperty("--off");x.style.removeProperty("--cut")});pgShown=[];pgClipped=[];
  if(pgCur)pgCur.classList.remove("pgnow");pgCur=null;pgCache={};b.classList.remove("paged");store.set("paged","0");applyLayout(effLayout(layoutPref));pgSync();
  if(el&&el.classList.contains("titlepage"))el=null;if(el)settle(el);else scrollTo(0,0);onScroll()}
@@ -436,16 +435,16 @@ function pgToggle(){if(pgOn){pgLeave();return}var tp=d.querySelector("main>.titl
 // paragraphs reveal their translation on a tap, only a narrow strip at each edge.
 var pgNoTurn=false;
 function pgZone(e){var w=innerWidth,x=e.clientX,z=b.classList.contains("define-on")||b.classList.contains("layout-reveal")?Math.max(44,w*0.12):w/3;return (x<z?-1:x>w-z?1:0)*rtlTurn}
-d.addEventListener("pointerdown",function(e){pgNoTurn=Boolean(d.getElementById("fnpop")||d.getElementById("lk")||d.getElementById("lkset")||(panel&&!panel.hidden)||b.classList.contains("toc-open"))},true);
+d.addEventListener("pointerdown",function(e){pgNoTurn=Boolean(d.getElementById("fnpop")||d.getElementById("lk")||d.getElementById("lkset")||(panel&&!panel.hidden)||b.classList.contains("toc-open")||d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#hlpop:not([hidden])"))},true);
 d.addEventListener("click",function(e){if(!pgOn||pgNoTurn||e.defaultPrevented||e.button)return;var t=e.target;if(!t.closest||!(t===b||t.closest("main"))||t.closest("a,button,input,select,label,video,audio"))return;
  var s=getSelection();if(s&&!s.isCollapsed&&String(s).trim())return;var z=pgZone(e);if(!z)return;e.stopImmediatePropagation();pgTurn(z)});
 var tx=null;
-d.addEventListener("touchstart",function(e){tx=pgOn&&e.touches.length===1&&!(e.target.closest&&e.target.closest(".bar,#toc,#fnpop,#lk,#lkset,#textset"))?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
+d.addEventListener("touchstart",function(e){tx=pgOn&&e.touches.length===1&&!(e.target.closest&&e.target.closest(".bar,#toc,#fnpop,#lk,#lkset,#textset,#bt-chap,#bt-notes,#bt-keys,#hlpop"))?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
 d.addEventListener("touchend",function(e){if(!tx||!pgOn)return;var c=e.changedTouches[0],dx=c.clientX-tx.x,dy=c.clientY-tx.y,dt=Date.now()-tx.t;tx=null;var s=getSelection();if(s&&!s.isCollapsed)return;
  if(Math.abs(dx)>50&&Math.abs(dx)>1.5*Math.abs(dy)&&dt<900){pgTurn((dx<0?1:-1)*rtlTurn);if(e.cancelable)e.preventDefault()}});
 // a wheel or trackpad turns one page a gesture
 var wheelAcc=0,wheelIdle=null,wheelLock=false;
-d.addEventListener("wheel",function(e){if(!pgOn||(e.target.closest&&e.target.closest("#toc,#fnpop,#lk,#lkset,#textset")))return;clearTimeout(wheelIdle);wheelIdle=setTimeout(function(){wheelLock=false;wheelAcc=0},220);if(wheelLock)return;
+d.addEventListener("wheel",function(e){if(!pgOn||(e.target.closest&&e.target.closest("#toc,#fnpop,#lk,#lkset,#textset,#bt-chap,#bt-notes,#bt-keys,#hlpop")))return;clearTimeout(wheelIdle);wheelIdle=setTimeout(function(){wheelLock=false;wheelAcc=0},220);if(wheelLock)return;
  wheelAcc+=Math.abs(e.deltaY)>Math.abs(e.deltaX)?e.deltaY:e.deltaX;if(Math.abs(wheelAcc)>40){pgTurn(wheelAcc>0?1:-1);wheelLock=true;wheelAcc=0}},{passive:true});
 addEventListener("resize",function(){if(!pgOn)return;clearTimeout(pgRz);pgRz=setTimeout(function(){setLayout(layoutPref)},120)});
 // a picture that arrives late changes its chapter's pages
@@ -461,6 +460,7 @@ d.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest(
  if(a){e.preventDefault();e.stopPropagation();if(pop&&pop.getAttribute("data-for")===a.id){closePop()}else{openPop(a)}return}
  if(pop&&!e.target.closest("#fnpop"))closePop()},true);
 d.addEventListener("keydown",function(e){if(e.key==="Escape"&&pop){closePop();e.stopPropagation()}},true);
+${EXTRAS_SCRIPT}
 if(pgWant)pgEnter(hashTarget||savedEl||null,hashTarget?0:Number(store.get("pgy"))||0);else pgSync();
 onScroll();
 })();

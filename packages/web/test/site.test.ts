@@ -399,13 +399,28 @@ test(
 					buttons.map((button) => button.getAttribute("data-format")),
 				),
 			// as its row in My books: the EPUB it came from is kept too
-			["footnote", "inline", "reader-html", "original"],
+			[
+				"footnote",
+				"inline",
+				"plain",
+				"translation",
+				"reader-html",
+				"original",
+				null, // Only some chapters…
+			],
 		);
 		const [fromReader] = await Promise.all([
 			page.waitForEvent("download"),
 			frame.locator('#bt-dl-menu button[data-format="inline"]').click(),
 		]);
 		assert.match(fromReader.suggestedFilename(), /\.inline\.epub$/);
+		// the translation alone, from the same menu
+		await frame.locator("#bt-dl-toggle").click();
+		const [translationOnly] = await Promise.all([
+			page.waitForEvent("download"),
+			frame.locator('#bt-dl-menu button[data-format="translation"]').click(),
+		]);
+		assert.match(translationOnly.suggestedFilename(), /\.translation\.epub$/);
 		await frame
 			.locator(".pair")
 			.nth(1500)

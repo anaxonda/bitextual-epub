@@ -122,9 +122,11 @@ async function routine(lib: typeof Bitextual) {
 		download: true,
 	});
 	const formatsOf = (html: string) =>
-		[...html.matchAll(/<button role="menuitem" data-format="([^"]+)"/g)].map(
-			(found) => found[1],
-		);
+		[
+			...(
+				html.match(/<div id="bt-dl-menu"[\s\S]*?<\/div>/)?.[0] ?? ""
+			).matchAll(/<button role="menuitem" data-format="([^"]+)"/g),
+		].map((found) => found[1]);
 	const plainReaderSome = await lib.readerHtml(french, {
 		download: { formats: ["footnote", "inline", "pdf"] },
 	});
@@ -169,9 +171,81 @@ async function routine(lib: typeof Bitextual) {
 		(book) => book.id === "loose-1" || book.title === "Loose Bovary",
 	);
 
+	// taking the book apart, some chapters, the reader made into EPUBs again
+	const apart = await lib.takeApart(paired);
+	const someChapters = (await lib.convert(paired, {
+		to: "inline",
+		chapters: [2, 3],
+	})) as Uint8Array;
+	const readerDescription = await lib.describeEpub(reader);
+	const fromReader = (await lib.convert(reader, {
+		to: "translation",
+		chapters: [2, 3, 4],
+	})) as Uint8Array;
+	const fromReaderFootnote = (await lib.convert(reader, {
+		to: "footnote",
+	})) as Uint8Array;
+	const words = [
+		{
+			word: "bonheur",
+			lang: "fr",
+			def: "noun: happiness",
+			tr: "",
+			ctx: "",
+			sentence: "Le bonheur est ici.",
+			pub: "Happiness is here.",
+			book: "Bovary",
+			chapter: "I",
+			at: "p1",
+			t: 0,
+		},
+	];
+	const apkg = await lib.exportWords(words, { format: "apkg", deck: "Bovary" });
+	const wordsCsv = await lib.exportWords(words, { format: "csv" });
+	const highlightsMd = lib.exportHighlights(
+		[
+			{
+				id: "a",
+				at: "p1",
+				side: "src",
+				start: 0,
+				end: 3,
+				text: "Nous",
+				note: "first word",
+				chapter: "I",
+				t: 0,
+			},
+		],
+		{ format: "markdown", title: "Bovary" },
+	);
+	globalThis.localStorage?.setItem(
+		"bt:lib:notes-test:words",
+		JSON.stringify([{ ...words[0], k: "x" }]),
+	);
+	const notesRead = lib.readerNotes("notes-test");
+	globalThis.localStorage?.removeItem("bt:lib:notes-test:words");
+
 	const aborted = new AbortController();
 	aborted.abort();
 	return {
+		apart: {
+			original: (await lib.describeEpub(apart.original)).kind,
+			translation: await lib.describeEpub(apart.translation),
+		},
+		someChapters: (await lib.describeEpub(someChapters)).chapters.length,
+		readerChapters: readerDescription.chapters.length,
+		readerTranslationLanguage: readerDescription.translationLanguage,
+		fromReader: await lib.describeEpub(fromReader),
+		fromReaderFootnote: (await lib.describeEpub(fromReaderFootnote)).kind,
+		apkg: apkg.length,
+		apkgZip: String.fromCharCode(apkg[0] ?? 0, apkg[1] ?? 0),
+		wordsCsv,
+		highlightsMd,
+		notesRead: {
+			onPage: typeof localStorage !== "undefined",
+			words: notesRead.words.map((w) => w.word),
+			highlights: notesRead.highlights.length,
+		},
 		version: lib.version,
 		functions: lib.describe().functions.map((f) => f.name),
 		description: {
@@ -208,11 +282,11 @@ async function routine(lib: typeof Bitextual) {
 				plainHasBack: reader.includes('id="bt-back"'),
 				download: (
 					readerWithBack.match(
-						/<button id="bt-back"[^>]*>←<\/button>\s*<div id="bt-download">/,
+						/<button id="bt-back"[^>]*>←<\/button>\s*<div id="bt-download"[^>]*>/,
 					) ?? []
 				).length,
 				formats: formatsOf(readerWithBack),
-				plainHasDownload: reader.includes('id="bt-download"'),
+				plainHasDownload: /<div id="bt-download"/.test(reader),
 				plainBookFormats: formatsOf(plainReaderSome),
 			},
 		},
@@ -362,9 +436,41 @@ async function check(outcome: Outcome): Promise<void> {
 		"translate",
 		"estimate",
 		"convert",
+		"takeApart",
+		"readerNotes",
+		"exportWords",
+		"exportHighlights",
 		"readerHtml",
 		"library",
 	]);
+
+	// taken apart: the original and the translation, each a book of its own
+	assert.equal(outcome.apart.original, "plain");
+	assert.equal(outcome.apart.translation.kind, "plain");
+	assert.equal(outcome.apart.translation.language, "en");
+	assert.ok(outcome.apart.translation.chapters.length > 10);
+	assert.ok(outcome.someChapters >= 1 && outcome.someChapters <= 3);
+	// a web reader: its sections are its chapters, and it makes EPUBs again
+	assert.ok(outcome.readerChapters > 10);
+	assert.equal(outcome.readerTranslationLanguage, "en");
+	assert.equal(outcome.fromReader.kind, "plain");
+	assert.equal(outcome.fromReader.language, "en");
+	assert.ok(outcome.fromReader.chapters.length >= 1);
+	assert.equal(outcome.fromReaderFootnote, "footnote");
+	// looked-up words and highlights
+	assert.equal(outcome.apkgZip, "PK");
+	assert.ok(outcome.apkg > 500);
+	assert.match(outcome.wordsCsv, /^\ufeffword,language,definition/);
+	assert.match(outcome.wordsCsv, /bonheur,fr,noun: happiness/);
+	assert.match(
+		outcome.highlightsMd,
+		/^# Bovary[\s\S]*## I\n\n> Nous\n\nfirst word\n/,
+	);
+	assert.deepEqual(outcome.notesRead, {
+		onPage: outcome.notesRead.onPage,
+		words: outcome.notesRead.onPage ? ["bonheur"] : [],
+		highlights: 0,
+	});
 	assert.equal(outcome.description.kind, "plain");
 	assert.equal(outcome.description.language, "fr");
 	assert.match(outcome.description.title, /Bovary/);
@@ -407,16 +513,14 @@ async function check(outcome: Outcome): Promise<void> {
 		"footnote",
 		"inline",
 		"plain",
+		"translation",
 		"reader-html",
 		"pdf",
 		"original",
 	]);
 	assert.equal(outcome.reader.withBack.plainHasDownload, false);
-	// a book without translations: no "inline" or "plain", only what was asked
-	assert.deepEqual(outcome.reader.withBack.plainBookFormats, [
-		"footnote",
-		"pdf",
-	]);
+	// a book without translations: no "footnote", "inline" or "translation", only what was asked
+	assert.deepEqual(outcome.reader.withBack.plainBookFormats, ["pdf"]);
 
 	const { library } = outcome;
 	assert.equal(library.listed?.kind, "footnote");
@@ -641,7 +745,13 @@ test(
 			await frame.$$eval("#bt-dl-menu button", (buttons) =>
 				buttons.map((button) => button.textContent),
 			),
-			["EPUB with popup notes", "Web page (.html)", "PDF", "Original file"],
+			[
+				"EPUB",
+				"Web page (.html)",
+				"PDF",
+				"Original file",
+				"Only some chapters…",
+			],
 		);
 		await frame.click('#bt-dl-menu button[data-format="pdf"]');
 		await page.waitForFunction(
@@ -652,7 +762,7 @@ test(
 			await page.evaluate(
 				() => (window as unknown as { downloads: unknown[] }).downloads,
 			),
-			[{ type: "download", format: "pdf" }],
+			[{ type: "download", format: "pdf", paragraphBreaks: "lines" }],
 		);
 		assert.equal(await frame.isVisible("#bt-dl-menu"), false);
 		// reading on: the reader keeps its place under the id, and the library says where

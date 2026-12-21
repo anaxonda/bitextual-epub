@@ -17,6 +17,7 @@ export {
 	GAP_KINDS,
 	gapIndexes,
 	gutenbergBody,
+	gutenbergRange,
 	readBookForTranslation,
 };
 export type { GapKind, Gaps };
@@ -55,6 +56,14 @@ async function readBookForTranslation(
 
 /** Drops Project Gutenberg's header and licence, keeping the book between its markers. */
 function gutenbergBody<T extends { text: string }>(units: T[]): T[] {
+	const [from, to] = gutenbergRange(units);
+	return from === 0 && to === units.length ? units : units.slice(from, to);
+}
+
+/** Where gutenbergBody's units are in the list: [from, to). */
+function gutenbergRange<T extends { text: string }>(
+	units: T[],
+): [number, number] {
 	const start = units.findIndex((unit) =>
 		/\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i.test(unit.text),
 	);
@@ -62,9 +71,9 @@ function gutenbergBody<T extends { text: string }>(units: T[]): T[] {
 		/\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i.test(unit.text),
 	);
 	if (start < 0 && end < 0) {
-		return units;
+		return [0, units.length];
 	}
-	return units.slice(start + 1, end < 0 ? units.length : end);
+	return [start + 1, end < 0 ? units.length : end];
 }
 
 /**

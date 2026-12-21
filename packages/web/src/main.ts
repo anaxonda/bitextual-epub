@@ -102,7 +102,7 @@ const els = {
 	updateReload: $<HTMLButtonElement>("update-reload"),
 };
 
-const OUTPUT_HINTS: Record<Output, string> = {
+const OUTPUT_HINTS: Partial<Record<Output, string>> = {
 	footnotes:
 		"Tap ↔ after a paragraph to see its translation. Works in KOReader and in Kobo's own reader.",
 	inline: "Each paragraph is followed by its translation, in grey italics.",
@@ -269,7 +269,7 @@ els.fillWhich.addEventListener("change", () => {
 function showResultFormat() {
 	const format = els.resultFormat.value as Output;
 	els.resultBreaks.hidden = format === "reader";
-	els.resultHint.textContent = OUTPUT_HINTS[format];
+	els.resultHint.textContent = OUTPUT_HINTS[format] ?? "";
 }
 els.resultFormat.addEventListener("change", showResultFormat);
 showResultFormat();

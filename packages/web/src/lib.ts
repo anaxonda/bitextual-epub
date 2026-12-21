@@ -6,6 +6,7 @@
 // The work is done by engine.ts, the same code the website's worker runs.
 // See docs/bundle-api.md.
 
+import { ankiPackage, wordCards } from "@bitextual/core/anki.ts";
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import type { GapKind } from "@bitextual/core/book.ts";
 import { describeEpub as describeBilingual } from "@bitextual/core/convert.ts";
@@ -40,6 +41,7 @@ import {
 	isZip,
 	openFile,
 	pairBooks,
+	readerChapterList,
 	readerInfo,
 	refuseDrm,
 	resizeImage,
@@ -53,12 +55,16 @@ export {
 	describe,
 	describeEpub,
 	estimate,
+	exportHighlights,
+	exportWords,
 	library,
 	openLibrary,
 	pair,
 	readerCsp,
 	readerHtml,
+	readerNotes,
 	readingPosition,
+	takeApart,
 	translate,
 	version,
 };
@@ -70,9 +76,11 @@ export type {
 	Estimate,
 	EstimateOptions,
 	GlossaryTerm,
+	Highlight,
 	Library,
 	LibraryBookData,
 	LibraryEntry,
+	LookedUpWord,
 	LooseBook,
 	ReadingPosition,
 	PairOptions,
@@ -81,6 +89,7 @@ export type {
 	ReaderDownloadFormat,
 	ReaderOptions,
 	RunOptions,
+	TakeApartOptions,
 	TranslateOptions,
 	TranslatorOptions,
 };
@@ -131,7 +140,7 @@ type BookDescription = {
 	author: string;
 	/** The book's language code ("fr"), when known. */
 	language: string;
-	/** Empty for a web reader. Numbers are what `translate`'s `chapters` takes. */
+	/** Numbers are what `translate`'s and `convert`'s `chapters` take (for a web reader: its sections). */
 	chapters: { number: number; title: string; paragraphs: number }[];
 	kind: BookKind;
 	/** The translations' language code, for a bilingual book. */
@@ -229,19 +238,54 @@ type ReaderOptions = {
 	 */
 	back?: boolean;
 	/**
-	 * A "Download ▾" menu in the reader's toolbar (after the back button):
-	 * choosing an item calls parent.postMessage({ type: "download", format },
-	 * "*") and the page makes the file. true lists every format; { formats }
-	 * only those. A plain book never lists "inline" or "plain".
+	 * A "Download ▾" menu in the reader's toolbar (after the back button)
+	 * for a reader shown in a frame: choosing an item calls
+	 * parent.postMessage({ type: "download", format, paragraphBreaks,
+	 * chapters? }, "*") and the page makes the file. true lists every format
+	 * and "Only some chapters…"; { formats, chapters?, anki? } only those
+	 * (anki: an "Anki deck" button by the looked-up words, posting
+	 * { type: "export-words", format: "apkg" }). A book without
+	 * translations lists "plain" as "EPUB" and never "footnote", "inline" or
+	 * "translation". A reader opened on its own (not in a frame) always has
+	 * the menu and makes the EPUBs itself.
 	 */
-	download?: boolean | { formats: readonly ReaderDownloadFormat[] };
+	download?:
+		| boolean
+		| {
+				formats: readonly ReaderDownloadFormat[];
+				chapters?: boolean;
+				anki?: boolean;
+		  };
+	/** The toolbar hides while reading, back on scrolling up or a tap in the middle (default true). */
+	autoHide?: boolean;
+	/** A full-screen button (⛶, F) where the browser allows it (default true; a frame needs allow="fullscreen"). */
+	fullscreen?: boolean;
 };
 
 type ConvertOptions = ReaderOptions & {
-	to: "footnote" | "inline" | "plain" | "reader-html";
+	/**
+	 * footnote, inline: the bilingual EPUB; plain: the original alone;
+	 * translation: the translation alone, as a book in its language;
+	 * reader-html: the web reader.
+	 */
+	to: "footnote" | "inline" | "plain" | "translation" | "reader-html";
 	/** How a translation's paragraphs are separated (default "lines"). */
 	paragraphBreaks?: ParagraphBreaks;
+	/**
+	 * Only these chapters (1-based): the numbers describeEpub gives for this
+	 * book (for a web reader, its sections, as its contents lists them).
+	 */
+	chapters?: readonly number[];
+	/** to: "translation": keep paragraphs without a translation, in the original language (default false: left out). */
+	keepUntranslated?: boolean;
+	/** to: "translation": the book's title (default: the published translation's own, else "<title> (<language>)"). */
+	translationTitle?: string;
 };
+
+type TakeApartOptions = Pick<
+	ConvertOptions,
+	"chapters" | "keepUntranslated" | "translationTitle" | "paragraphBreaks"
+>;
 
 // ------------------------------------------------------------ describing
 
@@ -257,8 +301,9 @@ async function describeEpub(input: Bytes | string): Promise<BookDescription> {
 				title: info.title,
 				author: info.author,
 				language: info.sourceLang,
-				chapters: [],
+				chapters: readerChapterList(html),
 				kind: "reader-html",
+				...(info.targetLang ? { translationLanguage: info.targetLang } : {}),
 				machine: info.machine,
 			};
 		}
@@ -564,6 +609,11 @@ async function convert(
 				...(options.paragraphBreaks
 					? { paragraphBreaks: options.paragraphBreaks }
 					: {}),
+				...(options.chapters?.length ? { chapters: options.chapters } : {}),
+				...(options.keepUntranslated ? { keepUntranslated: true } : {}),
+				...(options.translationTitle
+					? { translationTitle: options.translationTitle }
+					: {}),
 				resizeImage:
 					options.resizeImage === false
 						? undefined
@@ -572,13 +622,50 @@ async function convert(
 			},
 		);
 		return typeof made === "string" &&
-			(options.bookId != null || options.back || options.download)
+			(options.bookId != null ||
+				options.back ||
+				options.download ||
+				options.autoHide != null ||
+				options.fullscreen != null)
 			? withReaderOptions(made, {
 					...(options.bookId != null ? { bookId: options.bookId } : {}),
 					...(options.back ? { back: true } : {}),
 					...(options.download ? { download: options.download } : {}),
+					...(options.autoHide != null ? { autoHide: options.autoHide } : {}),
+					...(options.fullscreen != null
+						? { fullscreen: options.fullscreen }
+						: {}),
 				})
 			: made;
+	});
+}
+
+/**
+ * A bilingual book (footnote or inline EPUB, or a web reader) taken apart:
+ * the original alone and the translation alone, each an EPUB of its own.
+ */
+async function takeApart(
+	book: Bytes | string,
+	options: TakeApartOptions = {},
+): Promise<{ original: Uint8Array; translation: Uint8Array }> {
+	return guard(async () => {
+		const bytes = toBytes(book);
+		if (isZip(bytes)) {
+			const layout = (await describeBilingual(bytes)).layout;
+			if (layout == null) {
+				throw new BitextualError(
+					"This book has no translations to take apart.",
+				);
+			}
+		}
+		const [original, translation] = await Promise.all([
+			convert(bytes, { ...options, to: "plain" }),
+			convert(bytes, { ...options, to: "translation" }),
+		]);
+		return {
+			original: original as Uint8Array,
+			translation: translation as Uint8Array,
+		};
 	});
 }
 
@@ -588,6 +675,164 @@ async function readerHtml(
 	options: ReaderOptions = {},
 ): Promise<string> {
 	return (await convert(epub, { ...options, to: "reader-html" })) as string;
+}
+
+// ------------------------------------------------- highlights and words
+
+/** A passage highlighted in the reader, with the reader's note on it. */
+type Highlight = {
+	id: string;
+	/** The paragraph's id in the reader ("p12"), and which side. */
+	at: string;
+	side: "src" | "tgt" | "solo";
+	/** Where in the paragraph's text, in characters. */
+	start: number;
+	end: number;
+	text: string;
+	note: string;
+	chapter: string;
+	/** When, in ms since 1970. */
+	t: number;
+};
+
+/** A word or passage looked up in the reader (a definition, or a selection's translation). */
+type LookedUpWord = {
+	word: string;
+	/** The language it was read in (the paragraph's lang). */
+	lang: string;
+	/** Wiktionary's definition, shortened. */
+	def: string;
+	/** A selection's translation (the model's or Google's). */
+	tr: string;
+	/** The model's meaning in this sentence, or its notes on a selection. */
+	ctx: string;
+	sentence: string;
+	/** The paragraph's published translation (or its original, for a word in the translation). */
+	pub: string;
+	book: string;
+	chapter: string;
+	/** The paragraph's id in the reader. */
+	at: string;
+	t: number;
+};
+
+/**
+ * The highlights and looked-up words kept for a book read with
+ * readerHtml(…, { bookId: id }), from localStorage (the page's origin):
+ * empty lists in a Worker or before any.
+ */
+function readerNotes(id: string): {
+	highlights: Highlight[];
+	words: LookedUpWord[];
+} {
+	const read = <T>(what: string): T[] => {
+		try {
+			const value = JSON.parse(
+				globalThis.localStorage?.getItem(`bt:lib:${id}:${what}`) ?? "[]",
+			) as unknown;
+			return Array.isArray(value) ? (value as T[]) : [];
+		} catch {
+			return [];
+		}
+	};
+	return {
+		highlights: read<Highlight>("hl"),
+		words: read<LookedUpWord & { k?: string }>("words").map(
+			({ k: _k, ...word }) => word,
+		),
+	};
+}
+
+function csv(rows: unknown[][]): string {
+	const cell = (value: unknown) => {
+		const text = String(value ?? "");
+		return /[",\n\r]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+	};
+	return `\ufeff${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
+}
+
+/**
+ * Looked-up words as a spreadsheet (CSV, UTF-8) or an Anki deck (.apkg):
+ * one Basic card each, the word and its sentence (the word in bold) on the
+ * front, the definition and translations on the back.
+ */
+async function exportWords(
+	words: readonly LookedUpWord[],
+	options: { format: "csv" } & { deck?: string },
+): Promise<string>;
+async function exportWords(
+	words: readonly LookedUpWord[],
+	options: { format: "apkg"; deck?: string },
+): Promise<Uint8Array>;
+async function exportWords(
+	words: readonly LookedUpWord[],
+	options: { format: "csv" | "apkg"; deck?: string },
+): Promise<string | Uint8Array> {
+	return guard(async () => {
+		if (options.format === "csv") {
+			return csv([
+				[
+					"word",
+					"language",
+					"definition",
+					"translation",
+					"in_context",
+					"sentence",
+					"published_translation",
+					"book",
+					"chapter",
+					"anchor",
+					"date",
+				],
+				...words.map((w) => [
+					w.word,
+					w.lang,
+					w.def,
+					w.tr,
+					w.ctx,
+					w.sentence,
+					w.pub,
+					w.book,
+					w.chapter,
+					w.at,
+					w.t ? new Date(w.t).toISOString().slice(0, 10) : "",
+				]),
+			]);
+		}
+		const cards = wordCards(words);
+		return ankiPackage(cards, options.deck ? { deck: options.deck } : {});
+	});
+}
+
+/** Highlights as Markdown (by chapter, notes under their passage) or CSV. */
+function exportHighlights(
+	highlights: readonly Highlight[],
+	options: { format: "markdown" | "csv"; title?: string },
+): string {
+	if (options.format === "csv") {
+		return csv([
+			["text", "note", "chapter", "side", "anchor", "date", "book"],
+			...highlights.map((h) => [
+				h.text,
+				h.note,
+				h.chapter,
+				h.side,
+				h.at,
+				h.t ? new Date(h.t).toISOString().slice(0, 10) : "",
+				options.title ?? "",
+			]),
+		]);
+	}
+	let out = `# ${options.title ?? "Highlights"}\n\nHighlights and notes\n`;
+	let last: string | undefined;
+	for (const h of highlights) {
+		if (h.chapter !== last) {
+			out += `\n## ${h.chapter || "—"}\n\n`;
+			last = h.chapter;
+		}
+		out += `> ${h.text.replace(/\s+/gu, " ").trim()}\n${h.note ? `\n${h.note}\n` : ""}\n`;
+	}
+	return out;
 }
 
 // --------------------------------------------------------------- library
@@ -934,11 +1179,36 @@ function describe() {
 			{
 				name: "convert",
 				summary:
-					"A bilingual EPUB as footnote, inline, plain (translations removed) or reader-html.",
+					"A book (EPUB or web reader) as footnote, inline, plain (the original alone), translation (the translation alone) or reader-html.",
 				options: {
-					to: "footnote, inline, plain, reader-html",
+					to: "footnote, inline, plain, translation, reader-html",
 					paragraphBreaks: "lines, slash or none",
+					chapters: "1-based chapter numbers from describeEpub (all)",
+					keepUntranslated:
+						"translation: keep paragraphs without one, in the original language",
+					translationTitle: "translation: the book's title",
 				},
+			},
+			{
+				name: "takeApart",
+				summary: "A bilingual book as two EPUBs: { original, translation }.",
+				options: { chapters: "", keepUntranslated: "", translationTitle: "" },
+			},
+			{
+				name: "readerNotes",
+				summary:
+					"The highlights and looked-up words kept for a book read with bookId.",
+				options: {},
+			},
+			{
+				name: "exportWords",
+				summary: "Looked-up words as CSV or an Anki deck (.apkg).",
+				options: { format: "csv or apkg", deck: "the deck's name" },
+			},
+			{
+				name: "exportHighlights",
+				summary: "Highlights and notes as Markdown or CSV.",
+				options: { format: "markdown or csv", title: "" },
 			},
 			{
 				name: "readerHtml",
@@ -950,7 +1220,9 @@ function describe() {
 					bookId: "keep the reading position under a saved book's id",
 					back: "a back button that posts 'close' to the parent",
 					download:
-						"true or { formats }: a Download menu posting { type: 'download', format } to the parent",
+						"true or { formats, chapters, anki }: a Download menu posting { type: 'download', format, paragraphBreaks, chapters } to the parent",
+					autoHide: "false keeps the toolbar in view",
+					fullscreen: "false leaves out the full-screen button",
 				},
 			},
 			{

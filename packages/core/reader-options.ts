@@ -7,6 +7,7 @@ export {
 	READER_DOWNLOAD_FORMATS,
 	READER_DOWNLOAD_LABELS,
 	type ReaderDownloadFormat,
+	type ReaderDownloadMenu,
 	type ReaderOptionsMarkup,
 	withReaderOptions,
 };
@@ -14,27 +15,56 @@ export {
 type ReaderOptionsMarkup = {
 	bookId?: string;
 	back?: boolean;
-	download?: boolean | { formats: readonly ReaderDownloadFormat[] };
+	download?: boolean | ReaderDownloadMenu;
+	/** The toolbar hides while reading and comes back on scrolling up or a tap (default true). */
+	autoHide?: boolean;
+	/** A full-screen button (⛶, F) where the browser allows one (default true). */
+	fullscreen?: boolean;
+};
+
+/** Which downloads the page showing the reader can make. */
+type ReaderDownloadMenu = {
+	formats: readonly ReaderDownloadFormat[];
+	/** An "Only some chapters…" item; the message then has the chosen chapters. */
+	chapters?: boolean;
+	/** An "Anki deck (.apkg)" button by the looked-up words, asking the page for one. */
+	anki?: boolean;
 };
 
 /**
  * A reader's HTML for a page that shows it (in a frame): bookId keeps the
- * reading position under that id (localStorage "bt:lib:<id>:…"), and back
- * adds a "←" button at the start of the toolbar that posts "close" to the
- * parent; download adds a "Download ▾" menu after it whose items post
- * { type: "download", format } to the parent (the page makes the file).
- * None of them changes the reader's inline script or style.
+ * reading position, highlights and looked-up words under that id
+ * (localStorage "bt:lib:<id>:…"), and back adds a "←" button at the start
+ * of the toolbar that posts "close" to the parent; download adds a
+ * "Download ▾" menu after it whose items post { type: "download", format,
+ * paragraphBreaks, chapters? } to the parent (the page makes the file).
+ * autoHide: false keeps the toolbar in view; fullscreen: false leaves out
+ * the full-screen button. None of them changes the reader's inline script
+ * or style.
  */
 function withReaderOptions(html: string, options: ReaderOptionsMarkup): string {
 	let out = html;
-	if (options.bookId != null) {
-		out = out
-			.replace(/(<html\b[^>]*?)\sdata-book-id="[^"]*"/u, "$1")
-			.replace(
+	const setHtmlAttribute = (name: string, value: string | undefined) => {
+		out = out.replace(
+			new RegExp(`(<html\\b[^>]*?)\\s${name}="[^"]*"`, "u"),
+			"$1",
+		);
+		if (value != null) {
+			out = out.replace(
 				/<html(\s|>)/u,
 				(_found, after: string) =>
-					`<html data-book-id="${escapeAttr(options.bookId ?? "")}"${after}`,
+					`<html ${name}="${escapeAttr(value)}"${after}`,
 			);
+		}
+	};
+	if (options.bookId != null) {
+		setHtmlAttribute("data-book-id", options.bookId);
+	}
+	if (options.autoHide != null) {
+		setHtmlAttribute("data-autohide", options.autoHide ? undefined : "0");
+	}
+	if (options.fullscreen != null) {
+		setHtmlAttribute("data-fullscreen", options.fullscreen ? undefined : "0");
 	}
 	if (options.back && !out.includes('<button id="bt-back"')) {
 		out = out.replace(
@@ -45,25 +75,23 @@ function withReaderOptions(html: string, options: ReaderOptionsMarkup): string {
 	}
 	if (options.download && !out.includes('<div id="bt-download"')) {
 		const plainBook = /<html\b[^>]*\sdata-plain[\s>=]/u.test(out);
-		const wanted =
+		const menu: ReaderDownloadMenu =
 			options.download === true
-				? READER_DOWNLOAD_FORMATS
-				: READER_DOWNLOAD_FORMATS.filter((format) =>
-						(
-							options.download as { formats: readonly string[] }
-						).formats.includes(format),
-					);
+				? { formats: READER_DOWNLOAD_FORMATS, chapters: true, anki: false }
+				: options.download;
+		const wanted = READER_DOWNLOAD_FORMATS.filter((format) =>
+			menu.formats.includes(format),
+		);
 		const items = wanted
-			.filter(
-				(format) => !(plainBook && (format === "inline" || format === "plain")),
-			)
+			.filter((format) => !(plainBook && BILINGUAL_ONLY.has(format)))
 			.map(
 				(format) =>
-					`<button role="menuitem" data-format="${format}">${READER_DOWNLOAD_LABELS[format]}</button>`,
+					`<button role="menuitem" data-format="${format}">${plainBook && format === "plain" ? "EPUB" : READER_DOWNLOAD_LABELS[format]}</button>`,
 			)
 			.join("");
 		if (items) {
-			const control = `<div id="bt-download"><button id="bt-dl-toggle" title="Download" aria-label="Download" aria-haspopup="menu" aria-expanded="false"><span class="dl-icon" aria-hidden="true">⤓</span><span class="dl-label">Download</span> ▾</button><div id="bt-dl-menu" role="menu" hidden>${items}</div></div>`;
+			const flags = `${menu.chapters ? " data-chapters" : ""}${menu.anki ? " data-anki" : ""}`;
+			const control = `<div id="bt-download"${flags}><button id="bt-dl-toggle" title="Download" aria-label="Download" aria-haspopup="menu" aria-expanded="false"><span class="dl-icon" aria-hidden="true">⤓</span><span class="dl-label">Download</span> ▾</button><div id="bt-dl-menu" role="menu" hidden>${items}</div></div>`;
 			out = out.includes('<button id="bt-back"')
 				? out.replace(
 						/<button id="bt-back"[^>]*>←<\/button>/u,
@@ -78,24 +106,36 @@ function withReaderOptions(html: string, options: ReaderOptionsMarkup): string {
 	return out;
 }
 
-/** What the reader's "Download ▾" menu can ask the page for, in its order. */
+/**
+ * What the reader's "Download ▾" menu can ask the page for, in its order:
+ * the bilingual EPUB either way, the original alone, the translation
+ * alone, the reader itself, a PDF, the file the book came from.
+ */
 const READER_DOWNLOAD_FORMATS = [
 	"footnote",
 	"inline",
 	"plain",
+	"translation",
 	"reader-html",
 	"pdf",
 	"original",
 ] as const;
 type ReaderDownloadFormat = (typeof READER_DOWNLOAD_FORMATS)[number];
 const READER_DOWNLOAD_LABELS: Record<ReaderDownloadFormat, string> = {
-	footnote: "EPUB with popup notes",
-	inline: "EPUB with translations inline",
-	plain: "EPUB without translations",
+	footnote: "EPUB, translations as popup notes",
+	inline: "EPUB, translation under each paragraph",
+	plain: "EPUB, original only",
+	translation: "EPUB, translation only",
 	"reader-html": "Web page (.html)",
 	pdf: "PDF",
 	original: "Original file",
 };
+/** Formats a book without translations can't be made into ("plain" is then just "EPUB"). */
+const BILINGUAL_ONLY = new Set<ReaderDownloadFormat>([
+	"footnote",
+	"inline",
+	"translation",
+]);
 
 function escapeAttr(text: string): string {
 	return text

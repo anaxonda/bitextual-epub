@@ -9,6 +9,7 @@
 // too, as uploaded. A web reader file brought in is kept as it is, with
 // today's script.
 
+import { ankiPackage, wordCards } from "@bitextual/core/anki.ts";
 import type { ParagraphBreaks } from "@bitextual/core/bilingual-epub.ts";
 import {
 	type ReaderDownloadFormat,
@@ -236,17 +237,21 @@ function card(book: LibraryBook): HTMLLIElement {
 	const original: [Format, string][] = book.original
 		? [["original", "Original EPUB (as uploaded)"]]
 		: [];
+	const bilingualFormats: [Format, string][] = [
+		["footnotes", "Footnote EPUB (Kobo, KOReader)"],
+		["inline", "Inline EPUB"],
+		["plain", "Original only (EPUB)"],
+		["translation", "Translation only (EPUB)"],
+	];
 	const formats: [Format, string][] =
 		book.layout === "reader"
-			? [["reader", "Web reader (.html)"]]
+			? ([
+					...(book.targetLang ? bilingualFormats : [["plain", "EPUB"]]),
+					["reader", "Web reader (.html)"],
+				] as [Format, string][])
 			: book.layout === "plain"
 				? [...original, ["reader", "Web reader (.html)"]]
-				: [
-						["footnotes", "Footnote EPUB (Kobo, KOReader)"],
-						["inline", "Inline EPUB"],
-						["reader", "Web reader (.html)"],
-						...original,
-					];
+				: [...bilingualFormats, ["reader", "Web reader (.html)"], ...original];
 	for (const [value, label] of formats) {
 		format.append(new Option(label, value));
 	}
@@ -260,7 +265,9 @@ function card(book: LibraryBook): HTMLLIElement {
 		breaks.append(new Option(label, value));
 	}
 	const showBreaks = () => {
-		breaks.hidden = !["footnotes", "inline"].includes(format.value);
+		breaks.hidden = !["footnotes", "inline", "translation"].includes(
+			format.value,
+		);
 	};
 	format.addEventListener("change", showBreaks);
 	showBreaks();
@@ -358,17 +365,25 @@ async function read_(book: LibraryBook) {
 	if (html) {
 		void libraryTouch(book.id);
 		// the reader's Download menu: the formats this book's row offers
-		const formats: ReaderDownloadFormat[] =
-			book.layout === "reader" || book.layout === "plain"
-				? ["reader-html"]
-				: ["footnote", "inline", "reader-html"];
+		const bilingual =
+			book.layout === "footnotes" ||
+			book.layout === "inline" ||
+			(book.layout === "reader" && Boolean(book.targetLang));
+		const formats: ReaderDownloadFormat[] = bilingual
+			? ["footnote", "inline", "plain", "translation", "reader-html"]
+			: ["plain", "reader-html"];
 		if (book.original) {
 			formats.push("original");
 		}
-		readInOverlay(withReaderOptions(html, { download: { formats } }), () => {
-			overlayBook = undefined;
-			void render();
-		});
+		readInOverlay(
+			withReaderOptions(html, {
+				download: { formats, chapters: true, anki: true },
+			}),
+			() => {
+				overlayBook = undefined;
+				void render();
+			},
+		);
 		overlayBook = book;
 	}
 }
@@ -378,28 +393,67 @@ let overlayBook: LibraryBook | undefined;
 const DOWNLOADS: Partial<Record<ReaderDownloadFormat, Format>> = {
 	footnote: "footnotes",
 	inline: "inline",
+	plain: "plain",
+	translation: "translation",
 	"reader-html": "reader",
 	original: "original",
 };
 window.addEventListener("message", (event: MessageEvent) => {
 	const book = overlayBook;
-	const data = event.data as { type?: unknown; format?: unknown } | null;
-	if (
-		!book ||
-		event.source !== els.readerFrame.contentWindow ||
-		data?.type !== "download"
-	) {
+	const data = event.data as {
+		type?: unknown;
+		format?: unknown;
+		paragraphBreaks?: unknown;
+		chapters?: unknown;
+	} | null;
+	if (!book || event.source !== els.readerFrame.contentWindow) {
+		return;
+	}
+	// the reader's looked-up words, as an Anki deck
+	if (data?.type === "export-words") {
+		void wordsDeck(book);
+		return;
+	}
+	if (data?.type !== "download") {
 		return;
 	}
 	const output = DOWNLOADS[data.format as ReaderDownloadFormat];
+	const breaks = ["lines", "slash", "none"].includes(
+		data.paragraphBreaks as string,
+	)
+		? (data.paragraphBreaks as ParagraphBreaks)
+		: "lines";
+	const chapters = Array.isArray(data.chapters)
+		? data.chapters.filter((n): n is number => Number.isInteger(n) && n > 0)
+		: undefined;
 	if (output) {
-		void makeBookFile(book, output, "lines").then((prepared) => {
+		void makeBookFile(book, output, breaks, chapters).then((prepared) => {
 			if (prepared) {
 				saveFile(prepared.blob, prepared.name);
 			}
 		});
 	}
 });
+
+async function wordsDeck(book: LibraryBook) {
+	let words: Parameters<typeof wordCards>[0] = [];
+	try {
+		const kept = JSON.parse(
+			localStorage.getItem(`bt:lib:${book.id}:words`) ?? "[]",
+		) as unknown;
+		words = Array.isArray(kept) ? kept : [];
+	} catch {}
+	if (words.length === 0) {
+		return;
+	}
+	const apkg = await ankiPackage(wordCards(words), { deck: book.title });
+	saveFile(
+		new Blob([apkg as Uint8Array<ArrayBuffer>], {
+			type: "application/octet-stream",
+		}),
+		`${fileName(book.title)}.words.apkg`,
+	);
+}
 
 /** Shows a web reader full-screen on the page. */
 function readInOverlay(html: string, closed?: () => void) {
@@ -425,6 +479,7 @@ async function makeBookFile(
 	book: LibraryBook,
 	output: Format,
 	breaks: ParagraphBreaks,
+	chapters?: number[],
 ): Promise<Prepared | undefined> {
 	const title = book.title || "book";
 	if (output === "original") {
@@ -441,7 +496,11 @@ async function makeBookFile(
 			title,
 		};
 	}
-	const data = await libraryGet(book.id);
+	// some chapters: the reader's sections, so made from the reader itself
+	const shown = chapters?.length ? readers.get(book.id) : undefined;
+	const data = shown
+		? new TextEncoder().encode(shown)
+		: await libraryGet(book.id);
 	if (!data) {
 		say("That book's file is missing from this browser's storage.");
 		return undefined;
@@ -450,10 +509,11 @@ async function makeBookFile(
 		{
 			type: "convert",
 			book: data.buffer as ArrayBuffer,
-			layout: book.layout,
+			layout: shown ? "reader" : book.layout,
 			output,
 			paragraphBreaks: breaks,
 			title: book.title,
+			...(shown && chapters ? { chapters } : {}),
 		},
 		[data.buffer as ArrayBuffer],
 	);

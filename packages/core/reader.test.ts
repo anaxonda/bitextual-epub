@@ -450,7 +450,7 @@ test("a small picture in a paragraph stays in its text; a large one is a figure"
 		html,
 		/<figure class="img" id="f\d+"><img src="data:image\/png;base64,[^"]+" alt="A plate" width="1200" height="800" loading="lazy"><\/figure>\n<div class="pair" id="p\d+"><div class="src"[^>]*>Before a plate and after\./,
 	);
-	assert.equal((html.match(/<figure/g) ?? []).length, 1);
+	assert.equal((html.split("<script>")[0]?.match(/<figure/g) ?? []).length, 1);
 });
 
 test("a picture keeps its caption: figcaption, a caption paragraph, a title", async () => {

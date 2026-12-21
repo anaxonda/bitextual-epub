@@ -81,6 +81,8 @@ type ToWorker =
 			output: Output;
 			paragraphBreaks: ParagraphBreaks;
 			title: string;
+			/** Only these chapters (describeEpub's numbers; a reader's sections). */
+			chapters?: number[];
 	  }
 	/** All saved books as one file, to keep or to move to another device. */
 	| {
@@ -276,7 +278,11 @@ async function convert(message: Extract<ToWorker, { type: "convert" }>) {
 		new Uint8Array(message.book),
 		message.layout,
 		message.output,
-		{ paragraphBreaks: message.paragraphBreaks, resizeImage },
+		{
+			paragraphBreaks: message.paragraphBreaks,
+			resizeImage,
+			...(message.chapters?.length ? { chapters: message.chapters } : {}),
+		},
 	);
 	if (typeof result === "string") {
 		const file = new TextEncoder().encode(result);

@@ -120,9 +120,35 @@ a narrow strip at each edge), swiping, the wheel, or ←/→, Page Up/Down and
 Space; chapters run on. A paragraph that doesn't fit continues on the next
 page, cut between lines. Keys in the reader: ← and → move between chapters
 (turn pages in pages mode), T opens the contents, R switches to tap-to-reveal,
-+ and − change the size, / searches. The book's own footnotes are set apart,
-and their markers open them in a popup by the text; links inside the book, such
-as a contents page, work.
++ and − change the size, / searches, F goes full screen, H lists highlights, W
+the looked-up words, and ? lists all the keys. The book's own footnotes are set
+apart, and their markers open them in a popup by the text; links inside the
+book, such as a contents page, work.
+
+The toolbar slides away while you read and comes back when you scroll up, tap
+the middle of the page or move the pointer to the top (Aa → Toolbar → Always
+keeps it); a thin progress line stays. **⛶** (or F) goes full screen where the
+browser allows it. In tap-to-reveal, Aa → **Show chapter** reveals every
+translation of the chapter and **Hide all** hides them again; what you revealed
+is remembered.
+
+**Highlights, notes and looked-up words.** Select a passage and choose
+**Highlight** or **Note…**: highlights come back when you reopen the book, and
+Contents → Highlights (H) lists them to jump to, delete, or export as Markdown or
+CSV. Every word whose definition you read and every passage you had translated
+is kept with its sentence, the published translation of its paragraph, the book
+and the chapter: Contents → Looked-up words (W) lists them to search, jump back
+to, delete or export as CSV, and on the website as an Anki deck (`.apkg`, a Basic
+card each: the word and its sentence, the word in bold, on the front; the
+definition and translations on the back). All of it stays in the browser, per
+book.
+
+**Downloads from the reader.** A reader `.html` opened on its own has a
+**Download ▾** menu that makes the books itself, offline: EPUB with translations
+as popup notes, EPUB with the translation under each paragraph (with the
+reader's ¶ setting), EPUB of the original only, EPUB of the translation only, or
+PDF (print). **Only some chapters…** picks chapters from a list (Shift-click
+for a range). A book without translations offers just "EPUB".
 
 **Definitions and translations in the reader.** Both are off until used, and
 work in a downloaded file, in the website's preview and in the example:
@@ -331,10 +357,14 @@ the browser's own storage on that device: nothing is uploaded. From there you ca
   chosen chapters; for a book that already has a translation, the model fills what
   it lacks (notes, passages, or everything left). The book is updated in place,
   keeping its title and your place in it, and *Undo* puts it back.
-- **Download** it again in any format: footnote EPUB, inline EPUB or web reader,
-  with the paragraph-break style of your choice, or the **original EPUB** exactly as
-  it was uploaded (for a book made on the page, the book you chose). Each book is
-  kept once, as its footnote EPUB, and the others are made from it when asked for.
+- **Download** it again in any format: footnote EPUB, inline EPUB, the original
+  only, the translation only (its own book, in the translation's language, titled
+  as the translation) or web reader, with the paragraph-break style of your
+  choice, or the **original EPUB** exactly as it was uploaded (for a book made on
+  the page, the book you chose). Each book is kept once, as its footnote EPUB, and
+  the others are made from it when asked for. The reader's own Download menu has
+  the same, plus PDF and **Only some chapters…**. A web reader `.html` opened here
+  can be made into any of these EPUBs again.
 - **Send / Share…** it (next to *Download*, here and on a book just made): see
   [below](#send-to-kindle-kobo-or-another-reader).
 - **Download all** as one `.zip`, originals included, as a backup or to move the

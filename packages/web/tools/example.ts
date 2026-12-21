@@ -5,12 +5,28 @@
 //   node packages/web/tools/example.ts candide-fr.epub candide-en.epub [--env-file .env] [--cache FILE]
 //
 // candide-fr.epub: gutenberg.org/ebooks/4650, candide-en.epub: /ebooks/19942
+//
+//   node packages/web/tools/example.ts --upgrade
+//
+// gives the example as it is today's reader script and styles, nothing
+// fetched or translated again.
 
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { upgradeReaderHtml } from "@bitextual/core/convert.ts";
 import { createReaderHtml } from "@bitextual/core/reader.ts";
 import { go } from "../../cli/main.ts";
+
+const out = join(
+	dirname(fileURLToPath(import.meta.url)),
+	"../static/examples/candide.html",
+);
+if (process.argv[2] === "--upgrade") {
+	await writeFile(out, upgradeReaderHtml(await readFile(out, "utf8")));
+	console.error(`upgraded ${out}`);
+	process.exit(0);
+}
 
 const [french, english, ...rest] = process.argv.slice(2);
 if (!french || !english) {
@@ -32,9 +48,5 @@ const html = await createReaderHtml(epub, {
 		href: "../",
 	},
 });
-const out = join(
-	dirname(fileURLToPath(import.meta.url)),
-	"../static/examples/candide.html",
-);
 await writeFile(out, html);
 console.error(`wrote ${out}`);

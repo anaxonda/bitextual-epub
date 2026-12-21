@@ -25,6 +25,16 @@ import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
 export {
 	DRM_MESSAGE,
 	describeEpub,
+	elementById,
+	FOOTNOTE_CSS,
+	generate as generateEpub,
+	hasClass,
+	removeNoteFiles,
+	removeReference,
+	resolve as resolvePath,
+	rootPath,
+	serialize as serializeXml,
+	shortCode,
 	drmProtection,
 	footnotesToInline,
 	footnotesToPlain,
@@ -543,6 +553,10 @@ function upgradeReaderHtml(html: string): string {
 				`<html${rest} lang="${lang}" data-source-code="${lang}"`,
 		);
 	}
+	out = out.replace(
+		/<meta name="viewport" content="width=device-width, initial-scale=1">/u,
+		'<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+	);
 	out = out.replace(
 		/<style>[\s\S]*?<\/style>/u,
 		() => `<style>${READER_CSS}</style>`,

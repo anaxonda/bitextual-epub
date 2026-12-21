@@ -24,6 +24,7 @@ import {
 	footnotesToPlain,
 	inlineToFootnotes,
 	isReaderHtml,
+	shortCode,
 	upgradeReaderHtml,
 	withParagraphBreaks,
 } from "@bitextual/core/convert.ts";
@@ -33,6 +34,16 @@ import {
 	type DictionaryLoader,
 } from "@bitextual/core/pipeline.ts";
 import { createReaderHtml, type ResizeImage } from "@bitextual/core/reader.ts";
+import {
+	readerChapters,
+	readerToEpub,
+	readerWithChapters,
+} from "@bitextual/core/reader-epub.ts";
+import {
+	footnotesToTranslation,
+	selectChapters,
+	withTranslationTitle,
+} from "@bitextual/core/take-apart.ts";
 import {
 	type BatchResult,
 	estimateTranslation,
@@ -59,6 +70,7 @@ export {
 	openFile,
 	pairBooks,
 	readBook,
+	readerChapterList,
 	readerInfo,
 	refuseDrm,
 	resizeImage,
@@ -68,6 +80,7 @@ export {
 export type {
 	BookInfo,
 	ChapterInfo,
+	ConvertBookOptions,
 	ErrorCode,
 	Fill,
 	Made,
@@ -90,7 +103,11 @@ type OpenedBook = {
 	originalBook?: Uint8Array;
 };
 
-type Output = "footnotes" | "inline" | "reader";
+/**
+ * What a book can be made into: the footnote or inline EPUB, the web
+ * reader, the original alone ("plain") or the translation alone.
+ */
+type Output = "footnotes" | "inline" | "reader" | "plain" | "translation";
 
 type ChapterInfo = {
 	number: number;
@@ -247,7 +264,15 @@ async function pairBooks(
 	const filled = options.fill
 		? await fillGaps(epub, options.fill, summary, progress, options.signal)
 		: epub;
-	return { epub: filled, title: books.title, summary };
+	// the translation's own title, for taking the book apart later
+	const translationTitle = await describeEpub(translation)
+		.then((described) => described.title)
+		.catch(() => "");
+	return {
+		epub: await withTranslationTitle(filled, translationTitle),
+		title: books.title,
+		summary,
+	};
 }
 
 /** A bilingual book's gaps machine-translated. */
@@ -419,55 +444,76 @@ function readerInfo(html: string, name = ""): BookInfo {
 	return {
 		layout: "reader",
 		title:
-			html.match(/<title>([\s\S]*?)<\/title>/u)?.[1]?.trim() ||
-			name.replace(/\.html?$/iu, ""),
-		author: "",
+			unescapeHtml(
+				html.match(/<title>([\s\S]*?)<\/title>/u)?.[1]?.trim() ?? "",
+			) || name.replace(/\.html?$/iu, ""),
+		author: unescapeHtml(
+			html.match(/<p class="author">([\s\S]*?)<\/p>/u)?.[1]?.trim() ?? "",
+		),
 		machine:
 			html.includes("bitextual-machine-translation") ||
-			/class="tgt[^"]*\bmt\b/u.test(html),
+			/class="tgt[^"]*\bmt\b/u.test(html) ||
+			/class="mt-note">The translation is machine-made/u.test(html),
 		sourceLang: attr("data-source-code") || attr("lang"),
-		targetLang: "",
+		targetLang: /<html\b[^>]*\sdata-plain[\s>=]/u.test(html)
+			? ""
+			: shortCode(attr("data-target-code")),
 	};
 }
 
+type ConvertBookOptions = {
+	paragraphBreaks?: ParagraphBreaks;
+	resizeImage?: ResizeImage | undefined;
+	banner?: { text: string; href: string };
+	/**
+	 * Only these chapters (1-based): describeEpub's numbers for an EPUB, the
+	 * reader's sections for a web reader.
+	 */
+	chapters?: readonly number[] | undefined;
+	/** The translation alone: paragraphs without one kept in the original's language. */
+	keepUntranslated?: boolean | undefined;
+	/** The translation alone: its book's title. */
+	translationTitle?: string | undefined;
+};
+
 /**
- * A saved book in another format: an EPUB (footnotes, inline or plain) or
- * the web reader's HTML.
+ * A saved book in another format: an EPUB (footnotes, inline, the original
+ * alone or the translation alone) or the web reader's HTML. A web reader
+ * can be made into any of them too: its own content is the book.
  */
 async function convertBook(
 	input: Uint8Array,
 	layout: BookInfo["layout"],
-	output: Output | "plain",
-	options: {
-		paragraphBreaks?: ParagraphBreaks;
-		resizeImage?: ResizeImage | undefined;
-		banner?: { text: string; href: string };
-	} = {},
+	output: Output,
+	options: ConvertBookOptions = {},
 ): Promise<Uint8Array | string> {
+	const chapters = options.chapters?.length ? options.chapters : undefined;
 	if (layout === "reader") {
-		if (output !== "reader") {
-			throw new BitextualError(
-				"A book saved as a web reader can only be read or downloaded as one.",
-			);
+		const html = upgradeReaderHtml(new TextDecoder().decode(input));
+		if (output === "reader") {
+			return chapters ? readerWithChapters(html, chapters) : html;
 		}
-		return upgradeReaderHtml(new TextDecoder().decode(input));
+		const epub = await readerToEpub(html, chapters ? { chapters } : {});
+		const plainReader = /<html\b[^>]*\sdata-plain[\s>=]/u.test(html);
+		return convertBook(epub, plainReader ? "plain" : "footnotes", output, {
+			...options,
+			chapters: undefined,
+		});
+	}
+	// An inline book is turned into footnotes first; every format is made
+	// from those. (A plain book is read as it is.)
+	let book = layout === "inline" ? await inlineToFootnotes(input) : input;
+	if (chapters) {
+		book = await selectChapters(book, chapters);
 	}
 	if (output === "plain") {
-		if (layout === "plain") {
-			return input;
-		}
-		return footnotesToPlain(
-			layout === "inline" ? await inlineToFootnotes(input) : input,
-		);
+		return layout === "plain" ? book : footnotesToPlain(book);
 	}
 	if (layout === "plain" && output !== "reader") {
 		throw new BitextualError(
 			"This book has no translations yet: download the original EPUB, or add a translation first.",
 		);
 	}
-	// An inline book is turned into footnotes first; every format is made
-	// from those. (A plain book is read as it is.)
-	const book = layout === "inline" ? await inlineToFootnotes(input) : input;
 	if (output === "reader") {
 		return createReaderHtml(book, {
 			...(options.resizeImage ? { resizeImage: options.resizeImage } : {}),
@@ -478,7 +524,19 @@ async function convertBook(
 		book,
 		options.paragraphBreaks ?? "lines",
 	);
+	if (output === "translation") {
+		return footnotesToTranslation(styled, {
+			...(options.keepUntranslated ? { keepUntranslated: true } : {}),
+			...(options.translationTitle ? { title: options.translationTitle } : {}),
+			splitParagraphs: (options.paragraphBreaks ?? "lines") === "lines",
+		});
+	}
 	return output === "inline" ? footnotesToInline(styled) : styled;
+}
+
+/** A web reader's chapters (its sections), numbered as its contents lists them. */
+function readerChapterList(html: string) {
+	return readerChapters(html);
 }
 
 /** A file chosen from the device: any EPUB, a web reader or a saved library. */
@@ -604,6 +662,15 @@ function describeAlignment(
 	return lines;
 }
 
+function unescapeHtml(text: string): string {
+	return text
+		.replace(/&lt;/gu, "<")
+		.replace(/&gt;/gu, ">")
+		.replace(/&quot;/gu, '"')
+		.replace(/&#39;/gu, "'")
+		.replace(/&amp;/gu, "&");
+}
+
 function range(start: number, end: number): Set<number> {
 	return new Set(Array.from({ length: end - start }, (_, i) => start + i));
 }
@@ -622,9 +689,18 @@ function fileName(title: string): string {
 
 function fileNameFor(title: string, output: Output): string {
 	const base = fileName(title || "book");
-	return output === "reader"
-		? `${base}.html`
-		: `${base}${output === "inline" ? ".inline" : ""}.epub`;
+	if (output === "reader") {
+		return `${base}.html`;
+	}
+	const kind =
+		output === "inline"
+			? ".inline"
+			: output === "plain"
+				? ".original"
+				: output === "translation"
+					? ".translation"
+					: "";
+	return `${base}${kind}.epub`;
 }
 
 /** Any failure as a BitextualError, its message in plain words. */

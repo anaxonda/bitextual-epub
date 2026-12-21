@@ -115,8 +115,10 @@ type BookDescription = {
 };
 ```
 
-Accepts any EPUB or a web reader's HTML (chapters are then empty). Throws
-`drm`, `format`.
+Accepts any EPUB or a web reader's HTML (its chapters are then the reader's
+sections, numbered as `convert`'s `chapters` option takes them, and
+`translationLanguage` is set for a bilingual reader). Throws `drm`,
+`format`.
 
 ### Long calls
 
@@ -213,20 +215,54 @@ type Estimate = {
 
 ```ts
 type ConvertOptions = {
-	to: "footnote" | "inline" | "plain" | "reader-html";
+	to: "footnote" | "inline" | "plain" | "translation" | "reader-html";
 	paragraphBreaks?: "lines" | "slash" | "none";
+	chapters?: number[]; // only these, numbered as describeEpub lists them
+	keepUntranslated?: boolean; // "translation": keep paragraphs without one, in the original
+	translationTitle?: string; // "translation": the book's title
 	banner?: { text: string; href: string }; // reader-html
 	resizeImage?: ResizeImage | false; // reader-html
 	bookId?: string; // reader-html, see readerHtml
 	back?: boolean; // reader-html, see readerHtml
-	download?: boolean | { formats: ReaderDownloadFormat[] }; // reader-html, see readerHtml
+	download?: boolean | ReaderDownloadMenu; // reader-html, see readerHtml
+	autoHide?: boolean; // reader-html, see readerHtml
+	fullscreen?: boolean; // reader-html, see readerHtml
 };
 ```
 
 Any layout to any other: `plain` removes the translations (the original
-book); `reader-html` returns a string, the others EPUB bytes. A plain book
-can only become `reader-html` (or stay plain); a web reader only stays one
-(brought up to date).
+book); `translation` is the translation alone, as a book of its own;
+`reader-html` returns a string, the others EPUB bytes. A plain book can
+become `plain` or `reader-html`.
+
+- **From a web reader.** A reader `.html` made by this bundle (or the CLI)
+  holds every paragraph pair, the chapters, the pictures and the title and
+  author, so it becomes any EPUB again: `footnote`, `inline`, `plain`
+  (the original) and `translation`. `reader-html` brings it up to date (and
+  with `chapters`, keeps only those).
+- **The translation alone** (`to: "translation"`): the same chapters,
+  headings and pictures, each paragraph replaced by its translation, with
+  `dc:language` the translation's and a new identifier. Paragraphs without
+  a translation are left out, or with `keepUntranslated: true` kept in the
+  original language. Its title: `translationTitle`, else the translation's
+  own title when the book was made by `pair` (kept in the EPUB as
+  `<meta name="bitextual:translation-title">`), else the original title
+  with the language after it, "Madame Bovary (English)". With
+  `paragraphBreaks: "lines"` a translation of several paragraphs is several
+  paragraphs again.
+- **Some chapters** (`chapters: [3, 4, 5]`): the chapter numbers
+  `describeEpub` gives (for a plain or bilingual EPUB, its table of
+  contents, as `translate`'s `chapters`; for a reader, its sections).
+  Pages with nothing left are dropped from the book, its contents and its
+  spine. Throws `format` when none of them is in the book.
+
+### `takeApart(book: Bytes | string, options?): Promise<{ original: Uint8Array; translation: Uint8Array }>`
+
+A bilingual book (footnote or inline EPUB made by this tool, or a web
+reader) as its two books: `convert(book, { to: "plain" })` and
+`convert(book, { to: "translation" })`, with the same `chapters`,
+`keepUntranslated`, `translationTitle` and `paragraphBreaks` options.
+Throws `format` for a book without translations.
 
 ### `readerHtml(book: Bytes | string, options?): Promise<string>`
 
@@ -247,26 +283,65 @@ translations a tap away, pictures, and a reading position kept in
   reader's toolbar that calls `parent.postMessage("close", "*")`, for a
   page that shows the reader in a frame and closes it on that message.
   Escape is left to the reader (it closes its own panels).
-- `download: true` or `download: { formats: [...] }`: a "Download ▾" menu
-  in the toolbar, after the back button (on narrow screens just "⤓ ▾").
-  The reader makes no files: choosing an item calls
-  `parent.postMessage({ type: "download", format }, "*")` and the page
-  makes it. The formats, in the menu's order:
+- `download: true` or `download: { formats: [...], chapters?, anki? }`: a
+  "Download ▾" menu in the toolbar, after the back button (on narrow
+  screens just "⤓ ▾"), for a reader shown in a frame. The reader makes no
+  files there: choosing an item calls
 
-  | `format`        | item                          |
-  | --------------- | ----------------------------- |
-  | `"footnote"`    | EPUB with popup notes         |
-  | `"inline"`      | EPUB with translations inline |
-  | `"plain"`       | EPUB without translations     |
-  | `"reader-html"` | Web page (.html)              |
-  | `"pdf"`         | PDF                           |
-  | `"original"`    | Original file                 |
+  ```js
+  parent.postMessage({ type: "download", format, paragraphBreaks, chapters }, "*")
+  ```
 
-  `true` lists them all; `{ formats }` only the ones the page can provide.
-  A plain (not bilingual) book never lists `"inline"` or `"plain"`. With
-  no item left there is no menu, and a reader opened on its own (not in a
-  frame, so no page to ask) removes it. Check `event.source` is your frame's
-  window before acting on the message.
+  and the page makes it. `paragraphBreaks` is the reader's current ¶
+  setting (`"lines"`, `"slash"` or `"none"`), for the inline and
+  translation EPUBs. `chapters` is there only when the reader chose some
+  chapters ("Only some chapters…", a checklist; Shift-click ticks a
+  range): the reader's section numbers, so make that file from the
+  reader's HTML, `convert(readerHtml, { to: format, chapters,
+  paragraphBreaks })` (for `"original"` the reader asks for no chapters).
+  The formats, in the menu's order:
+
+  | `format`        | item                                   |
+  | --------------- | -------------------------------------- |
+  | `"footnote"`    | EPUB, translations as popup notes      |
+  | `"inline"`      | EPUB, translation under each paragraph |
+  | `"plain"`       | EPUB, original only (just "EPUB" for a book without translations) |
+  | `"translation"` | EPUB, translation only                 |
+  | `"reader-html"` | Web page (.html)                       |
+  | `"pdf"`         | PDF                                    |
+  | `"original"`    | Original file                          |
+
+  `true` lists them all, with "Only some chapters…"; `{ formats }` only the
+  ones the page can provide, `chapters: true` adds the checklist, and
+  `anki: true` adds an "Anki deck" button to the looked-up words, which
+  posts `{ type: "export-words", format: "apkg" }` (make it with
+  `exportWords(readerNotes(id).words, { format: "apkg" })`). A book
+  without translations never lists `"footnote"`, `"inline"` or
+  `"translation"`. Check `event.source` is your frame's window before
+  acting on a message.
+
+  A reader opened on its own (a downloaded `.html`, not in a frame) always
+  has the menu and makes the files itself, offline: every EPUB above (all
+  chapters or some), the web page again, and "PDF (print)".
+- `autoHide: false`: keep the toolbar in view. By default it slides away
+  while reading (scrolling down, turning a page) and comes back on
+  scrolling up, a tap in the middle of the page, the pointer at the top or
+  Tab; a thin progress line stays. The reader's Aa panel has the same
+  choice ("Toolbar: Auto-hide / Always"), kept per browser.
+- `fullscreen: false`: no full-screen button. By default "⛶" (and F)
+  puts the reader full screen where the browser allows it (not iPhone
+  Safari; the button is hidden there). A frame needs
+  `<iframe allow="fullscreen">`. The reader keeps clear of a phone's notch
+  and rounded corners (`viewport-fit=cover` and safe-area insets).
+
+The reader also keeps, per book (under `bookId`, or the file's name and
+title): highlights and notes (select text, then Highlight or Note…; listed
+under Contents → Highlights, or H), the words and passages looked up
+(definitions and selection translations, with the sentence, the
+published translation of the paragraph, the chapter; Contents →
+Looked-up words, or W; exported as CSV, or as an Anki deck from a page
+that offers it), and in "Tap to reveal" which translations are shown
+("Show chapter" / "Hide all" in the Aa panel). `?` lists the keys.
 
 ### `readerCsp: { scripts: string[]; styles: string[] }`
 
@@ -288,6 +363,56 @@ const csp = [
 
 The reader has no inline event handlers or `style` attributes. They can
 change when the bundle does, so read them from the bundle you load.
+
+### `readerNotes(id: string): { highlights: Highlight[]; words: LookedUpWord[] }`
+
+The highlights and looked-up words the reader kept for a book read with
+`readerHtml(…, { bookId: id })`, from `localStorage` like
+`readingPosition` (empty lists in a Worker). Kept under
+`bt:lib:<id>:hl` and `bt:lib:<id>:words` (JSON arrays), the revealed
+translations under `bt:lib:<id>:shown`.
+
+```ts
+type Highlight = {
+	id: string;
+	at: string; // the paragraph's id in the reader, "p12"
+	side: "src" | "tgt" | "solo";
+	start: number; // characters into the paragraph's text
+	end: number;
+	text: string;
+	note: string;
+	chapter: string;
+	t: number; // when, ms since 1970
+};
+type LookedUpWord = {
+	word: string;
+	lang: string; // the language it was read in
+	def: string; // Wiktionary's definition, shortened
+	tr: string; // a selection's translation
+	ctx: string; // the model's meaning in this sentence
+	sentence: string;
+	pub: string; // the paragraph's published translation (or original)
+	book: string;
+	chapter: string;
+	at: string;
+	t: number;
+};
+```
+
+### `exportWords(words, { format: "csv" | "apkg", deck? }): Promise<string | Uint8Array>`
+
+Looked-up words as CSV (UTF-8 with a BOM, for spreadsheets) or as an Anki
+deck (`.apkg` bytes): a "Basic (bitextual)" note type, one card a word,
+the word and its sentence (the word in bold) on the front, the
+definition, translations, published translation and where it was read on
+the back; tagged `bitextual` and the language. The deck is called
+`deck` ("bitextual words" by default). The `.apkg` is written without
+SQLite or WebAssembly, so a reader opened on its own offers CSV only.
+
+### `exportHighlights(highlights, { format: "markdown" | "csv", title? }): string`
+
+Highlights as Markdown (by chapter, each passage quoted with its note
+under it) or CSV.
 
 ### `readingPosition(id: string): { percent: number; chapter: string } | undefined`
 

@@ -152,9 +152,9 @@ function google(text){var k="g:"+TL+":"+text,c=cached(k);if(c!==undefined)return
  return once(k,function(){return fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="+encodeURIComponent(TL)+"&dt=t&q="+encodeURIComponent(text))
   .then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})
   .then(function(j){var t=((j&&j[0])||[]).map(function(x){return x&&x[0]||""}).join("").trim();if(!t)throw new Error("no translation");keep(k,t);return t})})}
-function googleInto(ai,text,rect){ai.textContent="";ai.appendChild(el("div","lbl","Google Translate"));var tr=el("div",null,"…");ai.appendChild(tr);
+function googleInto(ai,text,rect,selW){ai.textContent="";ai.appendChild(el("div","lbl","Google Translate"));var tr=el("div",null,"…");ai.appendChild(tr);
  var more=el("button","link","Set a model in ⚙ to have passages explained too");more.onclick=function(){openSettings()};
- google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect)}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙.";ai.appendChild(more);place(rect)})}
+ google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect);if(selW)keepWord(selW,{tr:t,now:true})}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙.";ai.appendChild(more);place(rect)})}
 
 // ---- the popup
 var lk=null,lkFor=null,hideTimer=null;
@@ -167,7 +167,14 @@ function el(tag,cls,text){var e=d.createElement(tag);if(cls)e.className=cls;if(t
 function hideSoon(){clearTimeout(hideTimer);hideTimer=setTimeout(function(){if(lk&&!lk.matches(":hover")&&!selPinned)hide()},280)}
 
 function renderSenses(box,senses,limit){senses.slice(0,limit).forEach(function(s){box.appendChild(el("div","pos",s.pos));var ol=el("ol");s.defs.slice(0,3).forEach(function(t){ol.appendChild(el("li",null,t))});box.appendChild(ol)})}
+// A word looked up is kept in the book's list (see reader-extras.ts) once
+// its popup has been open a moment, so passing the pointer over words
+// doesn't fill it.
+function summary(r,own){var s=r.base&&(r.formFirst||!own.length)?r.baseSenses:own.length?own:r.senses;
+ return ((r.base?(r.form||("form of "+r.base))+(s.length?". ":""):"")+s.slice(0,2).map(function(x){return (x.pos?x.pos.toLowerCase()+": ":"")+x.defs.slice(0,2).join("; ")}).join(" · ")).trim()}
+function keepWord(w,fields){var R=window.bitextualReader;if(!R)return;setTimeout(function(){if(!fields.now&&lkFor!==w.key)return;fields.word=w.word;fields.lang=w.lang;fields.sentence=w.sentence;fields.box=w.box;R.saveWord(fields)},fields.now?0:1000)}
 function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
+ if(w.range&&window.bitextualReader)window.bitextualReader.selectionActions(pop,w.range,function(){selPinned=false;hide()});
  pop.appendChild(el("div","hw",w.word));var body=el("div");body.appendChild(el("div","muted","Looking up…"));pop.appendChild(body);place(w.rect);
  var useModel=cfg.source==="model"&&modelReady();
  {
@@ -179,9 +186,10 @@ function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
    if(r.base&&(r.formFirst||!own.length)){showBase();if(own.length)body.appendChild(el("div","muted","Also: "+own.map(function(s){return s.pos.toLowerCase()+", "+s.defs[0]}).join("; ")))}
    else if(own.length||r.senses.length){renderSenses(body,own.length?own:r.senses,3);if(r.base){body.appendChild(el("div","muted","Also: "+r.form))}}
    else body.appendChild(el("div","muted","Not in Wiktionary."+(modelReady()?"":" Add a model in ⚙ for the meaning in this sentence.")));
+   keepWord(w,{def:summary(r,own)});
    var a=el("a","src-link","Wiktionary ↗");a.href="https://en.wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word)+"#"+encodeURIComponent((SRC&&lang===wikiLang(root.getAttribute("data-source-code"))?SRC:TGT).replace(/ /g,"_"));a.target="_blank";a.rel="noopener";body.appendChild(a);place(w.rect)}).catch(function(){if(lkFor!==w.key)return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));place(w.rect)})}
  if(useModel){var ai=el("div","ai");ai.appendChild(el("div","lbl","In this sentence"));var t=el("div",null,"…");ai.appendChild(t);pop.appendChild(ai);
-  inContext(w.word,w.sentence,w.lang,function(x){if(lkFor===w.key){t.textContent=x;place(w.rect)}}).catch(function(e){if(lkFor===w.key){t.className="err";t.textContent=e.message}})}}
+  inContext(w.word,w.sentence,w.lang,function(x){if(lkFor===w.key){t.textContent=x;place(w.rect)}}).then(function(x){if(x)keepWord(w,{ctx:String(x).trim()})}).catch(function(e){if(lkFor===w.key){t.className="err";t.textContent=e.message}})}}
 
 // ---- the word under the pointer
 function caret(x,y){if(d.caretPositionFromPoint){var p=d.caretPositionFromPoint(x,y);return p&&{node:p.offsetNode,off:p.offset}}if(d.caretRangeFromPoint){var r=d.caretRangeFromPoint(x,y);return r&&{node:r.startContainer,off:r.startOffset}}return null}
@@ -197,7 +205,7 @@ function wordAt(x,y){var c=caret(x,y);if(!c||!c.node||c.node.nodeType!==3)return
  // French and Italian elision: d’icelui, l’homme, qu’il → icelui, homme, il
  var el2=word.match(/^\p{L}{1,2}['’](\p{L}{2,}.*)$/u);if(el2){word=el2[1]}
  var lang=box.getAttribute("lang")||root.getAttribute("lang")||"";var full=box.textContent,pos=full.indexOf(t)+s;
- return {word:word,lang:lang,rect:rect,key:lang+":"+word+":"+Math.round(rect.top+scrollY)+":"+Math.round(rect.left),sentence:sentenceOf(full,pos<0?0:pos)}}
+ return {word:word,lang:lang,rect:rect,box:box,key:lang+":"+word+":"+Math.round(rect.top+scrollY)+":"+Math.round(rect.left),sentence:sentenceOf(full,pos<0?0:pos)}}
 
 // A tap is told by the pointer that made it, so touch screens on laptops
 // work too; with no pointer events, by the device.
@@ -228,15 +236,18 @@ function markIn(box,text,start,end,cls){box.textContent="";box.appendChild(d.cre
 function showSelection(sel){var r=sel.getRangeAt(0),text=sel.toString().replace(/\s+/g," ").trim();
  var node=r.startContainer.nodeType===3?r.startContainer.parentElement:r.startContainer,box=node&&node.closest&&node.closest(".src,.tgt,.solo");if(!box)return;
  var pair=box.closest(".pair"),isSrc=box.classList.contains("src")||box.classList.contains("solo"),rect=r.getBoundingClientRect();
- if(!/\s/.test(text)&&cfg.define){var w={word:text,lang:box.getAttribute("lang")||"",rect:rect,key:"sel:"+text,sentence:sentenceOf(box.textContent,box.textContent.indexOf(text))};showWord(w);return}
- var pop=open(rect,"sel:"+text);selPinned=true;pop.appendChild(el("div","quote","“"+(text.length>220?text.slice(0,220)+"…":text)+"”"));
+ if(!/\s/.test(text)&&cfg.define){var w={word:text,lang:box.getAttribute("lang")||"",rect:rect,box:box,range:r.cloneRange(),key:"sel:"+text,sentence:sentenceOf(box.textContent,box.textContent.indexOf(text))};showWord(w);return}
+ var pop=open(rect,"sel:"+text);selPinned=true;
+ if(window.bitextualReader)window.bitextualReader.selectionActions(pop,r.cloneRange(),function(){selPinned=false;hide()});
+ var selW={word:text,lang:box.getAttribute("lang")||"",key:"sel:"+text,box:box,sentence:sentenceOf(box.textContent.replace(/\s+/g," "),Math.max(0,box.textContent.replace(/\s+/g," ").indexOf(text)))};
+ pop.appendChild(el("div","quote","“"+(text.length>220?text.slice(0,220)+"…":text)+"”"));
  var other=pair&&pair.querySelector(isSrc?".tgt:not(.none)":".src"),otherText=other?other.textContent.replace(/\s+/g," ").trim():"",pub=null;
  if(otherText){pop.appendChild(el("div","lbl",isSrc?(pair.querySelector(".tgt.mt")?"Machine translation of the paragraph":"Published translation"):"Original"));pub=el("div","pub");pop.appendChild(pub);
   var srcText=box.textContent.replace(/\s+/g," "),at=srcText.indexOf(text);var m=approxMatch(srcText,at<0?0:at,otherText,text);markIn(pub,otherText,m.start,m.end,"approx");scrollMark(pub)}
  var ai=el("div","ai");pop.appendChild(ai);
  if(!cfg.selections){}else if(!modelReady()&&!otherText){
   // no translation here and no model: Google's free translation, once asked for
-  if(cfg.google)googleInto(ai,text,rect);else{var gb=el("button","link","Translate with Google (free)");gb.onclick=function(){cfg.google=true;sset(P+"google","1");googleInto(ai,text,rect)};ai.appendChild(gb);
+  if(cfg.google)googleInto(ai,text,rect,selW);else{var gb=el("button","link","Translate with Google (free)");gb.onclick=function(){cfg.google=true;sset(P+"google","1");googleInto(ai,text,rect,selW)};ai.appendChild(gb);
    ai.appendChild(el("div","muted","or set a model in ⚙ to translate and explain passages"))}}
  else if(!modelReady()){var btn=el("button","link","Translate and explain with a model…");btn.onclick=function(){openSettings()};ai.appendChild(btn)}
  else{ai.appendChild(el("div","lbl","Translation"));var tr=el("div",null,"…");ai.appendChild(tr);var notes=el("div","muted");ai.appendChild(notes);
@@ -245,12 +256,13 @@ function showSelection(sel){var r=sel.getRangeAt(0),text=sel.toString().replace(
   function show(full){var t=full.match(/TRANSLATION:\s*([\s\S]*?)(?=\n\s*(PUBLISHED|NOTES):|$)/i),p=full.match(/PUBLISHED:\s*([\s\S]*?)(?=\n\s*NOTES:|$)/i),n=full.match(/NOTES:\s*([\s\S]*)$/i);
    tr.textContent=t?t[1].trim():"…";notes.textContent=n?n[1].trim():"";
    if(p&&pub&&(n||/\n/.test(p[1]))){var q=p[1].trim().replace(/^["“«]|["”»]$/g,"");var at2=q&&q.toLowerCase()!=="none"?otherText.toLowerCase().indexOf(q.toLowerCase()):-1;if(at2>=0){markIn(pub,otherText,at2,at2+q.length);scrollMark(pub)}}place(rect)}
-  if(c!==undefined)show(c);else stream([{role:"system",content:"You help someone read a "+(SRC||"foreign-language")+" book with a "+TGT+" translation beside it. Be brief and exact. Answer in "+TGT+"."},
+  function keepSel(full){var t=full.match(/TRANSLATION:\s*([\s\S]*?)(?=\n\s*(PUBLISHED|NOTES):|$)/i),n=full.match(/NOTES:\s*([\s\S]*)$/i);if(t)keepWord(selW,{tr:t[1].trim(),ctx:n?n[1].trim():"",now:true})}
+  if(c!==undefined){show(c);keepSel(c)}else stream([{role:"system",content:"You help someone read a "+(SRC||"foreign-language")+" book with a "+TGT+" translation beside it. Be brief and exact. Answer in "+TGT+"."},
    {role:"user",content:(isSrc?"Passage: ":"Original passage: ")+ctx+(otherText&&isSrc?"\nPublished translation of the passage: "+otherText.slice(0,1600):"")+"\n\nSelected: "+text+
     "\n\nAnswer in exactly this form:\nTRANSLATION: a faithful translation of the selected words"+(isSrc?"":" (they are from the translation: give the original words they render)")+"\nPUBLISHED: "+(isSrc&&otherText?"the exact words of the published translation that render the selection, copied character for character, or none":"none")+"\nNOTES: one or two short sentences on meaning, idiom or register, and why the published translator worded it so, if it differs"}],
-   350,show).then(function(full){keep(k,full);show(full)}).catch(function(e){tr.className="err";tr.textContent=e.message})}
+   350,show).then(function(full){keep(k,full);show(full);keepSel(full)}).catch(function(e){tr.className="err";tr.textContent=e.message})}
  place(rect)}
-function checkSelection(){var s=getSelection();if(!s||s.isCollapsed||!s.rangeCount){if(selPinned){selPinned=false;hide()}return}
+function checkSelection(){var s=getSelection();if(!s||s.isCollapsed||!s.rangeCount){if(lk&&lk.contains(d.activeElement))return;if(selPinned){selPinned=false;hide()}return}
  var t=s.toString().trim();if(t.length<2||t.length>2000)return;var n=s.anchorNode&&(s.anchorNode.nodeType===3?s.anchorNode.parentElement:s.anchorNode);
  if(!n||!n.closest||!n.closest(".src,.tgt,.solo")||n.closest("#lk"))return;if(lk&&lkFor==="sel:"+t.replace(/\s+/g," "))return;showSelection(s)}
 d.addEventListener("selectionchange",function(){clearTimeout(selTimer);selTimer=setTimeout(checkSelection,tapPointer?600:250)});
@@ -274,7 +286,7 @@ function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("
  '<label id="lkkeyrow">API key<input type="password" id="lkkey" autocomplete="off" spellcheck="false" placeholder="Paste a key"></label>'+
  '<label class="row" id="lkremrow"><input type="checkbox" id="lkrem"> Remember the key in this browser</label>'+
  '<p class="muted" id="lkstate"></p><p class="muted">Words and passages go only to Wiktionary, the provider you choose and, if turned on, Google Translate, straight from this page.</p>'+
- '<button type="button" class="link" id="lkclose">Close</button>';
+ '<p><button type="button" class="link" id="lkwords">Looked-up words…</button></p><button type="button" class="link" id="lkclose">Close</button>';
  b.appendChild(setPanel);var q=function(id){return setPanel.querySelector("#"+id)};
  q("lkctx").checked=cfg.source==="model";q("lkctx").onchange=function(){cfg.source=q("lkctx").checked?"model":"wiktionary";sset(P+"source",cfg.source);refresh()};
  q("lkgoog").checked=cfg.google;q("lkgoog").onchange=function(){cfg.google=q("lkgoog").checked;sset(P+"google",cfg.google?"1":null)};
@@ -283,7 +295,7 @@ function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("
  q("lkmodel").value=cfg.model;q("lkmodel").oninput=function(){cfg.model=q("lkmodel").value.trim();sset(P+"model",cfg.model);refresh()};
  q("lkbase").value=cfg.base;q("lkbase").oninput=function(){cfg.base=q("lkbase").value.trim();sset(P+"base",cfg.base)};
  q("lkkey").onchange=function(){var v=q("lkkey").value.trim();q("lkkey").value="";if(!v)return;memKey[cfg.provider]=v;if(q("lkrem").checked)sset("bitextual-epub:key:"+cfg.provider,v);refresh()};
- q("lkclose").onclick=closeSettings;
+ q("lkclose").onclick=closeSettings;q("lkwords").onclick=function(){closeSettings();if(window.bitextualReader)window.bitextualReader.openWords()};
  function refresh(){var local=cfg.provider==="local";q("lkbaserow").hidden=!local;q("lkkeyrow").hidden=local;q("lkremrow").hidden=local;q("lkmodel").placeholder=modelName()||"e.g. qwen3:8b";
   var k=keyFor(cfg.provider);q("lkstate").textContent=local?(modelName()?"Ready: "+modelName():"Enter the model your server runs."):k?"Key ready (…"+k.slice(-4)+")"+(sget("bitextual-epub:key:"+cfg.provider)===k?", remembered in this browser":", for this visit only"):(cfg.source==="model"||cfg.selections?"A key is needed for the model. Without one, words come from Wiktionary.":"")}
  refresh()}

@@ -13,6 +13,7 @@ import type { EpubSpineDocument } from "./epub.ts";
 import { upgradeToEpub3 } from "./epub3.ts";
 
 export {
+	collectCandidateBlocks,
 	createBilingualEpub,
 	createTranslatedEpub,
 	placeInlineTranslation,

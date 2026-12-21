@@ -1,0 +1,405 @@
+// The web reader opened on its own, from a file (as a downloaded .html is),
+// in headless Chromium and Firefox: its Download menu makes every kind of
+// EPUB on the page, offline, all chapters or some; highlights, notes and
+// looked-up words are kept and listed; the toolbar hides while reading;
+// tap to reveal remembers; ? lists the keys.
+
+import { strict as assert } from "node:assert";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createTranslatedEpub } from "@bitextual/core/bilingual-epub.ts";
+import { readBookForTranslation } from "@bitextual/core/book.ts";
+import {
+	describeEpub,
+	inlineToFootnotes,
+	upgradeReaderHtml,
+} from "@bitextual/core/convert.ts";
+import { createReaderHtml } from "@bitextual/core/reader.ts";
+import { fixturePath } from "@bitextual/test/util.ts";
+import JSZip from "jszip";
+import {
+	type Browser,
+	type BrowserType,
+	chromium,
+	firefox,
+	type Page,
+} from "playwright-core";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const chrome = [
+	// biome-ignore lint/complexity/useLiteralKeys: tsconfig requires bracket access for index signatures
+	process.env["CHROME_PATH"],
+	"/usr/bin/chromium",
+	"/usr/bin/chromium-browser",
+	"/usr/bin/google-chrome",
+].find((path) => path && existsSync(path));
+const firefoxPath = (() => {
+	try {
+		const path = firefox.executablePath();
+		return existsSync(path) ? path : undefined;
+	} catch {
+		return undefined;
+	}
+})();
+
+let dir = "";
+let candide = "";
+let bovary = "";
+let plain = "";
+
+before(async () => {
+	dir = await mkdtemp(join(tmpdir(), "bt-reader-"));
+	candide = join(dir, "candide.html");
+	await writeFile(
+		candide,
+		upgradeReaderHtml(
+			await readFile(join(root, "static/examples/candide.html"), "utf8"),
+		),
+	);
+	const book = await readBookForTranslation(
+		await readFile(fixturePath("bovary.french.epub")),
+	);
+	const epub = await createTranslatedEpub(
+		book.bytes.slice(0),
+		book.spine,
+		book.units,
+		book.units.map((_, i) => (i % 5 === 0 ? "" : `Translation ${i}.`)),
+		"en",
+		"footnotes",
+	);
+	bovary = join(dir, "bovary.html");
+	await writeFile(bovary, await createReaderHtml(epub));
+	plain = join(dir, "plain.html");
+	await writeFile(
+		plain,
+		await createReaderHtml(await readFile(fixturePath("bovary.french.epub"))),
+	);
+});
+
+after(async () => {
+	if (dir) {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+async function opened(
+	type: BrowserType,
+	executablePath: string | undefined,
+	run: (open: (file: string) => Promise<Page>) => Promise<void>,
+) {
+	const browser: Browser = await type.launch(
+		executablePath ? { executablePath } : {},
+	);
+	const problems: string[] = [];
+	try {
+		const context = await browser.newContext({
+			acceptDownloads: true,
+			viewport: { width: 1100, height: 800 },
+		});
+		await run(async (file) => {
+			const page = await context.newPage();
+			page.on("pageerror", (error) => problems.push(error.message));
+			await page.goto(pathToFileURL(file).href);
+			await page.waitForSelector("#bt-dl-toggle");
+			return page;
+		});
+		assert.deepEqual(problems, []);
+	} finally {
+		await browser.close();
+	}
+}
+
+async function download(page: Page, click: () => Promise<void>) {
+	const [file] = await Promise.all([page.waitForEvent("download"), click()]);
+	const path = await file.path();
+	return {
+		name: file.suggestedFilename(),
+		bytes: new Uint8Array(await readFile(path)),
+	};
+}
+
+async function units(epub: Uint8Array) {
+	return (await readBookForTranslation(epub)).units;
+}
+
+for (const [name, type, path] of [
+	["Chromium", chromium, chrome],
+	["Firefox", firefox, firefoxPath],
+] as const) {
+	const skip = !path && `no ${name}`;
+
+	test(
+		`${name}: a reader on its own makes every EPUB itself`,
+		{ skip, timeout: 300_000 },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				const items = await page.$$eval("#bt-dl-menu button", (buttons) =>
+					buttons.map((b) => b.textContent),
+				);
+				assert.deepEqual(items, [
+					"EPUB, translations as popup notes",
+					"EPUB, translation under each paragraph",
+					"EPUB, original only",
+					"EPUB, translation only",
+					"PDF (print)",
+					"Only some chapters…",
+				]);
+				const made: Record<string, Uint8Array> = {};
+				for (const format of ["footnote", "inline", "plain", "translation"]) {
+					await page.click("#bt-dl-toggle");
+					const file = await download(page, () =>
+						page.click(`#bt-dl-menu [data-format="${format}"]`),
+					);
+					assert.match(file.name, /^Candide-ou-loptimisme.*\.epub$/);
+					made[format] = file.bytes;
+				}
+				const footnote = await describeEpub(made["footnote"] as Uint8Array);
+				assert.equal(footnote.layout, "footnotes");
+				assert.equal(footnote.sourceLang, "fr");
+				assert.equal(footnote.author, "Voltaire");
+				const inline = await describeEpub(made["inline"] as Uint8Array);
+				assert.equal(inline.layout, "inline");
+				const paired = await units(made["footnote"] as Uint8Array);
+				assert.ok(paired.filter((u) => u.covered).length > 300);
+				// inline and footnotes hold the same translations
+				const back = await units(
+					await inlineToFootnotes(made["inline"] as Uint8Array),
+				);
+				assert.equal(
+					back.filter((u) => u.covered).length,
+					paired.filter((u) => u.covered).length,
+				);
+				const original = await describeEpub(made["plain"] as Uint8Array);
+				assert.equal(original.layout, undefined);
+				assert.equal(
+					(await units(made["plain"] as Uint8Array)).length,
+					paired.length,
+				);
+				const translation = made["translation"] as Uint8Array;
+				const alone = await describeEpub(translation);
+				assert.equal(alone.layout, undefined);
+				assert.match(alone.sourceLang, /^en/);
+				assert.match(alone.title, /Candide.*\(English\)/);
+				const zip = await JSZip.loadAsync(translation);
+				let text = "";
+				for (const name of Object.keys(zip.files).filter((n) =>
+					/OEBPS\/c\d+\.xhtml$/.test(n),
+				)) {
+					text += (await zip.file(name)?.async("text")) ?? "";
+				}
+				assert.match(text, /lang="en"/);
+				assert.match(text, /Westphalia/);
+				assert.doesNotMatch(text, /Westphalie/);
+				// pictures go in as files
+				assert.ok(
+					Object.keys(zip.files).some((n) => /OEBPS\/images\/i1\.png$/.test(n)),
+				);
+
+				// some chapters: ticked in a list, Shift-click for a range
+				await page.click("#bt-dl-toggle");
+				await page.click("#bt-dl-menu [data-chapters]");
+				assert.ok(await page.isVisible("#bt-chap"));
+				await page.click('#bt-chap button[data-all="0"]');
+				await page.click('#bt-chap li[data-n="8"]');
+				await page.click('#bt-chap li[data-n="10"]', { modifiers: ["Shift"] });
+				assert.equal(
+					await page.textContent("#bt-chap .dlg-note"),
+					"3 of 37 chosen",
+				);
+				await page.selectOption("#bt-chap select", "inline");
+				const some = await download(page, () =>
+					page.click("#bt-chap [data-go]"),
+				);
+				assert.equal(await page.isVisible("#bt-chap"), false);
+				const someZip = await JSZip.loadAsync(some.bytes);
+				const nav =
+					(await someZip.file("OEBPS/nav.xhtml")?.async("text")) ?? "";
+				assert.equal((nav.match(/<li>/g) ?? []).length, 3);
+				assert.match(nav, /CHAPITRE II Ce que devint Candide/);
+				assert.equal((await describeEpub(some.bytes)).layout, "inline");
+
+				// a book without translations: just "EPUB"
+				const solo = await open(plain);
+				assert.deepEqual(
+					await solo.$$eval("#bt-dl-menu button", (buttons) =>
+						buttons.map((b) => b.textContent),
+					),
+					["EPUB", "PDF (print)", "Only some chapters…"],
+				);
+				await solo.click("#bt-dl-toggle");
+				const plainFile = await download(solo, () =>
+					solo.click('#bt-dl-menu [data-format="plain"]'),
+				);
+				assert.match(plainFile.name, /^Madame-Bovary\.epub$/);
+				assert.ok((await units(plainFile.bytes)).length > 1000);
+			});
+		},
+	);
+
+	test(
+		`${name}: highlights, notes and looked-up words are kept, listed and exported`,
+		{ skip, timeout: 300_000 },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(bovary);
+				// select the start of a paragraph: the popup offers Highlight and Note…
+				await page.evaluate(() => {
+					const src = document.querySelectorAll(".pair .src")[30] as Element;
+					src.scrollIntoView({ block: "center" });
+					const text = src.firstChild as Text;
+					const range = document.createRange();
+					range.setStart(text, 0);
+					range.setEnd(text, 12);
+					const selection = getSelection() as Selection;
+					selection.removeAllRanges();
+					selection.addRange(range);
+				});
+				await page.waitForSelector(".hlrow");
+				await page.click('.hlrow [data-a="note"]');
+				await page.fill(".hlrow textarea", "A note on this.");
+				await page.click('.hlrow [data-a="save"]');
+				assert.equal(await page.locator("mark.hl.has-note").count(), 1);
+				const marked = (await page.textContent("mark.hl")) ?? "";
+				assert.equal(marked.length, 12);
+				// a word looked up, as the lookups tell the reader
+				await page.evaluate(() => {
+					const src = document.querySelectorAll(".pair .src")[40] as Element;
+					(
+						window as unknown as {
+							bitextualReader: { saveWord(entry: unknown): void };
+						}
+					).bitextualReader.saveWord({
+						word: "bonheur",
+						lang: "fr",
+						def: "noun: happiness",
+						sentence: "Le bonheur est ici.",
+						box: src,
+					});
+				});
+				// still there after reopening
+				await page.reload();
+				await page.waitForSelector("mark.hl");
+				assert.equal(await page.textContent("mark.hl"), marked);
+				await page.keyboard.press("h");
+				await page.waitForSelector("#bt-notes:not([hidden])");
+				assert.match(
+					(await page.textContent("#bt-notes .dlg-list")) ?? "",
+					/A note on this\./,
+				);
+				const md = await download(page, () =>
+					page.click('#bt-notes [data-x="md"]'),
+				);
+				const markdown = new TextDecoder().decode(md.bytes);
+				assert.match(markdown, /^# Madame Bovary/);
+				assert.ok(markdown.includes(`> ${marked.trim()}`));
+				assert.match(markdown, /A note on this\./);
+				await page.click('#bt-notes [data-tab="words"]');
+				assert.match(
+					(await page.textContent("#bt-notes .dlg-list")) ?? "",
+					/bonheur.*noun: happiness/,
+				);
+				const words = await download(page, () =>
+					page.click('#bt-notes [data-x="csv"]'),
+				);
+				const csv = new TextDecoder().decode(words.bytes);
+				assert.match(csv, /^\ufeff?word,language,definition,translation/);
+				assert.match(
+					csv,
+					/bonheur,fr,noun: happiness,,,Le bonheur est ici\.,Translation \d+\.,Madame Bovary/,
+				);
+				// a word deleted; jumping to a highlight closes the list
+				await page.click("#bt-notes li[data-id] button");
+				assert.equal(await page.locator("#bt-notes li[data-id]").count(), 0);
+				await page.click('#bt-notes [data-tab="hl"]');
+				await page.click("#bt-notes li[data-id] .it");
+				assert.equal(await page.isVisible("#bt-notes"), false);
+				// the highlight's note, changed and deleted from the text
+				await page.click("mark.hl");
+				await page.waitForSelector("#hlpop:not([hidden])");
+				await page.click('#hlpop [data-a="del"]');
+				assert.equal(await page.locator("mark.hl").count(), 0);
+				await page.reload();
+				await page.waitForSelector("#bt-dl-toggle");
+				assert.equal(await page.locator("mark.hl").count(), 0);
+			});
+		},
+	);
+
+	test(
+		`${name}: the toolbar hides while reading; reveal remembers; ? lists the keys`,
+		{ skip, timeout: 300_000 },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(bovary);
+				const off = () =>
+					page.evaluate(() => document.body.classList.contains("bar-off"));
+				assert.equal(await off(), false);
+				await page.mouse.move(550, 400);
+				await page.mouse.wheel(0, 2500);
+				await page.waitForFunction(() =>
+					document.body.classList.contains("bar-off"),
+				);
+				// the progress line stays
+				await page.waitForFunction(
+					() =>
+						(document.querySelector("#progress div") as HTMLElement)
+							.offsetWidth > 0,
+				);
+				assert.ok(await page.isVisible("#progress"));
+				await page.mouse.wheel(0, -400);
+				await page.waitForFunction(
+					() => !document.body.classList.contains("bar-off"),
+				);
+				// a tap in the middle hides it, and brings it back
+				await page.mouse.wheel(0, 1500);
+				await page.waitForFunction(() =>
+					document.body.classList.contains("bar-off"),
+				);
+				await page.mouse.click(550, 450);
+				assert.equal(await off(), false);
+				// the pointer at the top brings it back too
+				await page.mouse.click(550, 450);
+				assert.equal(await off(), true);
+				await page.mouse.move(550, 2);
+				assert.equal(await off(), false);
+				// full screen where the browser allows it
+				const canFullScreen = await page.evaluate(
+					() => document.fullscreenEnabled,
+				);
+				assert.equal(
+					await page.locator("#bt-fs").count(),
+					canFullScreen ? 1 : 0,
+				);
+
+				// tap to reveal: the whole chapter, remembered
+				await page.click('.seg button[data-layout="reveal"]');
+				await page.click("#text-settings");
+				await page.click('#textset button[data-rv="1"]');
+				const shown = await page.locator(".pair.shown").count();
+				assert.ok(shown > 0);
+				await page.reload();
+				await page.waitForSelector("#bt-dl-toggle");
+				assert.equal(await page.locator(".pair.shown").count(), shown);
+				await page.click("#text-settings");
+				await page.click('#textset button[data-rv="0"]');
+				assert.equal(await page.locator(".pair.shown").count(), 0);
+				await page.keyboard.press("Escape");
+
+				// the keys
+				await page.keyboard.press("?");
+				await page.waitForSelector("#bt-keys:not([hidden])");
+				assert.match(
+					(await page.textContent("#bt-keys")) ?? "",
+					/Highlights and notes/,
+				);
+				await page.keyboard.press("Escape");
+				assert.equal(await page.isVisible("#bt-keys"), false);
+			});
+		},
+	);
+}

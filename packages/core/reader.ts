@@ -1108,6 +1108,10 @@ async function createReaderHtml(
 		fixed: fixedBook,
 		pagesRtl,
 		...(options.banner ? { banner: options.banner } : {}),
+		targetTitle: Array.from(opf.getElementsByTagName("meta"))
+			.find((m) => m.getAttribute("name") === "bitextual:translation-title")
+			?.getAttribute("content")
+			?.trim(),
 	});
 }
 
@@ -1974,6 +1978,7 @@ function renderHtml(book: {
 	banner?: { text: string; href: string };
 	fixed?: boolean;
 	pagesRtl?: boolean;
+	targetTitle?: string | undefined;
 }): string {
 	const htmlOf = (block: Block) =>
 		block.kind === "pair"
@@ -2164,10 +2169,10 @@ function renderHtml(book: {
 		.map(languageName)
 		.join(" → ");
 	return `<!DOCTYPE html>
-<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}" data-target-code="${escapeAttr(book.targetLang)}"${book.plain ? " data-plain" : ""}${rtl ? ' dir="rtl"' : ""}${book.fixed ? ` data-fxl${book.pagesRtl ? " data-fxl-rtl" : ""}` : ""} data-ps>
+<html lang="${escapeAttr(book.sourceLang || "en")}" data-theme="auto" data-source-code="${escapeAttr(book.sourceLang)}" data-source-language="${escapeAttr(languageName(book.sourceLang))}" data-target-language="${escapeAttr(languageName(book.targetLang))}" data-target-code="${escapeAttr(book.targetLang)}"${book.targetTitle ? ` data-target-title="${escapeAttr(book.targetTitle)}"` : ""}${book.plain ? " data-plain" : ""}${rtl ? ' dir="rtl"' : ""}${book.fixed ? ` data-fxl${book.pagesRtl ? " data-fxl-rtl" : ""}` : ""} data-ps>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="generator" content="bitextual-epub">
 <title>${escapeHtml(book.title)}</title>
