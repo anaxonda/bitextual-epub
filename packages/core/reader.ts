@@ -1636,7 +1636,8 @@ function inlineNodesHtml(
 		// a button that leads nowhere here, hidden in the book
 		if (
 			/\bghost\b/.test(cls) &&
-			element.getAttribute("aria-hidden") === "true"
+			(/\bnav-btn\b/.test(cls) ||
+				element.getAttribute("aria-hidden") === "true")
 		) {
 			continue;
 		}

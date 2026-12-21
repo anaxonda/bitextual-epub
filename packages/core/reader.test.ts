@@ -130,7 +130,7 @@ test("links inside the book point at the reader's own anchors", async () => {
 	zip.file(
 		"OEBPS/text/a.xhtml",
 		page(
-			`<p><a href="b.xhtml#two">Chapitre deux</a></p><p><a href="b.xhtml">Début de b</a></p><p><a href="https://example.org/">Site</a> <a href="javascript:alert(1)">Piège</a> <a href="missing.xhtml#x">Perdu</a></p><p>Auteur<span class="nav-bar"><span class="nav-btn ghost" aria-hidden="true">↑</span><a href="b.xhtml#two" title="Next">→</a></span></p>`,
+			`<p><a href="b.xhtml#two">Chapitre deux</a></p><p><a href="b.xhtml">Début de b</a></p><p><a href="https://example.org/">Site</a> <a href="javascript:alert(1)">Piège</a> <a href="missing.xhtml#x">Perdu</a></p><p>Auteur<span class="nav-bar"><span class="nav-btn ghost" aria-hidden="true">↑</span><span class="nav-btn ghost">⏮</span><a href="b.xhtml#two" title="Next">→</a></span></p>`,
 		),
 	);
 	zip.file(

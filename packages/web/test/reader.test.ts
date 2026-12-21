@@ -376,6 +376,28 @@ for (const [name, type, path] of [
 					canFullScreen ? 1 : 0,
 				);
 
+				// in pages, Menu brings it back whatever a tap on the text does
+				await page.keyboard.press("g");
+				await page.keyboard.press("d");
+				await page.waitForFunction(() =>
+					document.body.classList.contains("bar-off"),
+				);
+				assert.match(
+					(await page.locator("#pgstat").textContent()) ?? "",
+					/^Menu‹.*page \d+.*›$/,
+				);
+				await page.click("#pgstat [data-menu]");
+				assert.equal(await off(), false);
+				await page.click("#pgstat [data-menu]");
+				assert.equal(await off(), true);
+				await page.keyboard.press("d");
+				await page.keyboard.press("g");
+				await page.mouse.move(550, 400);
+				await page.mouse.move(550, 2);
+				await page.waitForFunction(
+					() => !document.body.classList.contains("bar-off"),
+				);
+
 				// tap to reveal: the whole chapter, remembered
 				await page.click('.seg button[data-layout="reveal"]');
 				await page.click("#text-settings");
