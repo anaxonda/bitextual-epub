@@ -21,7 +21,7 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 .bar button{background:transparent;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
 .bar button:hover{background:var(--hover)}
 #bt-download{position:relative;flex:none}#bt-dl-toggle{white-space:nowrap}#bt-dl-toggle .dl-icon{display:none}
-#bt-dl-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:46;display:flex;flex-direction:column;min-width:15em;padding:6px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+#bt-dl-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:46;display:flex;flex-direction:column;min-width:15em;padding:6px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
 #bt-dl-menu[hidden]{display:none}#bt-dl-menu button{border:0;border-radius:6px;padding:7px 10px;text-align:left;white-space:nowrap}
 @media (max-width:760px){#bt-dl-toggle .dl-label{display:none}#bt-dl-toggle .dl-icon{display:inline}}
 @media print{#bt-download{display:none}}

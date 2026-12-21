@@ -116,7 +116,7 @@ function dlSetup(){var formats,chap=false;
   var had=dlWrap?[].map.call(dlWrap.querySelectorAll("[data-format]"),function(x){return x.getAttribute("data-format")}):[];
   formats=EPUB_FORMATS.concat(had.indexOf("reader-html")>=0?["reader-html"]:[],["pdf"]);chap=chapters.length>1;
   if(had.indexOf("reader-html")>=0)pristine=PRISTINE;
-  if(!dlWrap&&hdr){dlWrap=d.createElement("div");dlWrap.id="bt-download";var back=d.getElementById("bt-back");if(back)back.after(dlWrap);else hdr.insertBefore(dlWrap,hdr.firstChild)}
+  if(!dlWrap&&hdr){dlWrap=d.createElement("div");dlWrap.id="bt-download";hdr.appendChild(dlWrap)}
   dlWrap.innerHTML='<button id="bt-dl-toggle" title="Download" aria-label="Download" aria-haspopup="menu" aria-expanded="false"><span class="dl-icon" aria-hidden="true">⤓</span><span class="dl-label">Download</span> ▾</button><div id="bt-dl-menu" role="menu" hidden>'+formats.map(function(f){return '<button role="menuitem" data-format="'+f+'">'+esc(dlLabel(f))+'</button>'}).join("")+'</div>'}
  var dlBtn=d.getElementById("bt-dl-toggle");dlMenuEl=d.getElementById("bt-dl-menu");if(!dlBtn||!dlMenuEl)return;
  if(chap&&!dlMenuEl.querySelector("[data-chapters]")){var cb=d.createElement("button");cb.setAttribute("role","menuitem");cb.setAttribute("data-chapters","");cb.textContent="Only some chapters…";dlMenuEl.appendChild(cb)}

@@ -282,7 +282,7 @@ async function routine(lib: typeof Bitextual) {
 				plainHasBack: reader.includes('id="bt-back"'),
 				download: (
 					readerWithBack.match(
-						/<button id="bt-back"[^>]*>←<\/button>\s*<div id="bt-download"[^>]*>/,
+						/<div id="bt-download"[^>]*>[\s\S]*?<\/div><\/div>\s*<\/header>/,
 					) ?? []
 				).length,
 				formats: formatsOf(readerWithBack),

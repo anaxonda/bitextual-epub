@@ -92,15 +92,11 @@ function withReaderOptions(html: string, options: ReaderOptionsMarkup): string {
 		if (items) {
 			const flags = `${menu.chapters ? " data-chapters" : ""}${menu.anki ? " data-anki" : ""}`;
 			const control = `<div id="bt-download"${flags}><button id="bt-dl-toggle" title="Download" aria-label="Download" aria-haspopup="menu" aria-expanded="false"><span class="dl-icon" aria-hidden="true">⤓</span><span class="dl-label">Download</span> ▾</button><div id="bt-dl-menu" role="menu" hidden>${items}</div></div>`;
-			out = out.includes('<button id="bt-back"')
-				? out.replace(
-						/<button id="bt-back"[^>]*>←<\/button>/u,
-						(found) => `${found}\n${control}`,
-					)
-				: out.replace(
-						/<header class="bar"[^>]*>/u,
-						(found) => `${found}\n${control}`,
-					);
+			// At the right-hand end of the bar: the top-left corner is Contents.
+			out = out.replace(
+				/(<header class="bar"[^>]*>[\s\S]*?)<\/header>/u,
+				(_, bar) => `${bar}${control}\n</header>`,
+			);
 		}
 	}
 	return out;
