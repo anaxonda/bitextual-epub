@@ -132,6 +132,7 @@ footer{text-align:center;font:12px system-ui,sans-serif;color:var(--muted);margi
 footer a{color:var(--muted)}
 .src a,.solo a,.tgt a{color:var(--accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb,var(--accent) 40%,transparent)}
 .src a:hover,.solo a:hover{border-bottom-color:var(--accent)}
+.sym{display:inline-block;width:2.2em;text-align:center;font-variant-emoji:text}:not(.sym)+.sym{margin-left:.3em}.src a.sym,.solo a.sym,.tgt a.sym{border:0;border-radius:6px;padding:.1em 0}.src a.sym:hover,.solo a.sym:hover,.tgt a.sym:hover{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 :target,.flash{animation:flash 1.6s ease-out}@keyframes flash{from{background:var(--mark)}to{background:transparent}}
 @media (max-width:1100px){.bar-title{visibility:hidden}}
 #define svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:currentColor}#define.on{color:var(--accent);border-color:var(--accent)}

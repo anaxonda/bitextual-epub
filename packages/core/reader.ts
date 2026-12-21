@@ -1633,6 +1633,13 @@ function inlineNodesHtml(
 			continue;
 		}
 		const inner = inlineHtml(element, skip, ctx);
+		// a button that leads nowhere here, hidden in the book
+		if (
+			/\bghost\b/.test(cls) &&
+			element.getAttribute("aria-hidden") === "true"
+		) {
+			continue;
+		}
 		if (tag === "a") {
 			out += linkHtml(element, inner, ctx);
 			continue;
@@ -1676,6 +1683,9 @@ function inlineNodesHtml(
 		.replace(/\s*<br>\s*/g, "<br>")
 		.trim();
 }
+
+/** A link that is only an arrow or another symbol, such as a comment's ↑ → ⏮ ⏭. */
+const SYMBOL_LINK = /^[^\p{L}\p{N}\p{P}\s]{1,3}$/u;
 
 /** A paragraph break within one passage's translation. */
 const PARAGRAPH_BREAK = '<span class="pb"> <span>/</span> </span>';
@@ -2076,7 +2086,7 @@ function renderHtml(book: {
 			return footnoteIds.has(id) &&
 				/^[[(]?[\p{L}\p{N}*†‡]{1,4}[\])]?\.?$/u.test(plain(inner).trim())
 				? refLink(id, inner)
-				: `<a class="inlink" href="#${id}">${inner}</a>`;
+				: `<a class="inlink${SYMBOL_LINK.test(plain(inner).trim()) ? " sym" : ""}" href="#${id}">${inner}</a>`;
 		});
 	// Bodies first, so every reference is known before its note is written.
 	const bodies = new Map<Block, string>();
