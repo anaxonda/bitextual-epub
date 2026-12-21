@@ -48,7 +48,7 @@ html[data-plain] .pair{display:block;max-width:var(--measure);margin-left:auto;m
 html[data-plain] .pair:hover{background:transparent}
 html[data-plain] .tgt.none{display:none}
 html[data-plain] body.layout-side .src{font-size:inherit;line-height:inherit}
-html[data-plain] .bar .seg[aria-label=Layout],html[data-plain] #breaks{display:none}
+html[data-plain] .row-layout,html[data-plain] .row-breaks,html[data-plain] .reveal-row{display:none}
 `;
 
 const LOOKUP_SCRIPT = String.raw`(function(){

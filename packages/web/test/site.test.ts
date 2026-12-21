@@ -584,7 +584,9 @@ test(
 		assert.equal(`${await status.textContent()} ${await shown()}`, here);
 
 		// facing pages: originals on the left, their translations on the right
+		await frame.locator("#view-btn").click();
 		await frame.locator('.seg button[data-layout="facing"]').click();
+		await page.keyboard.press("Escape");
 		const spread = await frame.locator(".pg.pair").evaluateAll((pairs) =>
 			pairs.map((pair) => {
 				const [src, tgt] = [...pair.children].map((x) =>
@@ -697,10 +699,13 @@ test(
 		assert.ok((await frame.locator(".pair").count()) > 1000);
 		assert.equal(await frame.locator(".tgt:not(.none)").count(), 0);
 		assert.equal(await frame.locator("html").getAttribute("data-plain"), "");
+		await frame.locator("#view-btn").click();
+		assert.ok(await frame.locator("#viewset").isVisible());
 		assert.equal(
-			await frame.locator('.bar .seg[aria-label="Layout"]').isVisible(),
+			await frame.locator('.seg[aria-label="Layout"]').isVisible(),
 			false,
 		);
+		await frame.locator("#view-btn").click();
 
 		// a selection, with no translation in the book and no model: Google's,
 		// once asked for

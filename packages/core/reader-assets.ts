@@ -28,10 +28,9 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 .bar-title{flex:1;min-width:0;font:600 14px system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}
 #search{width:180px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 #search-count{font:12px system-ui,sans-serif;color:var(--muted);min-width:3em}
-.seg{display:flex}
+.seg{display:flex}#view-btn svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:none;stroke:currentColor;stroke-width:2}.bar button{white-space:nowrap}
 .breaks-lines .pb{display:block;height:.55em}
 .breaks-none .pb span,.breaks-lines .pb span{display:none}
-#breaks.lines,#breaks.slash{color:var(--accent)}
 .seg button{border-radius:0;margin-left:-1px}
 .seg button:first-child{border-radius:8px 0 0 8px}
 .seg button:last-child{border-radius:0 8px 8px 0}
@@ -114,7 +113,7 @@ html[data-ps] .ps-ml1{padding-inline-start:1.5em}html[data-ps] .ps-ml2{padding-i
 html[data-ps] .solo.ps-bq,html[data-ps] .ps-bq>.src,html[data-ps] .ps-bq>.tgt{padding-inline-start:1.5em}
 html[data-ps] .ps-dc>.src::first-letter,html[data-ps] .solo.ps-dc::first-letter{float:left;font-size:3.1em;line-height:.85;margin:.06em .08em 0 0}
 html[data-ps] span.ps-dcs{float:left;font-size:3.1em;line-height:.85;margin:.06em .08em 0 0}
-html[data-fxl] .seg,html[data-fxl] #breaks,html[data-fxl] #define,html[data-fxl] #lookup-settings{display:none}
+html[data-fxl] .row-layout,html[data-fxl] .row-breaks,html[data-fxl] #define,html[data-fxl] #lookup-settings{display:none}
 html[data-fxl] .img.fxp{margin:0 auto 1em}html[data-fxl] .img.fxp img{max-height:calc(100vh - 80px);border-radius:0}
 html[data-fxl] .blk{display:flex;justify-content:center;align-items:flex-start;flex-wrap:wrap}
 html[data-fxl] .fxp{flex:0 1 auto;min-width:0}html[data-fxl-rtl] .chapter{direction:rtl}
@@ -136,12 +135,12 @@ footer a{color:var(--muted)}
 :target,.flash{animation:flash 1.6s ease-out}@keyframes flash{from{background:var(--mark)}to{background:transparent}}
 @media (max-width:1100px){.bar-title{visibility:hidden}}
 #define svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:currentColor}#define.on{color:var(--accent);border-color:var(--accent)}
-#text-settings{font-family:Georgia,serif;font-size:15px}#text-settings[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
-#textset{position:fixed;top:58px;right:12px;z-index:45;width:min(19em,calc(100vw - 24px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:12px 14px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-#textset[hidden]{display:none}#textset .row{margin:6px 0 10px}#textset .row>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
-#textset .opts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}#textset .opts button{background:transparent;border:1px solid var(--line);margin-left:-1px;padding:6px 4px;cursor:pointer;border-radius:0}#textset .opts button:first-child{border-radius:8px 0 0 8px;margin-left:0}#textset .opts button:last-child{border-radius:0 8px 8px 0}
-#textset .opts button.on{background:var(--bg);color:var(--accent)}#textset .size{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
-@media print{#textset{display:none}}
+#text-settings{font-family:Georgia,serif;font-size:15px}.bar button[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
+.bt-pop{box-sizing:border-box;max-height:calc(100vh - 80px);overflow:auto;position:fixed;top:58px;right:12px;z-index:45;width:min(19em,calc(100vw - 24px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:12px 14px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+.bt-pop[hidden]{display:none}.bt-pop .row{margin:6px 0 10px}.bt-pop .row>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+.bt-pop .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .seg button{background:transparent;border:1px solid var(--line);padding:6px 4px;cursor:pointer}.bt-pop .opts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .opts button{background:transparent;border:1px solid var(--line);margin-left:-1px;padding:6px 4px;cursor:pointer;border-radius:0}.bt-pop .opts button:first-child{border-radius:8px 0 0 8px;margin-left:0}.bt-pop .opts button:last-child{border-radius:0 8px 8px 0}
+.bt-pop .opts button.on,.bt-pop .seg button.on{background:var(--bg);color:var(--accent)}.bt-pop .size{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
+@media print{.bt-pop{display:none}}
 @media (max-width:760px){
  .pair{grid-template-columns:1fr;gap:0}
  body.layout-side .pair{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:6px 4px;margin:0 -4px}
@@ -153,18 +152,12 @@ footer a{color:var(--muted)}
 @media (max-width:600px){
  .bar{flex-wrap:nowrap;gap:2px;padding:6px 4px;justify-content:space-between}.bar button{padding:5px 4px;flex:none;min-width:30px}
  #bt-dl-toggle{padding:5px 3px;min-width:34px}
- .seg button{font-size:13px}
+ #view-btn .lbl{display:none}
  #search{flex:none;width:30px;min-width:0;padding:0 0 0 28px;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 6px 50%/17px;cursor:pointer}
  #search::placeholder{color:transparent}
  #search:focus{position:absolute;left:8px;right:8px;top:6px;bottom:6px;width:auto;z-index:3;background-color:var(--bg);cursor:text}
  #search:focus::placeholder{color:var(--muted)}
  #search-count:empty{display:none}
- .seg{position:relative;flex:none}
- .seg:not(.open) button:not(.on){display:none!important}
- .seg:not(.open) button.on{border-radius:8px!important;margin-left:0}
- .seg:not(.open) button.on::after{content:" \\25BE";font-size:.8em}
- .seg.open{position:absolute;top:44px;left:auto;flex-direction:column;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
- .seg.open button{border:0!important;border-radius:6px!important;margin:0;text-align:left}
 }
 /* Pages: one page of the book at a time (body.paged), laid out by the script */
 .seg button[data-layout=facing]{display:none}body.paged .seg button[data-layout=facing]{display:block}body:not(.paged) .seg button[data-layout=reveal]{border-radius:0 8px 8px 0}
@@ -233,7 +226,6 @@ var seg=d.querySelector(".seg");if(seg&&!seg.querySelector("[data-layout=facing]
 function effLayout(n){if(["side","alt","reveal","facing"].indexOf(n)<0)n="side";return n==="facing"&&(!pgOn||innerWidth<760)?(innerWidth<760?"alt":"side"):n}
 function applyLayout(eff){b.classList.remove("layout-side","layout-alt","layout-reveal","layout-facing");b.classList.add("layout-"+eff);
  d.querySelectorAll(".seg button").forEach(function(x){x.classList.toggle("on",x.dataset.layout===eff)})}
-if(seg){seg.addEventListener("click",function(e){var t=e.target.closest("button");if(!t||!matchMedia("(max-width:600px)").matches)return;if(!seg.classList.contains("open")&&t.classList.contains("on")){e.stopImmediatePropagation();e.preventDefault();seg.classList.add("open");return}seg.classList.remove("open")},true);d.addEventListener("click",function(e){if(!e.target.closest(".seg"))seg.classList.remove("open")})}
 function setLayout(name){layoutPref=name;store.set("layout",name);var eff=effLayout(name);if(pgOn){applyLayout(eff);pgRelayout();return}
  var a=topPair(),r,ratio=0;if(a){r=a.getBoundingClientRect();ratio=r.height>0?Math.min(1,Math.max(0,(90-r.top)/r.height)):0}
  applyLayout(eff);hold(a,function(r2){return 90-ratio*r2.height})}
@@ -251,30 +243,42 @@ function applyText(){ts.fs=Math.max(14,Math.min(30,ts.fs));if(!TEXT.font[ts.font
  for(var k in ts)store.set(k,String(ts[k]));
  if(panel){panel.querySelector(".size").textContent=ts.fs+" px";panel.querySelectorAll(".opts button[data-k]").forEach(function(x){x.classList.toggle("on",String(ts[x.dataset.k])===x.dataset.v)})}}
 function setFs(v){keepPlace(function(){ts.fs=v;applyText()})}
+// Small panels that open from a toolbar button, one at a time
+var pops=[];
+function popPanel(btn,id,label,html){var p=d.createElement("div");p.id=id;p.className="bt-pop";p.hidden=true;p.setAttribute("role","dialog");p.setAttribute("aria-label",label);p.innerHTML=html;b.appendChild(p);btn.setAttribute("aria-haspopup","dialog");btn.setAttribute("aria-expanded","false");
+ p.show=function(on){if(on){pops.forEach(function(o){if(o!==p)o.show(false)});var bar=d.querySelector(".bar");p.style.top=Math.round((bar?bar.getBoundingClientRect().bottom:50)+6)+"px"}p.hidden=!on;btn.setAttribute("aria-expanded",on?"true":"false")};
+ btn.onclick=function(e){e.stopPropagation();p.show(p.hidden)};
+ d.addEventListener("click",function(e){if(!p.hidden&&!p.contains(e.target)&&!btn.contains(e.target))p.show(false)});
+ d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!p.hidden){p.show(false);btn.focus({preventScroll:true})}});pops.push(p);return p}
 var tbtn=d.getElementById("text-settings"),panel=null;
 ["font-down","font-up","theme"].forEach(function(id){var x=d.getElementById(id);if(x){if(!tbtn){tbtn=d.createElement("button");tbtn.id="text-settings";x.parentNode.insertBefore(tbtn,x)}x.remove()}});
-if(tbtn){tbtn.textContent="Aa";tbtn.title="Text: size, font, spacing, theme";tbtn.setAttribute("aria-label","Text settings");tbtn.setAttribute("aria-expanded","false");
- panel=d.createElement("div");panel.id="textset";panel.hidden=true;panel.setAttribute("role","dialog");panel.setAttribute("aria-label","Text settings");
+if(tbtn){tbtn.textContent="Aa";tbtn.title="Text: size, font, spacing, theme";tbtn.setAttribute("aria-label","Text settings");
  function row(label,k,vals){return '<div class="row"><span>'+label+'</span><div class="opts">'+vals.map(function(v){return '<button data-k="'+k+'" data-v="'+v+'">'+NAMES[v]+'</button>'}).join("")+'</div></div>'}
- panel.innerHTML='<div class="row"><span>Size</span><div class="opts"><button data-fs="-1" aria-label="Smaller text">A−</button><button class="size" disabled></button><button data-fs="1" aria-label="Larger text">A+</button></div></div>'+
-  '<div class="row"><span>Reading</span><div class="opts"><button data-pg="0" title="Scroll through the book (G)">Scroll</button><button data-pg="1" title="A page at a time: tap or click the sides, arrow keys, swipe (G)">Pages</button></div></div>'+
+ panel=popPanel(tbtn,"textset","Text settings",'<div class="row"><span>Size</span><div class="opts"><button data-fs="-1" aria-label="Smaller text">A−</button><button class="size" disabled></button><button data-fs="1" aria-label="Larger text">A+</button></div></div>'+
   row("Font","font",["serif","classic","sans"])+row("Spacing","lh",["tight","normal","loose"])+row("Width","width",["narrow","normal","wide"])+row("Theme","theme",TEXT.theme)+
-  (d.querySelector("main [class*=ps-]")?'<div class="row"><span>Publisher styles</span><div class="opts"><button data-psv="1" title="The book’s own formatting: centred lines, small capitals, indents">On</button><button data-psv="0" title="The reader’s formatting only">Off</button></div></div>':"");
- b.appendChild(panel);
+  (d.querySelector("main [class*=ps-]")?'<div class="row"><span>Publisher styles</span><div class="opts"><button data-psv="1" title="The book’s own formatting: centred lines, small capitals, indents">On</button><button data-psv="0" title="The reader’s formatting only">Off</button></div></div>':""));
  panel.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;e.stopPropagation();
-  if(x.dataset.pg){if((x.dataset.pg==="1")!==pgOn)pgToggle()}else if(x.dataset.psv){keepPlace(function(){setPs(x.dataset.psv==="1")})}else if(x.dataset.fs){setFs(ts.fs+Number(x.dataset.fs))}else if(x.dataset.k){var k=x.dataset.k,v=x.dataset.v;keepPlace(function(){ts[k]=v;applyText()})}});
- function showPanel(on){if(on){var bar=d.querySelector(".bar");panel.style.top=Math.round((bar?bar.getBoundingClientRect().bottom:50)+6)+"px"}panel.hidden=!on;tbtn.setAttribute("aria-expanded",on?"true":"false")}
- tbtn.onclick=function(e){e.stopPropagation();showPanel(panel.hidden)};
- d.addEventListener("click",function(e){if(!panel.hidden&&!e.target.closest("#textset,#text-settings"))showPanel(false)});
- d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!panel.hidden){showPanel(false)}})}
+  if(x.dataset.psv){keepPlace(function(){setPs(x.dataset.psv==="1")})}else if(x.dataset.fs){setFs(ts.fs+Number(x.dataset.fs))}else if(x.dataset.k){var k=x.dataset.k,v=x.dataset.v;keepPlace(function(){ts[k]=v;applyText()})}});
+}
 applyText();
 // Publisher styles: the book's own formatting, on or off (html[data-ps])
 function setPs(on){if(on)root.setAttribute("data-ps","");else root.removeAttribute("data-ps");store.set("ps",on?"1":"0");if(panel)panel.querySelectorAll("button[data-psv]").forEach(function(x){x.classList.toggle("on",(x.dataset.psv==="1")===on)})}
 setPs(store.get("ps")!=="0");
 var breakModes=["lines","slash","none"],breakNames={lines:"new lines",slash:"shown as /",none:"hidden"},breaks=store.get("breaks");if(breakModes.indexOf(breaks)<0)breaks="lines";
-function setBreaks(m){breakModes.forEach(function(x){b.classList.toggle("breaks-"+x,x===m)});breaks=m;var e=d.getElementById("breaks");e.className=m;e.textContent=m==="slash"?"¶/":"¶";e.title="Paragraph breaks in translations: "+breakNames[m]+" (P)";store.set("breaks",m)}
+function setBreaks(m){breakModes.forEach(function(x){b.classList.toggle("breaks-"+x,x===m)});breaks=m;if(viewPanel)viewPanel.querySelectorAll("button[data-br]").forEach(function(x){x.classList.toggle("on",x.dataset.br===m)});store.set("breaks",m)}
+// View: the layout, scrolling or pages, paragraph breaks, tap to reveal.
+// The layout buttons move here from the toolbar (older files had ¶ there too).
+var viewPanel=null;(function(){var old=d.getElementById("breaks"),bar=d.querySelector(".bar");if(old)old.remove();if(!bar)return;
+ var vb=d.createElement("button");vb.id="view-btn";vb.title="View: layout, pages, paragraph breaks";vb.setAttribute("aria-label","View");vb.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><span class="lbl"> View</span>';
+ bar.insertBefore(vb,seg&&seg.parentNode===bar?seg:tbtn);
+ viewPanel=popPanel(vb,"viewset","View",'<div class="row row-layout"><span>Layout</span></div>'+
+  '<div class="row"><span>Reading</span><div class="opts"><button data-pg="0" title="Scroll through the book (G)">Scroll</button><button data-pg="1" title="A page at a time: tap or click the sides, arrow keys, swipe (G)">Pages</button></div></div>'+
+  '<div class="row row-breaks"><span>Paragraph breaks in translations (P)</span><div class="opts"><button data-br="lines">New lines</button><button data-br="slash">Slash /</button><button data-br="none">Hidden</button></div></div>'+
+  '<div class="row reveal-row"><span>Tap to reveal</span><div class="opts"><button data-rv="1" title="Show every translation in this chapter">Show chapter</button><button data-rv="0" title="Hide every translation">Hide all</button></div></div>');
+ if(seg)viewPanel.querySelector(".row-layout").appendChild(seg);else viewPanel.querySelector(".row-layout").remove();
+ viewPanel.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;if(x.dataset.pg){if((x.dataset.pg==="1")!==pgOn)pgToggle()}else if(x.dataset.br)keepPlace(function(){setBreaks(x.dataset.br)});else if(x.dataset.rv)revealChapter(x.dataset.rv==="1")})})();
 setBreaks(breaks);
-d.getElementById("breaks").onclick=function(){keepPlace(function(){setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%3])})};
+function cycleBreaks(){keepPlace(function(){setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%3])});toast("Paragraph breaks: "+breakNames[breaks])}
 function toggleToc(force){b.classList.toggle("toc-open",force)}
 d.getElementById("toc-toggle").onclick=function(e){e.stopPropagation();toggleToc()};
 // a back button, where the page showing the reader asked for one (readerHtml's back option)
@@ -326,7 +330,7 @@ d.addEventListener("keydown",function(e){if(e.target===input||e.ctrlKey||e.metaK
  else if(pgOn&&(e.key==="Home"||e.key==="End")){e.preventDefault();pgEdge(e.key==="End")}
  else if(e.key==="ArrowRight"){go(currentChapter()+1)}else if(e.key==="ArrowLeft"){go(currentChapter()-1)}
  else if(e.key==="g"||e.key==="G"){pgToggle()}
- else if(e.key==="t"||e.key==="T"){toggleToc()}else if(e.key==="r"||e.key==="R"){setLayout(b.classList.contains("layout-reveal")?"side":"reveal")}else if(e.key==="p"||e.key==="P"){d.getElementById("breaks").click()}else if(e.key==="+"||e.key==="="){setFs(ts.fs+1)}else if(e.key==="-"){setFs(ts.fs-1)}
+ else if(e.key==="t"||e.key==="T"){toggleToc()}else if(e.key==="r"||e.key==="R"){setLayout(b.classList.contains("layout-reveal")?"side":"reveal")}else if(e.key==="p"||e.key==="P"){cycleBreaks()}else if(e.key==="+"||e.key==="="){setFs(ts.fs+1)}else if(e.key==="-"){setFs(ts.fs-1)}
  else if(e.key==="/"){e.preventDefault();showBar(true);input.focus()}else if(e.key==="Escape"){toggleToc(false)}
  else if(e.key==="f"||e.key==="F"){fsToggle()}else if(e.key==="h"||e.key==="H"){openNotes("hl")}else if(e.key==="w"||e.key==="W"){openNotes("words")}else if(e.key==="?"){openKeys()}});
 // ---- Pages: the book a page at a time. Each section (the title page, then
@@ -442,7 +446,7 @@ function pgFrame(){var m=d.querySelector("main");if(scrollY)scrollTo(0,0);var to
  root.style.setProperty("--mainh",mh+"px");pgH=Math.max(100,mh-(parseFloat(getComputedStyle(m).paddingTop)||0)-8);root.style.setProperty("--pageh",pgH+"px");
  return [b.className.replace(/\b(toc-open|define-on)\b/g,""),ts.fs,ts.font,ts.lh,ts.width,m.clientWidth,pgH,root.hasAttribute("data-ps")].join()}
 function pgRelayout(){if(!pgOn)return;var sig=pgFrame();if(sig!==pgSig){pgSig=sig;pgCache={}}pgGoto(pgAnchor,pgAnchorY)}
-function pgSync(){if(panel)panel.querySelectorAll("button[data-pg]").forEach(function(x){x.classList.toggle("on",(x.dataset.pg==="1")===pgOn)})}
+function pgSync(){if(viewPanel)viewPanel.querySelectorAll("button[data-pg]").forEach(function(x){x.classList.toggle("on",(x.dataset.pg==="1")===pgOn)})}
 function pgEnter(el,y){pgSetup();if(!pgSecs.length)return;if(!pgStat){pgStat=d.createElement("div");pgStat.id="pgstat";pgStat.innerHTML='<button data-menu title="Show or hide the toolbar" aria-label="Show or hide the toolbar">Menu</button><button data-turn="-1" aria-label="Previous page" title="Previous page (←)">‹</button><span aria-live="polite"></span><button data-turn="1" aria-label="Next page" title="Next page (→)">›</button>';b.appendChild(pgStat);
   pgStat.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;if(x.hasAttribute("data-menu")){x.blur();showBar(b.classList.contains("bar-off"))}else pgTurn(Number(x.dataset.turn))})}
  pgOn=true;b.classList.add("paged");store.set("paged","1");pgAnchor=el||null;pgAnchorY=y||0;pgSig="";setLayout(layoutPref);pgSync();setTimeout(function(){if(pgOn)showBar(false)},1500)}
@@ -454,16 +458,16 @@ function pgToggle(){if(pgOn){pgLeave();return}var tp=d.querySelector("main>.titl
 // paragraphs reveal their translation on a tap, only a narrow strip at each edge.
 var pgNoTurn=false;
 function pgZone(e){var w=innerWidth,x=e.clientX,z=b.classList.contains("define-on")||b.classList.contains("layout-reveal")?Math.max(44,w*0.12):w/3;return (x<z?-1:x>w-z?1:0)*rtlTurn}
-d.addEventListener("pointerdown",function(e){pgNoTurn=Boolean(d.getElementById("fnpop")||d.getElementById("lk")||d.getElementById("lkset")||(panel&&!panel.hidden)||b.classList.contains("toc-open")||d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#hlpop:not([hidden])"))},true);
+d.addEventListener("pointerdown",function(e){pgNoTurn=Boolean(d.getElementById("fnpop")||d.getElementById("lk")||d.getElementById("lkset")||pops.some(function(p){return !p.hidden})||b.classList.contains("toc-open")||d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#hlpop:not([hidden])"))},true);
 d.addEventListener("click",function(e){if(!pgOn||pgNoTurn||e.defaultPrevented||e.button)return;var t=e.target;if(!t.closest||!(t===b||t.closest("main"))||t.closest("a,button,input,select,label,video,audio"))return;
  var s=getSelection();if(s&&!s.isCollapsed&&String(s).trim())return;var z=pgZone(e);if(!z)return;e.stopImmediatePropagation();pgTurn(z)});
 var tx=null;
-d.addEventListener("touchstart",function(e){tx=pgOn&&e.touches.length===1&&!(e.target.closest&&e.target.closest(".bar,#toc,#fnpop,#lk,#lkset,#textset,#bt-chap,#bt-notes,#bt-keys,#hlpop"))?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
+d.addEventListener("touchstart",function(e){tx=pgOn&&e.touches.length===1&&!(e.target.closest&&e.target.closest(".bar,#toc,#fnpop,#lk,#lkset,.bt-pop,#bt-chap,#bt-notes,#bt-keys,#hlpop"))?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
 d.addEventListener("touchend",function(e){if(!tx||!pgOn)return;var c=e.changedTouches[0],dx=c.clientX-tx.x,dy=c.clientY-tx.y,dt=Date.now()-tx.t;tx=null;var s=getSelection();if(s&&!s.isCollapsed)return;
  if(Math.abs(dx)>50&&Math.abs(dx)>1.5*Math.abs(dy)&&dt<900){pgTurn((dx<0?1:-1)*rtlTurn);if(e.cancelable)e.preventDefault()}});
 // a wheel or trackpad turns one page a gesture
 var wheelAcc=0,wheelIdle=null,wheelLock=false;
-d.addEventListener("wheel",function(e){if(!pgOn||(e.target.closest&&e.target.closest("#toc,#fnpop,#lk,#lkset,#textset,#bt-chap,#bt-notes,#bt-keys,#hlpop")))return;clearTimeout(wheelIdle);wheelIdle=setTimeout(function(){wheelLock=false;wheelAcc=0},220);if(wheelLock)return;
+d.addEventListener("wheel",function(e){if(!pgOn||(e.target.closest&&e.target.closest("#toc,#fnpop,#lk,#lkset,.bt-pop,#bt-chap,#bt-notes,#bt-keys,#hlpop")))return;clearTimeout(wheelIdle);wheelIdle=setTimeout(function(){wheelLock=false;wheelAcc=0},220);if(wheelLock)return;
  wheelAcc+=Math.abs(e.deltaY)>Math.abs(e.deltaX)?e.deltaY:e.deltaX;if(Math.abs(wheelAcc)>40){pgTurn(wheelAcc>0?1:-1);wheelLock=true;wheelAcc=0}},{passive:true});
 addEventListener("resize",function(){if(!pgOn)return;clearTimeout(pgRz);pgRz=setTimeout(function(){setLayout(layoutPref)},120)});
 // a picture that arrives late changes its chapter's pages

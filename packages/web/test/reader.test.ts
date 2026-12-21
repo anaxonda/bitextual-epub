@@ -399,17 +399,39 @@ for (const [name, type, path] of [
 				);
 
 				// tap to reveal: the whole chapter, remembered
+				await page.click("#view-btn");
 				await page.click('.seg button[data-layout="reveal"]');
-				await page.click("#text-settings");
-				await page.click('#textset button[data-rv="1"]');
+				await page.click('#viewset button[data-rv="1"]');
 				const shown = await page.locator(".pair.shown").count();
 				assert.ok(shown > 0);
 				await page.reload();
 				await page.waitForSelector("#bt-dl-toggle");
 				assert.equal(await page.locator(".pair.shown").count(), shown);
-				await page.click("#text-settings");
-				await page.click('#textset button[data-rv="0"]');
+				await page.click("#view-btn");
+				await page.click('#viewset button[data-rv="0"]');
 				assert.equal(await page.locator(".pair.shown").count(), 0);
+				await page.keyboard.press("Escape");
+
+				// three menus, one open at a time: how text looks, the view, the rest
+				const menu = () =>
+					page
+						.locator(".bt-pop:not([hidden])")
+						.evaluateAll((items) => items.map((item) => item.id).join());
+				await page.click("#text-settings");
+				assert.equal(await menu(), "textset");
+				await page.click("#view-btn");
+				assert.equal(await menu(), "viewset");
+				await page.click('#viewset button[data-br="slash"]');
+				assert.match(
+					(await page.getAttribute("body", "class")) ?? "",
+					/breaks-slash/,
+				);
+				await page.click('#viewset button[data-br="lines"]');
+				await page.click("#more-btn");
+				assert.equal(await menu(), "moreset");
+				await page.click('#moreset [data-open="keys"]');
+				assert.equal(await menu(), "");
+				await page.waitForSelector("#bt-keys:not([hidden])");
 				await page.keyboard.press("Escape");
 
 				// the keys
