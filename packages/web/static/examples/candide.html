@@ -149,6 +149,22 @@ footer a{color:var(--muted)}
  .seg button{padding:6px 7px}.bar button{padding:6px 8px}
  main{padding:16px 16px 80px}
 }
+@media (max-width:600px){
+ .bar{flex-wrap:nowrap;gap:2px;padding:6px 4px;justify-content:space-between}.bar button{padding:5px 4px;flex:none;min-width:30px}
+ #bt-dl-toggle{padding:5px 3px;min-width:34px}
+ .seg button{font-size:13px}
+ #search{flex:none;width:30px;min-width:0;padding:0 0 0 28px;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 6px 50%/17px;cursor:pointer}
+ #search::placeholder{color:transparent}
+ #search:focus{position:absolute;left:8px;right:8px;top:6px;bottom:6px;width:auto;z-index:3;background-color:var(--bg);cursor:text}
+ #search:focus::placeholder{color:var(--muted)}
+ #search-count:empty{display:none}
+ .seg{position:relative;flex:none}
+ .seg:not(.open) button:not(.on){display:none!important}
+ .seg:not(.open) button.on{border-radius:8px!important;margin-left:0}
+ .seg:not(.open) button.on::after{content:" \25BE";font-size:.8em}
+ .seg.open{position:absolute;top:44px;left:auto;flex-direction:column;z-index:30;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+ .seg.open button{border:0!important;border-radius:6px!important;margin:0;text-align:left}
+}
 /* Pages: one page of the book at a time (body.paged), laid out by the script */
 .seg button[data-layout=facing]{display:none}body.paged .seg button[data-layout=facing]{display:block}body:not(.paged) .seg button[data-layout=reveal]{border-radius:0 8px 8px 0}
 #pgstat{display:none}
@@ -787,6 +803,7 @@ var seg=d.querySelector(".seg");if(seg&&!seg.querySelector("[data-layout=facing]
 function effLayout(n){if(["side","alt","reveal","facing"].indexOf(n)<0)n="side";return n==="facing"&&(!pgOn||innerWidth<760)?(innerWidth<760?"alt":"side"):n}
 function applyLayout(eff){b.classList.remove("layout-side","layout-alt","layout-reveal","layout-facing");b.classList.add("layout-"+eff);
  d.querySelectorAll(".seg button").forEach(function(x){x.classList.toggle("on",x.dataset.layout===eff)})}
+if(seg){seg.addEventListener("click",function(e){var t=e.target.closest("button");if(!t||!matchMedia("(max-width:600px)").matches)return;if(!seg.classList.contains("open")&&t.classList.contains("on")){e.stopImmediatePropagation();e.preventDefault();seg.classList.add("open");return}seg.classList.remove("open")},true);d.addEventListener("click",function(e){if(!e.target.closest(".seg"))seg.classList.remove("open")})}
 function setLayout(name){layoutPref=name;store.set("layout",name);var eff=effLayout(name);if(pgOn){applyLayout(eff);pgRelayout();return}
  var a=topPair(),r,ratio=0;if(a){r=a.getBoundingClientRect();ratio=r.height>0?Math.min(1,Math.max(0,(90-r.top)/r.height)):0}
  applyLayout(eff);hold(a,function(r2){return 90-ratio*r2.height})}
