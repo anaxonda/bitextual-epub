@@ -143,3 +143,29 @@ test("only some chapters: their paragraphs, files and notes", async () => {
 	);
 	await assert.rejects(selectChapters(epub, [999]), /None of the chosen/);
 });
+
+test("a saved article's source, author and date stay in the translation alone", async () => {
+	const zip = await JSZip.loadAsync((await made()).book.bytes.slice(0));
+	const name = Object.keys(zip.files).find((n) => /\.x?html?$/u.test(n)) ?? "";
+	const page = (await zip.file(name)?.async("text")) ?? "";
+	zip.file(
+		name,
+		page.replace(
+			/<body[^>]*>/u,
+			(body) =>
+				`${body}<div class="post-meta"><p><strong>Author:</strong> A. Writer</p></div>`,
+		),
+	);
+	const book = await readBookForTranslation(
+		await zip.generateAsync({ type: "uint8array" }),
+	);
+	const epub = await createTranslatedEpub(
+		book.bytes.slice(0),
+		book.spine,
+		book.units,
+		book.units.map((u, i) => (/A\. Writer/.test(u.text) ? "" : `T${i}.`)),
+		"en",
+		"footnotes",
+	);
+	assert.match(await allText(await footnotesToTranslation(epub)), /A\. Writer/);
+});

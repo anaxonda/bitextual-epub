@@ -192,6 +192,10 @@ async function footnotesToTranslation(
 			if (translated.has(element) || insideAny(element, translated)) {
 				continue;
 			}
+			// a saved article's source, author and date are nobody's to translate
+			if (isArticleDetails(element)) {
+				continue;
+			}
 			if (options.keepUntranslated) {
 				if (!element.getAttribute("lang") && sourceLang) {
 					element.setAttribute("lang", sourceLang);
@@ -316,6 +320,23 @@ function mediaOf(element: XmlElement): XmlElement[] {
 function isLargePicture(picture: XmlElement): boolean {
 	const height = Number(picture.getAttribute("height") ?? "");
 	return !(height > 0 && height < 80);
+}
+
+function isArticleDetails(element: XmlElement): boolean {
+	for (
+		let node: XmlNode | null = element;
+		node != null && node.nodeType === 1;
+		node = node.parentNode
+	) {
+		if (
+			/(^|\s)post-meta(\s|$)/.test(
+				(node as XmlElement).getAttribute("class") ?? "",
+			)
+		) {
+			return true;
+		}
+	}
+	return false;
 }
 
 function insideAny(element: XmlElement, set: Set<XmlElement>): boolean {
