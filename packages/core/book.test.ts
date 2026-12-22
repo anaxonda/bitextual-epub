@@ -15,6 +15,7 @@ test("filling passages: prose stretches and their headings, not slips or content
 		footnote: false,
 		contents: false,
 		heading: false,
+		skip: false,
 		...extra,
 	});
 	const prose = (n: number) =>

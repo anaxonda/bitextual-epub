@@ -94,6 +94,7 @@ img.ii.dc{float:left;height:3.2em;margin:.12em .3em 0 0;vertical-align:top}
 .tbl caption{color:var(--muted);font-size:.92em;padding:.3em}
 .tbl .center{text-align:center}.tbl .right{text-align:right}
 .ctgt{font-style:italic;color:var(--muted);margin-top:.15em}
+.pre{display:block;white-space:pre-wrap;overflow-wrap:anywhere;text-align:start;hyphens:none}code.pre{font-size:.82em;line-height:1.5;padding:.7em .9em;background:var(--panel);border-radius:8px}
 .lst{margin:0;padding:0 0 0 1.6em;list-style-position:outside}[dir=rtl] .lst,.lst[dir=rtl]{padding:0 1.6em 0 0}
 ul.lst{list-style-type:disc}.ld2 ul.lst{list-style-type:circle}.ld3 ul.lst,.ld4 ul.lst{list-style-type:square}
 .ld2 .lst{margin-inline-start:1.6em}.ld3 .lst{margin-inline-start:3.2em}.ld4 .lst{margin-inline-start:4.8em}
