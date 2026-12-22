@@ -256,12 +256,13 @@ function addHighlight(range,note){var first=boxOf(range.startContainer);if(!firs
 function setNote(id,note){hls.forEach(function(h){if(h.id===id){h.note=note;unpaintHl(id);paintHl(h)}});saveList("hl",hls);refreshNotes()}
 function removeHighlight(id){hls=hls.filter(function(h){return h.id!==id});saveList("hl",hls);unpaintHl(id);refreshNotes()}
 // what the selection popup offers (the lookups script asks for it)
-function selectionActions(pop,range,onDone){var row=d.createElement("div");row.className="hlrow";row.innerHTML='<button data-a="hl">Highlight</button><button data-a="note">Note…</button>';
+function selectionActions(pop,range,onDone,copy){var row=d.createElement("div");row.className="hlrow";row.innerHTML='<button data-a="hl">Highlight</button><button data-a="note">Note…</button>'+(copy?'<button data-a="copy">Copy</button>'+(copy.both?'<button data-a="both" title="The text you selected and its translation">Copy both</button>':""):"");
  row.addEventListener("mousedown",function(e){e.stopPropagation()});
  row.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;e.stopPropagation();var a=x.getAttribute("data-a");
   if(a==="hl"){if(addHighlight(range)){toast("Highlighted.");if(onDone)onDone()}}
   else if(a==="note"){row.innerHTML='<textarea aria-label="Note" placeholder="Your note"></textarea><button data-a="save">Save note</button><button data-a="cancel">Cancel</button>';var ta=row.querySelector("textarea");ta.focus();ta.addEventListener("keydown",function(k){k.stopPropagation();if(k.key==="Enter"&&(k.ctrlKey||k.metaKey))row.querySelector('[data-a="save"]').click()})}
   else if(a==="save"){var t=row.querySelector("textarea").value.trim();if(addHighlight(range,t)){toast("Note kept.");if(onDone)onDone()}}
+  else if(a==="copy"||a==="both"){copy.copy(a==="both"?copy.both():copy.own());toast(a==="both"?"Copied, with the translation.":"Copied.")}
   else if(a==="cancel"){if(onDone)onDone()}});
  pop.insertBefore(row,pop.firstChild)}
 // a highlight tapped: its note, to change or delete

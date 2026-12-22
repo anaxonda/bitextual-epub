@@ -536,6 +536,144 @@ for (const [name, type, path] of [
 	);
 
 	test(
+		`${name}: what's coloured and copied is one column, wherever the drag begins`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				await page.setViewportSize({ width: 1500, height: 2000 });
+				const id = await page.evaluate(() => {
+					const pairs = [...document.querySelectorAll(".pair")];
+					return pairs.find((pair) =>
+						/Ce que devint Candide/.test(
+							pair.querySelector(".src")?.textContent ?? "",
+						),
+					)?.id;
+				});
+				// what the browser would copy, and which boxes look selected
+				const copied = () =>
+					page.evaluate(() => {
+						let text = "";
+						const take = (e: ClipboardEvent) => {
+							text = e.defaultPrevented
+								? (e.clipboardData?.getData("text/plain") ?? "")
+								: `(the browser's own) ${getSelection()}`;
+						};
+						document.addEventListener("copy", take);
+						document.execCommand("copy");
+						document.removeEventListener("copy", take);
+						return text;
+					});
+				// a box as it looks: it changes when it's coloured as selected
+				const picture = async (side: string) =>
+					(
+						await page.locator(`#${id} .${side}`).screenshot({
+							animations: "disabled",
+						})
+					).toString("base64");
+				for (const layout of ["side", "alt"]) {
+					await page.click("#view-btn");
+					await page.click(`#viewset button[data-layout="${layout}"]`);
+					await page.keyboard.press("Escape");
+					await page.waitForTimeout(600);
+					// from inside the text, and from the margin beside it
+					for (const side of ["src", "tgt"]) {
+						for (const out of [0, 24]) {
+							const where = `${layout}, ${side}, ${out}px outside`;
+							await page.evaluate((id) => {
+								getSelection()?.removeAllRanges();
+								document.getElementById(id ?? "")?.scrollIntoView();
+								scrollBy(0, -200);
+							}, id);
+							await page.mouse.move(5, 5);
+							await page.waitForTimeout(400);
+							const other = side === "src" ? "tgt" : "src";
+							const before = [await picture(side), await picture(other)];
+							const from = await page.locator(`#${id} .${side}`).boundingBox();
+							const next = await page
+								.locator(`#${id} ~ .pair .${side}:not(.none)`)
+								.first()
+								.boundingBox();
+							assert.ok(from && next);
+							const x =
+								side === "src" || layout === "alt"
+									? from.x + 2 - out
+									: from.x + from.width - 2 + out;
+							await page.mouse.move(x, from.y + 8);
+							await page.mouse.down();
+							await page.mouse.move(next.x + 60, next.y + 20, { steps: 6 });
+							await page.mouse.move(next.x + 200, next.y + 50, { steps: 6 });
+							// still dragging: no popup in the picture yet
+							assert.notEqual(await picture(side), before[0], where);
+							assert.equal(await picture(other), before[1], where);
+							await page.mouse.up();
+							const text = await copied();
+							const [own, not] =
+								side === "src"
+									? [/Candide, chassé du paradis/, /terrestrial|BULGARIANS/i]
+									: [/Candide, driven from/, /chassé|Bulgares/];
+							assert.match(text, own, where);
+							assert.doesNotMatch(text, not, where);
+							assert.doesNotMatch(text, /browser's own/, where);
+							if (side === "src") {
+								assert.match(text, /Bulgares\.\s*\n\nCandide, chassé/, where);
+							}
+						}
+					}
+				}
+				// the popup's buttons
+				await page.waitForSelector('#lk [data-a="both"]');
+				const button = async (which: string) => {
+					await page.evaluate(() => {
+						(window as { got?: string }).got = "";
+						document.addEventListener("copy", (e) => {
+							(window as { got?: string }).got =
+								e.clipboardData?.getData("text/plain") ?? "";
+						});
+					});
+					await page.click(`#lk [data-a="${which}"]`);
+					return page.evaluate(() => (window as { got?: string }).got ?? "");
+				};
+				const one = await button("copy");
+				assert.match(one, /driven from/);
+				assert.doesNotMatch(one, /chassé/);
+				const both = await button("both");
+				assert.match(both, /driven from[\s\S]*\n\n[\s\S]*chassé/);
+
+				// Select all still takes both languages, copied as the browser does
+				await page.keyboard.press("Escape");
+				await page.evaluate(() => getSelection()?.removeAllRanges());
+				await page.keyboard.press("Control+a");
+				const all = await copied();
+				assert.match(all, /browser's own/);
+				assert.match(all, /chassé du paradis/);
+				assert.match(all, /driven from terrestrial/);
+			});
+		},
+	);
+	test(
+		`${name}: "Auto" follows the site the reader is shown on`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				const theme = () =>
+					page.evaluate(() =>
+						document.documentElement.getAttribute("data-theme"),
+					);
+				assert.equal(await theme(), "auto");
+				await page.evaluate(() => {
+					document.documentElement.setAttribute("data-site-theme", "light");
+				});
+				await page.click("#text-settings");
+				await page.click('#textset button[data-v="dark"]');
+				assert.equal(await theme(), "dark", "the reader's own choice first");
+				await page.click('#textset button[data-v="auto"]');
+				assert.equal(await theme(), "light");
+			});
+		},
+	);
+	test(
 		`${name}: a selection stays in its column, over several paragraphs`,
 		{ skip },
 		async () => {

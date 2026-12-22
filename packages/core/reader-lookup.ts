@@ -54,6 +54,7 @@ body.define-on .src,body.define-on .tgt,body.define-on .solo{cursor:help}
 @media print{#lk,#lkset{display:none}}
 /* a selection stays on the side it began on (the script sets the class) */
 body.sel-src .tgt,body.sel-tgt .src{-webkit-user-select:none;user-select:none}
+body.sel-src .tgt::selection,body.sel-src .tgt *::selection,body.sel-tgt .src::selection,body.sel-tgt .src *::selection{background:transparent;color:currentColor}
 /* a book without translations: one column, no layout choices */
 html[data-plain] .pair{display:block;max-width:var(--measure);margin-left:auto;margin-right:auto;padding-left:0;padding-right:0}
 html[data-plain] .pair:hover{background:transparent}
@@ -185,7 +186,7 @@ function summary(r,own){var s=r.base&&(r.formFirst||!own.length)?r.baseSenses:ow
  return ((r.base?(r.form||("form of "+r.base))+(s.length?". ":""):"")+s.slice(0,2).map(function(x){return (x.pos?x.pos.toLowerCase()+": ":"")+x.defs.slice(0,2).join("; ")}).join(" · ")).trim()}
 function keepWord(w,fields){var R=window.bitextualReader;if(!R)return;setTimeout(function(){if(!fields.now&&lkFor!==w.key)return;fields.word=w.word;fields.lang=w.lang;fields.sentence=w.sentence;fields.box=w.box;R.saveWord(fields)},fields.now?0:1000)}
 function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
- if(w.range&&window.bitextualReader)window.bitextualReader.selectionActions(pop,w.range,function(){selPinned=false;hide()});
+ if(w.range&&window.bitextualReader)window.bitextualReader.selectionActions(pop,w.range,function(){selPinned=false;hide()},{copy:copyText,own:function(){return w.word}});
  pop.appendChild(el("div","hw",w.word));var body=el("div");body.appendChild(el("div","muted","Looking up…"));pop.appendChild(body);place(w.rect);
  var useModel=cfg.source==="model"&&modelReady();
  {
@@ -251,14 +252,37 @@ function sideOf(box){return box.classList.contains("tgt")?"tgt":"src"}
 // The page holds each paragraph and then its translation, so a selection over
 // several paragraphs would take in both languages: only the side it began on
 // can be selected (or found below).
-var selSide=null;
+var selSide=null,selAll=false;
 function keepSide(side){selSide=side;b.classList.toggle("sel-src",side==="src");b.classList.toggle("sel-tgt",side==="tgt")}
-d.addEventListener("pointerdown",function(e){if(e.button||e.shiftKey||!e.target.closest||e.target.closest("#lk,.bar,#lkset"))return;var box=e.target.closest(".src,.tgt,.solo"),pair=box||e.target.closest(".pair");
- if(!box&&pair&&b.classList.contains("layout-side")){var t=pair.querySelector(".tgt:not(.none)"),x=t&&t.getBoundingClientRect();keepSide(x&&e.clientX>=x.left?"tgt":"src");return}
- keepSide(box?sideOf(box):null)},true);
-d.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="a"||e.key==="A"))keepSide(null)},true);
+// begun in the margin or between the columns: the side of the nearest text
+function nearestSide(x,y){var m=d.querySelector("main"),r=m&&m.getBoundingClientRect(),best=null,min=Infinity;if(!r)return null;
+ [0.02,0.25,0.5,0.75,0.98].forEach(function(f){var px=Math.max(1,Math.min(innerWidth-2,r.left+r.width*f));for(var dy=-160;dy<=160;dy+=16){var n=d.elementFromPoint(px,y+dy),box=n&&n.closest(".src,.tgt,.solo");if(!box||box.classList.contains("none"))continue;
+  var q=box.getBoundingClientRect(),h=Math.max(q.left-x,0,x-q.right),v=Math.max(q.top-y,0,y-q.bottom),far=h*h+v*v;if(far<min){min=far;best=box}}});
+ return best?sideOf(best):null}
+d.addEventListener("pointerdown",function(e){if(e.button||e.shiftKey||!e.target.closest||e.target.closest("#lk,.bar,#lkset,#toc,.bt-pop,[role=dialog]"))return;selAll=false;var box=e.target.closest(".src,.tgt,.solo");
+ keepSide(box&&!box.classList.contains("none")?sideOf(box):nearestSide(e.clientX,e.clientY))},true);
+// only a click: nothing to keep to a side (so the browser's own Select all takes both)
+d.addEventListener("pointerup",function(){setTimeout(function(){var s=getSelection();if(!s||s.isCollapsed)keepSide(null)})},true);
+d.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="a"||e.key==="A")){selAll=true;keepSide(null)}},true);
+function elOf(n){return n&&(n.nodeType===3?n.parentElement:n)}
+// a selection made without the pointer (Shift and the arrow keys): the side it began on
+function settleSide(s){var a=elOf(s.anchorNode),box=a&&a.closest&&a.closest(".src,.tgt,.solo");if(!selSide&&!selAll&&box)keepSide(sideOf(box));return selSide}
+function wholeRange(s){var r=s.getRangeAt(0).cloneRange(),z=s.getRangeAt(s.rangeCount-1);if(s.rangeCount>1)r.setEnd(z.endContainer,z.endOffset);return r}
+// what's copied: the text of one side, its paragraphs apart, without note markers
+var BLOCK=/^(P|DIV|H[1-6]|BLOCKQUOTE|SECTION|ARTICLE|FIGURE|FIGCAPTION|ASIDE|UL|OL|DL|TABLE|PRE|HR|HEADER)$/;
+function plainText(range,side){var c=range.cloneContents(),out="";c.querySelectorAll("a.fnref,.none,a.fnback,button,script,style"+(side?side==="src"?",.tgt":",.src":"")).forEach(function(x){x.remove()});
+ function walk(n,pre){if(n.nodeType===3){out+=pre?n.nodeValue:n.nodeValue.replace(/\s+/g," ");return}
+  if(n.nodeType===1){if(n.tagName==="BR"){out+="\n";return}if(n.classList.contains("pb")){out+=b.classList.contains("breaks-none")?" ":"\n\n";return}}
+  var block=n.nodeType===1&&(BLOCK.test(n.tagName)||n.matches(".src,.tgt,.solo")),line=n.nodeType===1&&/^(LI|TR|DT|DD)$/.test(n.tagName);
+  if(block)out+="\n\n";else if(line)out+="\n";[].forEach.call(n.childNodes,function(k){walk(k,pre||n.tagName==="PRE")});if(block)out+="\n\n";else if(line)out+="\n";else if(n.tagName==="TD"||n.tagName==="TH")out+="\t"}
+ walk(c,false);return out.replace(/[ \t]*\n[ ]*/g,"\n").replace(/\n{3,}/g,"\n\n").replace(/([^\s]) {2,}/g,"$1 ").trim()}
+var copying=null;
+function copyText(text){copying=text;var ok=false;try{ok=d.execCommand("copy")}catch(e){}copying=null;if(!ok&&navigator.clipboard)navigator.clipboard.writeText(text).catch(function(){});}
+d.addEventListener("copy",function(e){if(!e.clipboardData)return;if(copying!==null){e.clipboardData.setData("text/plain",copying);e.preventDefault();return}
+ var s=getSelection(),t=elOf(e.target),a=s&&elOf(s.anchorNode);if(!s||s.isCollapsed||!s.rangeCount||t&&t.closest&&t.closest("input,textarea")||a&&a.closest&&a.closest("#lk,#lkset,[role=dialog],.bar,#toc"))return;
+ var side=settleSide(s);if(!side)return;var text=plainText(wholeRange(s),side);if(text){e.clipboardData.setData("text/plain",text);e.preventDefault()}});
 // the paragraphs a selection covers, on one side, and what of each
-function selectedParts(sel){var r=sel.getRangeAt(0).cloneRange(),last=sel.getRangeAt(sel.rangeCount-1);if(sel.rangeCount>1)r.setEnd(last.endContainer,last.endOffset);
+function selectedParts(sel){var r=wholeRange(sel);
  var side=selSide,out=[];[].forEach.call(d.querySelectorAll(".src,.tgt,.solo"),function(box){if(!r.intersectsNode(box)||box.classList.contains("none")||!box.getClientRects().length)return;
   if(!side&&!box.classList.contains("solo"))side=sideOf(box);if(!box.classList.contains("solo")&&sideOf(box)!==side)return;
   var p=d.createRange();p.selectNodeContents(box);if(r.compareBoundaryPoints(Range.START_TO_START,p)>0)p.setStart(r.startContainer,r.startOffset);if(r.compareBoundaryPoints(Range.END_TO_END,p)<0)p.setEnd(r.endContainer,r.endOffset);
@@ -273,7 +297,8 @@ function showSelection(sel){var parts=selectedParts(sel);if(!parts.length)return
  var text=parts.map(function(x){return x.text}).join(" "),isSrc=!box.classList.contains("tgt"),rect=r.getBoundingClientRect();
  if(!/\s/.test(text)&&cfg.define){var w={word:text,lang:box.getAttribute("lang")||"",rect:rect,box:box,range:r.cloneRange(),key:"sel:"+text,sentence:sentenceOf(box.textContent,box.textContent.indexOf(text))};showWord(w);return}
  var pop=open(rect,"sel:"+text);selPinned=true;
- if(window.bitextualReader)window.bitextualReader.selectionActions(pop,r.cloneRange(),function(){selPinned=false;hide()});
+ if(window.bitextualReader)window.bitextualReader.selectionActions(pop,r.cloneRange(),function(){selPinned=false;hide()},{copy:copyText,own:function(){return plainText(r,sideOf(box))},
+  both:parts.some(function(x){return x.otherText})?function(){return parts.map(function(x){var own=plainText(x.range,sideOf(x.box));if(!x.otherText)return own;var m=approxSpan(x.all,x.at,x.text.length,x.otherText,x.text),o=d.createRange();o.selectNodeContents(x.other);return own+"\n\n"+(m?x.otherText.slice(m.start,m.end).trim():plainText(o,null))}).join("\n\n")}:null});
  var selW={word:text,lang:box.getAttribute("lang")||"",key:"sel:"+text,box:box,sentence:sentenceOf(box.textContent.replace(/\s+/g," "),Math.max(0,box.textContent.replace(/\s+/g," ").indexOf(text)))};
  pop.appendChild(el("div","quote","“"+(text.length>220?text.slice(0,220)+"…":text)+"”"));
  var withOther=parts.filter(function(x){return x.otherText}),otherText=withOther.map(function(x){return x.otherText}).join(" "),pub=null;
@@ -298,7 +323,7 @@ function showSelection(sel){var parts=selectedParts(sel);if(!parts.length)return
  place(rect)}
 function checkSelection(){var s=getSelection();if(!s||s.isCollapsed||!s.rangeCount){if(lk&&lk.contains(d.activeElement))return;if(selPinned){selPinned=false;hide()}return}
  var t=s.toString().trim();if(t.length<2||t.length>5000)return;var n=s.anchorNode&&(s.anchorNode.nodeType===3?s.anchorNode.parentElement:s.anchorNode);
- if(!n||!n.closest||!n.closest("main")||n.closest("#lk"))return;var now=selectedParts(s).map(function(x){return x.text}).join(" ");if(!now||lk&&lkFor==="sel:"+now)return;showSelection(s)}
+ if(!n||!n.closest||!n.closest("main")||n.closest("#lk"))return;settleSide(s);var now=selectedParts(s).map(function(x){return x.text}).join(" ");if(!now||lk&&lkFor==="sel:"+now)return;showSelection(s)}
 d.addEventListener("selectionchange",function(){clearTimeout(selTimer);selTimer=setTimeout(checkSelection,tapPointer?600:250)});
 d.addEventListener("mousedown",function(e){if(lk&&!e.target.closest("#lk")){selPinned=false;hide()}});
 d.addEventListener("keydown",function(e){if(e.key==="Escape"&&(lk||setPanel)){selPinned=false;hide();closeSettings();e.stopPropagation();return}

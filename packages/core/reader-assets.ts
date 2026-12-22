@@ -240,7 +240,7 @@ var NAMES={serif:"Book",classic:"Classic",sans:"Sans",tight:"Tight",normal:"Norm
 var ts={fs:Number(store.get("fs"))||20,font:store.get("font")||"serif",lh:store.get("lh")||"normal",width:store.get("width")||"normal",theme:store.get("theme")||"auto"};
 function keepPlace(fn){if(pgOn){fn();pgRelayout();return}var a=topPair(),top=a?a.getBoundingClientRect().top:0;fn();hold(a,function(){return top})}
 function applyText(){ts.fs=Math.max(14,Math.min(30,ts.fs));if(!TEXT.font[ts.font])ts.font="serif";if(!TEXT.lh[ts.lh])ts.lh="normal";if(!TEXT.width[ts.width])ts.width="normal";if(TEXT.theme.indexOf(ts.theme)<0)ts.theme="auto";
- var s=root.style;s.setProperty("--fs",ts.fs+"px");s.setProperty("--font",TEXT.font[ts.font]);s.setProperty("--lh",TEXT.lh[ts.lh]);s.setProperty("--measure",TEXT.width[ts.width][0]);s.setProperty("--main",TEXT.width[ts.width][1]);root.dataset.theme=ts.theme;
+ var s=root.style;s.setProperty("--fs",ts.fs+"px");s.setProperty("--font",TEXT.font[ts.font]);s.setProperty("--lh",TEXT.lh[ts.lh]);s.setProperty("--measure",TEXT.width[ts.width][0]);s.setProperty("--main",TEXT.width[ts.width][1]);root.dataset.theme=ts.theme==="auto"&&root.dataset.siteTheme||ts.theme;
  for(var k in ts)store.set(k,String(ts[k]));
  if(panel){panel.querySelector(".size").textContent=ts.fs+" px";panel.querySelectorAll(".opts button[data-k]").forEach(function(x){x.classList.toggle("on",String(ts[x.dataset.k])===x.dataset.v)})}}
 function setFs(v){keepPlace(function(){ts.fs=v;applyText()})}
