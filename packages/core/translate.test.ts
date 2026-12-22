@@ -462,3 +462,47 @@ test("Google: a long paragraph goes in pieces; a lasting 429 stops", async () =>
 		/free limit/,
 	);
 });
+
+test("Google: a dropped connection is waited out; a lasting one says so", async () => {
+	const item = {
+		targetLanguage: "en",
+		storySoFar: "",
+		terms: [],
+		previous: [],
+		items: [{ id: "1", text: "a" }],
+	};
+	const failing = (times: number) => {
+		let calls = 0;
+		const fetchImpl = (async () => {
+			if (calls++ < times) {
+				throw new TypeError("Failed to fetch");
+			}
+			return new Response(JSON.stringify([[["ok"]]]), { status: 200 });
+		}) as unknown as typeof fetch;
+		return { fetchImpl, calls: () => calls };
+	};
+	const blip = failing(3);
+	const options = { targetLang: "en", pauseMs: 0, retryDelayMs: 1 };
+	const result = await createGoogleTranslator({
+		...options,
+		fetchImpl: blip.fetchImpl,
+	})(item);
+	assert.equal(result.translations[0]?.text, "ok");
+	const down = failing(99);
+	await assert.rejects(
+		createGoogleTranslator({ ...options, fetchImpl: down.fetchImpl })(item),
+		/too many requests.*Finished paragraphs are kept/,
+	);
+	assert.equal(down.calls(), 5);
+	const stop = new AbortController();
+	stop.abort();
+	const stopped = failing(99);
+	await assert.rejects(
+		createGoogleTranslator({
+			...options,
+			fetchImpl: stopped.fetchImpl,
+			signal: stop.signal,
+		})(item),
+	);
+	assert.equal(stopped.calls(), 1);
+});

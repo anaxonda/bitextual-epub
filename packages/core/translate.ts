@@ -877,24 +877,40 @@ function createGoogleTranslator(config: GoogleConfig): Translator {
 	let lastRequest = 0;
 	const call = async (text: string): Promise<string> => {
 		for (let attempt = 0; ; attempt++) {
-			const wait = lastRequest + (config.pauseMs ?? 300) - Date.now();
+			const wait = lastRequest + (config.pauseMs ?? 1000) - Date.now();
 			if (wait > 0) {
 				await sleep(wait);
 			}
 			lastRequest = Date.now();
-			const response = await fetchImpl(
-				`${GOOGLE_URL}?client=gtx&sl=${source}&tl=${target}&dt=t`,
-				{
-					method: "POST",
-					headers: {
-						"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+			let response: Response;
+			try {
+				response = await fetchImpl(
+					`${GOOGLE_URL}?client=gtx&sl=${source}&tl=${target}&dt=t`,
+					{
+						method: "POST",
+						headers: {
+							"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+						},
+						body: new URLSearchParams({ q: text }).toString(),
+						signal: withTimeout(60_000, config.signal),
 					},
-					body: new URLSearchParams({ q: text }).toString(),
-					signal: withTimeout(60_000, config.signal),
-				},
-			);
+				);
+			} catch (error) {
+				// Google's "too many requests" (429) carries no CORS header, so in a
+				// browser it looks just like a dropped connection: wait for either
+				if (config.signal?.aborted) {
+					throw error;
+				}
+				if (attempt < 4) {
+					await sleep((config.retryDelayMs ?? 5000) * 2 ** attempt);
+					continue;
+				}
+				throw new FatalLlmError(
+					"Google Translate isn't answering. Most often it has had too many requests from your connection for now; otherwise the connection dropped. Finished paragraphs are kept: try again later, or use a language model.",
+				);
+			}
 			if ((response.status === 429 || response.status >= 500) && attempt < 4) {
-				await sleep((config.retryDelayMs ?? 3000) * 2 ** attempt);
+				await sleep((config.retryDelayMs ?? 5000) * 2 ** attempt);
 				continue;
 			}
 			if (response.status === 429) {
