@@ -2,7 +2,11 @@
 // notes attach to), without Project Gutenberg's licence, and its chapters.
 // Shared by the command line and the website.
 
-import { type TranslationUnit, translationUnits } from "./bilingual-epub.ts";
+import {
+	type TranslationUnit,
+	translationUnits,
+	wrapLooseText,
+} from "./bilingual-epub.ts";
 import { bookChapters, type Chapter, epubTableOfContents } from "./chapters.ts";
 import {
 	type EpubSpineDocument,
@@ -37,12 +41,15 @@ async function readBookForTranslation(
 	input: Uint8Array | ArrayBuffer,
 ): Promise<BookForTranslation> {
 	const bytes = toArrayBuffer(input);
-	const [book, spine, toc] = await Promise.all([
+	const [book, documents, toc] = await Promise.all([
 		epubToText(bytes),
 		epubSpineDocuments(bytes),
 		epubTableOfContents(bytes),
 	]);
-	const units = gutenbergBody(translationUnits(spine));
+	const spine = wrapLooseText(documents);
+	const units = gutenbergBody(translationUnits(spine)).filter(
+		(unit) => !unit.skip,
+	);
 	const chapters = bookChapters(spine, units, toc);
 	return {
 		title: book.title,

@@ -694,7 +694,8 @@ async function createReaderHtml(
 			}
 			ctx.verse = verse;
 			if (tag === "ul" || tag === "ol") {
-				const inNav = isWithin(element, "nav");
+				// contents, and a saved discussion's threads, have no numbers
+				const inNav = isWithin(element, "nav") || inDiscussion(element);
 				const start = Number(element.getAttribute("start"));
 				lists = [
 					...lists,
@@ -729,6 +730,22 @@ async function createReaderHtml(
 			) {
 				inFigure = true;
 			}
+		};
+		/** The translations these elements link to: a link around several paragraphs has several. */
+		const notesFor = (elements: Element[]) => {
+			const found = elements.flatMap(noteRefs).flatMap((ref) => {
+				const [file = "", fragment = ""] = (
+					ref.getAttribute("href") ?? ""
+				).split("#");
+				return notes.get(`${resolve(path, file)}#${fragment}`) ?? [];
+			});
+			const first = found[0];
+			if (!first) {
+				return undefined;
+			}
+			targetLang ||= first.lang;
+			machine ||= first.machine;
+			return { ...first, html: found.map((note) => note.html).join(" ") };
 		};
 		const visitElement = (element: Element, inNote: boolean) => {
 			const tag = tagOf(element);
@@ -797,18 +814,35 @@ async function createReaderHtml(
 				}
 				return;
 			}
+			if (tag === "pre") {
+				// code, or verse set line by line: its spaces and lines stay
+				idsWithin(element, path);
+				const text = preText(element);
+				if (text.trim()) {
+					const note = notesFor([element]);
+					const kind = CODE.test(codeMarks(element)) ? "code" : "span";
+					const html = `<${kind} class="pre">${escapeHtml(text)}</${kind}>`;
+					push(
+						note
+							? {
+									kind: "pair",
+									source: html,
+									target: note.html,
+									machine: note.machine,
+									tag: "p",
+									footnote,
+								}
+							: { kind: "text", html, tag: "p", footnote },
+					);
+				}
+				return;
+			}
 			const caption =
 				tag === "figcaption" ||
 				CAPTION.test(element.getAttribute("class") ?? "");
 			const ref = noteRef(element);
-			if (ref && (BLOCK_TAGS.has(tag) || !hasBlockChild(element))) {
-				const href = ref.getAttribute("href") ?? "";
-				const [file = "", fragment = ""] = href.split("#");
-				const note = notes.get(`${resolve(path, file)}#${fragment}`);
-				if (note) {
-					targetLang ||= note.lang;
-					machine ||= note.machine;
-				}
+			if (ref && ownsNoteRef(element, ref)) {
+				const note = notesFor([element]);
 				pushImages([element]);
 				idsWithin(element, path);
 				push({
@@ -944,14 +978,7 @@ async function createReaderHtml(
 					CAPTION.test(element.getAttribute("class") ?? ""),
 				);
 			if (ref) {
-				const [file = "", fragment = ""] = (
-					ref.getAttribute("href") ?? ""
-				).split("#");
-				const note = notes.get(`${resolve(path, file)}#${fragment}`);
-				if (note) {
-					targetLang ||= note.lang;
-					machine ||= note.machine;
-				}
+				const note = notesFor(elements);
 				push({
 					kind: "pair",
 					source: html,
@@ -1140,6 +1167,23 @@ function isWithin(element: Element, tag: string): boolean {
 		parent = parent.parentNode as Element | null
 	) {
 		if (tagOf(parent) === tag) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function inDiscussion(element: Element): boolean {
+	for (
+		let node: Node | null = element;
+		node != null && node.nodeType === 1;
+		node = node.parentNode
+	) {
+		const el = node as Element;
+		if (
+			tagOf(el) === "section" &&
+			/(^|\s)(\w+-)?comments(\s|$)/.test(el.getAttribute("class") ?? "")
+		) {
 			return true;
 		}
 	}
@@ -1502,13 +1546,88 @@ function isFootnote(element: Element): boolean {
  */
 const NOTE_MARKER = /^\s*(\[[^\]\s]{1,4}\]|\(\d{1,3}\)|\*{1,3})(?=\s)/;
 
+const isNoteRef = (element: Element) =>
+	(element.getAttribute("class") ?? "").includes("bitextual-note-ref");
+
+function noteRefs(element: Element): Element[] {
+	return isNoteRef(element)
+		? [element]
+		: Array.from(element.getElementsByTagName("a")).filter(isNoteRef);
+}
+
 function noteRef(element: Element): Element | undefined {
-	for (const a of Array.from(element.getElementsByTagName("a"))) {
-		if ((a.getAttribute("class") ?? "").includes("bitextual-note-ref")) {
-			return a;
+	return noteRefs(element)[0];
+}
+
+/** Marks of program code, as opposed to verse or a letter in a <pre>. */
+const CODE =
+	/\b(code|kbd|samp|highlight\w*|codehilite|sourcecode|language-\w+)\b/i;
+
+function codeMarks(pre: Element): string {
+	const parent = pre.parentNode as Element | null;
+	return [
+		pre.getAttribute("class") ?? "",
+		parent?.nodeType === 1 ? (parent.getAttribute("class") ?? "") : "",
+		...["code", "kbd", "samp"].filter(
+			(tag) => pre.getElementsByTagName(tag).length > 0,
+		),
+	].join(" ");
+}
+
+/** A <pre>'s text, line by line, whichever way its lines are marked. */
+function preText(element: Element): string {
+	let text = "";
+	const walk = (node: Node): void => {
+		for (let child = node.firstChild; child; child = child.nextSibling) {
+			if (child.nodeType === 3 || child.nodeType === 4) {
+				text += child.nodeValue ?? "";
+			} else if (child.nodeType === 1 && !isNoteRef(child as Element)) {
+				const tag = tagOf(child as Element);
+				if (tag === "br") {
+					text += "\n";
+					continue;
+				}
+				const block = /^(div|p|li|tr)$/.test(tag);
+				if (block && text && !text.endsWith("\n")) {
+					text += "\n";
+				}
+				walk(child);
+				if (block && !text.endsWith("\n")) {
+					text += "\n";
+				}
+			}
+		}
+	};
+	walk(element);
+	return text.replace(/^\s*\n|\s+$/g, "");
+}
+
+/**
+ * The translation the link leads to is this element's, not that of a
+ * paragraph, a reply or a run of loose text inside it.
+ */
+function ownsNoteRef(element: Element, ref: Element): boolean {
+	if (!hasBlockChild(element)) {
+		return true;
+	}
+	let top: Node = ref;
+	while (top.parentNode && top.parentNode !== element) {
+		top = top.parentNode;
+		if (!isInlineNode(top)) {
+			return false;
 		}
 	}
-	return undefined;
+	// text of its own just before the link: that text's translation
+	for (
+		let node: Node | null = top === ref ? ref.previousSibling : top;
+		node && isInlineNode(node);
+		node = node.previousSibling
+	) {
+		if ((node.textContent ?? "").replace(/↔/gu, "").trim()) {
+			return false;
+		}
+	}
+	return BLOCK_TAGS.has(tagOf(element));
 }
 
 function isBr(node: Node): boolean {
@@ -1617,6 +1736,9 @@ function inlineNodesHtml(
 			continue;
 		}
 		const cls = element.getAttribute("class") ?? "";
+		if (cls.includes("bitextual-note-ref")) {
+			continue; // its translation is shown beside the text
+		}
 		if (cls.includes("bitextual-paragraph-break")) {
 			out += PARAGRAPH_BREAK;
 			continue;
@@ -2153,7 +2275,9 @@ function renderHtml(book: {
 					if (block.footnote) {
 						return `<aside class="fn solo${cls}" id="${id}"${langDir}>${listed(bodies.get(block) ?? "")}${backLink(id)}</aside>`;
 					}
-					return `<${block.tag} class="solo${cls}${listCls}" id="${id}"${langDir}>${listed(bodies.get(block) ?? "")}</${block.tag}>`;
+					// a list may not be inside a <p>: browsers would close it first
+					const tag = block.list ? "div" : block.tag;
+					return `<${tag} class="solo${cls}${listCls}" id="${id}"${langDir}>${listed(bodies.get(block) ?? "")}</${tag}>`;
 				}
 				pairIndex += 1;
 				const heading = block.footnote

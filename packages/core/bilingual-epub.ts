@@ -19,6 +19,7 @@ export {
 	placeInlineTranslation,
 	repairSourceEpub,
 	translationUnits,
+	wrapLooseText,
 };
 export type {
 	BilingualEpubMode,
@@ -196,6 +197,8 @@ type TranslationUnit = {
 	contents: boolean;
 	/** A heading (h1–h6). */
 	heading: boolean;
+	/** Not text to translate: a comment's author and arrows, a source line, or marked notranslate. */
+	skip: boolean;
 };
 
 const NOTE_KINDS = /\b(foot|end|rear)notes?\b|\bdoc-(foot|end)notes?\b/i;
@@ -314,10 +317,148 @@ function translationUnits(
 				footnote: insideFootnote(candidate.element),
 				contents: isContentsEntry(candidate.element),
 				heading: /^h[1-6]$/i.test(candidate.element.tagName),
+				skip: isNotTranslated(candidate.element),
 			});
 		}
 	}
 	return units;
+}
+
+/** translate="no", its class twin notranslate, and saved pages' own furniture (dala's). */
+const NOT_TRANSLATED =
+	/(^|\s)(notranslate|comment-header|nav-bar|post-meta)(\s|$)/;
+
+/** A <pre> of program code, not verse. */
+function isCode(pre: XmlElement): boolean {
+	const parent = pre.parentNode as XmlElement | null;
+	return (
+		["code", "kbd", "samp"].some(
+			(tag) => pre.getElementsByTagName(tag).length > 0,
+		) ||
+		/\b(code|highlight\w*|codehilite|sourcecode|language-\w+)\b/i.test(
+			`${pre.getAttribute("class") ?? ""} ${parent?.nodeType === 1 ? (parent.getAttribute("class") ?? "") : ""}`,
+		)
+	);
+}
+
+function isNotTranslated(element: XmlElement): boolean {
+	for (
+		let node: XmlNode | null = element;
+		node != null && node.nodeType === 1;
+		node = node.parentNode
+	) {
+		const el = node as XmlElement;
+		if (
+			el.getAttribute("translate") === "no" ||
+			(el.tagName.toLowerCase() === "pre" && isCode(el)) ||
+			NOT_TRANSLATED.test(el.getAttribute("class") ?? "")
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** The class of a run of loose text made into a passage of its own. */
+const PASSAGE = "bitextual-passage";
+const isPassage = (element: XmlElement) =>
+	(element.getAttribute("class") ?? "").split(/\s+/u).includes(PASSAGE);
+
+/**
+ * Text written straight into a container beside paragraphs (a comment's
+ * first lines, before its <p>s) is no element of its own, so nothing could
+ * carry its translation: each run of it goes into a <span>. Documents
+ * without any come back as they are.
+ */
+function wrapLooseText<T extends { html: string }>(spine: T[]): T[] {
+	return spine.map((item) => {
+		const document = new DOMParser().parseFromString(
+			item.html,
+			MIME_TYPE.XML_APPLICATION,
+		);
+		const body = firstElementByTag(document, "body");
+		if (body == null) {
+			return item;
+		}
+		let changed = false;
+		for (const parent of [body, ...descendantElements(body)]) {
+			const tag = parent.tagName.toLowerCase();
+			if (
+				!(tag === "body" || BLOCK_TAGS.has(tag) || CONTAINER_TAGS.has(tag)) ||
+				!hasCandidateDescendant(parent) ||
+				isNotTranslated(parent)
+			) {
+				continue;
+			}
+			for (const run of looseRuns(parent)) {
+				const span = document.createElementNS(XHTML_NS, "span");
+				span.setAttribute("class", PASSAGE);
+				parent.insertBefore(span, run[0] as XmlNode);
+				for (const node of run) {
+					span.appendChild(node);
+				}
+				changed = true;
+			}
+		}
+		return changed
+			? { ...item, html: serializeDocument(document, item.html) }
+			: item;
+	});
+}
+
+const NEVER_LOOSE = new Set(
+	"hr table ul ol dl pre figure img svg aside nav math".split(" "),
+);
+
+/** The runs of text and inline elements among an element's blocks. */
+function looseRuns(parent: XmlElement): XmlNode[][] {
+	const runs: XmlNode[][] = [[]];
+	let breaks = 0;
+	for (let child = parent.firstChild; child; child = child.nextSibling) {
+		const element = child.nodeType === 1 ? (child as XmlElement) : undefined;
+		const tag = element?.tagName.toLowerCase() ?? "";
+		const blank = !element && !(child.nodeValue ?? "").trim();
+		breaks = tag === "br" ? breaks + 1 : blank ? breaks : 0;
+		if (
+			breaks >= 2 ||
+			(element != null &&
+				(NEVER_LOOSE.has(tag) ||
+					(element.getAttribute("class") ?? "").includes(
+						"bitextual-inline-translation",
+					) ||
+					isCandidateElement(element) ||
+					hasCandidateDescendant(element)))
+		) {
+			runs.push([]);
+		} else if (
+			(element != null && tag !== "br") ||
+			child.nodeType === 3 ||
+			child.nodeType === 4 ||
+			tag === "br"
+		) {
+			runs.at(-1)?.push(child);
+		}
+	}
+	const empty = (node: XmlNode | undefined) =>
+		node != null &&
+		(node.nodeType === 1
+			? (node as XmlElement).tagName.toLowerCase() === "br"
+			: !(node.nodeValue ?? "").trim());
+	for (const run of runs) {
+		while (empty(run[0])) {
+			run.shift();
+		}
+		while (empty(run.at(-1))) {
+			run.pop();
+		}
+	}
+	return runs.filter((run) =>
+		run.some((node) =>
+			/\p{L}/u.test(
+				node.nodeType === 1 ? (node.textContent ?? "") : (node.nodeValue ?? ""),
+			),
+		),
+	);
 }
 
 function textWithLineBreaks(element: XmlElement): string {
@@ -1174,7 +1315,7 @@ function breakOrEdge(
 // (<p>, a heading, a list item) when it holds a paragraph span itself
 // (paragraph spans win over it).
 function isCandidateElement(element: XmlElement): boolean {
-	if (isParagraphLikeSpan(element)) {
+	if (isPassage(element) || isParagraphLikeSpan(element)) {
 		return true;
 	}
 	const tag = element.tagName.toLowerCase();
