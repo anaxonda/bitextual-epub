@@ -652,6 +652,66 @@ for (const [name, type, path] of [
 		},
 	);
 	test(
+		`${name}: Wiktionary's notes to its editors aren't shown as definitions`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				const note =
+					'<i about="#mwt486" typeof="mw:Transclusion">This term needs a translation to English. Please help out and <b>add a translation</b>, then remove the text <code><span>{</span><span>{</span><a rel="mw:WikiLink" href="/wiki/Template:rfdef#top" title="Template:rfdef">rfdef</a><span>}</span><span>}</span></code>.</i><link rel="mw:PageProp/Category" href="./Category:X">';
+				const verify =
+					'<span class="maintenance-line">(Can we <a href="/wiki/Wiktionary:Requests_for_verification">verify</a><sup>(+)</sup> this sense?)</span> ';
+				await page.route("https://en.wiktionary.org/**", (route) =>
+					route.fulfill({
+						headers: { "access-control-allow-origin": "*" },
+						json: {
+							fr: [
+								{
+									partOfSpeech: "Adjective",
+									definitions: [{ definition: `${verify}straightforward` }],
+								},
+								{
+									partOfSpeech: "Noun",
+									definitions: [{ definition: note }, { definition: "single" }],
+								},
+								{ partOfSpeech: "Verb", definitions: [{ definition: note }] },
+							],
+						},
+					}),
+				);
+				await page.keyboard.press("d");
+				await page.evaluate(() => {
+					const box = [...document.querySelectorAll(".src")].find((x) =>
+						/Il y avait en Vestphalie/.test(x.textContent ?? ""),
+					);
+					box?.scrollIntoView({ block: "center" });
+				});
+				await page.waitForTimeout(400);
+				const at = await page.evaluate(() => {
+					const walk = document.createTreeWalker(document.body, 4);
+					for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+						const i = n.nodeValue?.search(/simple[,;]\sc/) ?? -1;
+						if (i >= 0 && n.parentElement?.closest(".src")) {
+							const range = document.createRange();
+							range.setStart(n, i);
+							range.setEnd(n, i + 6);
+							const r = range.getBoundingClientRect();
+							return [r.x + r.width / 2, r.y + r.height / 2];
+						}
+					}
+					return [0, 0];
+				});
+				await page.mouse.move(at[0] ?? 0, (at[1] ?? 0) - 3);
+				await page.mouse.move(at[0] ?? 0, at[1] ?? 0, { steps: 3 });
+				await page.waitForSelector("#lk ol li");
+				const shown = await page.locator("#lk").innerText();
+				assert.match(shown, /straightforward/);
+				assert.match(shown, /Noun\s+single/);
+				assert.doesNotMatch(shown, /Verb|needs a|rfdef|Can we|\(\s*\)/);
+			});
+		},
+	);
+	test(
 		`${name}: "Auto" follows the site the reader is shown on`,
 		{ skip },
 		async () => {
