@@ -158,12 +158,13 @@ work in a downloaded file, in the website's preview and in the example:
   English Wiktionary (free, no key), and an inflected form leads to its base
   word (*chassé* → *chasser*: to hunt, to chase, to drive off). With a model
   set up in ⚙, the meaning in this sentence follows underneath ("was driven
-  out"), about $0.0001 a word.
+  out"), about $0.0001 a word with gpt-6-luna (December 2026).
 - **Select a passage:** its paragraph's published translation shows at once,
   with the likely matching sentence underlined (a free guess, from position
   and shared words). With a model, a fresh translation and a short note on
   meaning and idiom stream in, and the exact published words are highlighted
-  ("we must cultivate our garden"), about $0.0001–0.001 a selection.
+  ("we must cultivate our garden"), about $0.0001–0.001 a selection
+  with gpt-6-luna (December 2026). Without a model set up, the reader doesn't offer either.
 
 Every answer is cached in the browser. The model is asked not to reason
 first: with gpt-6-luna that brings its first words from about 2.4 s to 0.5 s,

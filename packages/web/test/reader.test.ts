@@ -446,4 +446,92 @@ for (const [name, type, path] of [
 			});
 		},
 	);
+
+	test(
+		`${name}: a model is offered only once one is set up`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				const select = async () => {
+					await page.evaluate(() => {
+						const source = [...document.querySelectorAll(".pair")]
+							.find(
+								(pair) =>
+									(pair.querySelector(".src")?.textContent ?? "").length >
+										200 && pair.querySelector(".tgt:not(.none)"),
+							)
+							?.querySelector(".src") as HTMLElement;
+						source.scrollIntoView({ block: "center" });
+						getSelection()?.removeAllRanges();
+						const range = document.createRange();
+						range.selectNodeContents(source);
+						getSelection()?.addRange(range);
+					});
+					await page.waitForSelector("#lk .pub");
+				};
+				await select();
+				assert.doesNotMatch(
+					(await page.textContent("#lk")) ?? "",
+					/model|Google/i,
+				);
+				assert.equal(await page.locator("#lk .ai").count(), 0);
+				await page.evaluate(() => getSelection()?.removeAllRanges());
+				await page.waitForSelector("#lk", { state: "detached" });
+
+				const settings = () =>
+					page.evaluate(() =>
+						document.getElementById("lookup-settings")?.click(),
+					);
+				await settings();
+				const shown = (id: string) => page.isVisible(id);
+				assert.equal(await page.isDisabled("#lkctx"), true);
+				assert.equal(await page.isDisabled("#lksel"), true);
+				assert.equal(await page.isChecked("#lksel"), false);
+				assert.equal(await shown("#lkneed"), true);
+				assert.equal(await shown("#lkbase"), false);
+				assert.equal(await shown("#lkkey"), true);
+
+				// the cost is in its info note only
+				const panel = page.locator("#lkset");
+				assert.doesNotMatch(await panel.innerText(), /\$/);
+				await panel.locator(".info").first().click();
+				assert.match(
+					await panel.innerText(),
+					/\$0\.0001 a word.*GPT-6 Luna in December 2026/,
+				);
+				await panel.locator("h3").click();
+				assert.doesNotMatch(await panel.innerText(), /\$/);
+
+				// a local server: its address, no key; ready once its model is named
+				await page.selectOption("#lkprov", "local");
+				assert.equal(await shown("#lkbase"), true);
+				assert.equal(await shown("#lkkey"), false);
+				assert.equal(await shown("#lkrem"), false);
+				assert.equal(await page.isDisabled("#lksel"), true);
+				await page.fill("#lkmodel", "qwen3:8b");
+				assert.equal(await page.isDisabled("#lksel"), false);
+				await page.fill("#lkmodel", "");
+				await page.selectOption("#lkprov", "openrouter");
+				assert.equal(await shown("#lkbase"), false);
+
+				// a key: both can be chosen, and the popup asks the model
+				await page.route("https://openrouter.ai/**", (route) =>
+					route.fulfill({
+						status: 401,
+						headers: { "access-control-allow-origin": "*" },
+						body: "{}",
+					}),
+				);
+				await page.fill("#lkkey", "not-a-real-key");
+				await page.press("#lkkey", "Tab");
+				assert.equal(await page.isDisabled("#lkctx"), false);
+				assert.equal(await page.isChecked("#lksel"), true);
+				assert.equal(await shown("#lkneed"), false);
+				await settings();
+				await select();
+				assert.equal(await page.locator("#lk .ai").count(), 1);
+			});
+		},
+	);
 }
