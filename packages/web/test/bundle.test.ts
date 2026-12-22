@@ -772,19 +772,18 @@ test(
 			chapters[Math.floor(chapters.length / 2)]?.scrollIntoView();
 			window.dispatchEvent(new Event("scroll"));
 		});
-		// (a place kept on load is at the start: wait for the scrolled one)
-		await page.waitForFunction(
-			async () => {
+		// (a place kept on load is at the start: wait for the scrolled one;
+		// waitForFunction doesn't wait for an async function's answer)
+		const where = () =>
+			page.evaluate(async () => {
 				const lib = await import("/lib/bitextual.js" as string);
-				return (lib.readingPosition("csp-test")?.percent ?? 0) > 0;
-			},
-			undefined,
-			{ timeout: 30_000 },
-		);
-		const position = await page.evaluate(async () => {
-			const lib = await import("/lib/bitextual.js" as string);
-			return lib.readingPosition("csp-test");
-		});
+				return lib.readingPosition("csp-test");
+			});
+		let position = await where();
+		for (let i = 0; i < 150 && !(position?.percent > 0); i++) {
+			await page.waitForTimeout(200);
+			position = await where();
+		}
 		assert.equal(typeof position?.percent, "number");
 		assert.ok(position.percent > 0);
 		assert.equal(typeof position.chapter, "string");
