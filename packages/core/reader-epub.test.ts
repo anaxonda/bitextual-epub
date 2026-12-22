@@ -104,8 +104,8 @@ test("the reader's options: download menu for a plain book offers its EPUB", asy
 	);
 	assert.deepEqual(items, [
 		["plain", "EPUB"],
-		["reader-html", "Web page (.html)"],
 		["pdf", "PDF"],
+		["reader-html", "Web page (.html)"],
 		["original", "Original file"],
 	]);
 	assert.match(menu, /<div id="bt-download" data-chapters>/);

@@ -110,6 +110,11 @@ var DL_LABELS={footnote:"EPUB, translations as popup notes",inline:"EPUB, transl
 var plainBook=root.hasAttribute("data-plain")||!root.getAttribute("data-target-code");
 var EPUB_FORMATS=plainBook?["plain"]:["footnote","inline","plain","translation"];
 function dlLabel(f){return plainBook&&f==="plain"?"EPUB":DL_LABELS[f]}
+// a heading per file type (EPUB, PDF, Other) once a type comes in several styles; the type stays in each button's name
+function dlGroup(menu){var all=[].slice.call(menu.querySelectorAll("button[data-format]"));if(all.length<4||menu.querySelector(".dl-group"))return;
+ var last="";all.forEach(function(b){var m=/^(EPUB|PDF), (.+)$/.exec(b.textContent),type=m?m[1]:"Other";
+  if(type!==last){var h=d.createElement("div");h.className="dl-group";h.setAttribute("role","presentation");h.textContent=type;b.before(h);last=type}
+  if(m){b.textContent="";var t=d.createElement("span"),s=d.createElement("span");t.className="dl-type";t.textContent=m[1]+", ";s.className="dl-style";s.textContent=m[2];b.append(t,s)}})}
 function dlSetup(){var formats,chap=false;
  if(inFrame){if(!dlWrap)return;chap=dlWrap.hasAttribute("data-chapters")}
  else{// on its own: the reader makes the files itself
@@ -120,6 +125,7 @@ function dlSetup(){var formats,chap=false;
   dlWrap.innerHTML='<button id="bt-dl-toggle" title="Download" aria-label="Download" aria-haspopup="menu" aria-expanded="false"><span class="dl-icon" aria-hidden="true">⤓</span><span class="dl-label">Download</span> ▾</button><div id="bt-dl-menu" role="menu" hidden>'+formats.map(function(f){return '<button role="menuitem" data-format="'+f+'">'+esc(dlLabel(f))+'</button>'}).join("")+'</div>'}
  var dlBtn=d.getElementById("bt-dl-toggle");dlMenuEl=d.getElementById("bt-dl-menu");if(!dlBtn||!dlMenuEl)return;
  if(chap&&!dlMenuEl.querySelector("[data-chapters]")){var cb=d.createElement("button");cb.setAttribute("role","menuitem");cb.setAttribute("data-chapters","");cb.textContent="Only some chapters…";dlMenuEl.appendChild(cb)}
+ dlGroup(dlMenuEl);
  var dlShow=function(on){dlMenuEl.hidden=!on;dlBtn.setAttribute("aria-expanded",on?"true":"false");if(on){showBar(true);var f=dlMenuEl.querySelector("button");if(f)f.focus({preventScroll:true})}};
  dlBtn.onclick=function(e){e.stopPropagation();dlShow(dlMenuEl.hidden)};
  dlMenuEl.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;e.stopPropagation();dlShow(false);if(x.hasAttribute("data-chapters"))openChapters();else dlRequest(x.getAttribute("data-format"),null)});
@@ -137,7 +143,7 @@ function dlRequest(format,chosen){var msg={type:"download",format:format,paragra
 // the chapters to download: a list to tick (Shift-click for a range)
 var chapAnchor=null;
 function openChapters(){var x=dialog("bt-chap","Download some chapters");
- if(!x.querySelector(".dlg-list")){var formats=inFrame?[].map.call(dlMenuEl.querySelectorAll("[data-format]"),function(y){return y.getAttribute("data-format")}).filter(function(f){return f!=="original"&&f!=="pdf"}):EPUB_FORMATS.slice();
+ if(!x.querySelector(".dlg-list")){var formats=inFrame?[].map.call(dlMenuEl.querySelectorAll("[data-format]"),function(y){return y.getAttribute("data-format")}).filter(function(f){return f!=="original"&&f.indexOf("pdf")!==0}):EPUB_FORMATS.slice();
   x.insertAdjacentHTML("beforeend",'<div class="dlg-row"><button data-all="1">All</button><button data-all="0">None</button><span class="dlg-note" aria-live="polite"></span></div><ul class="dlg-list" role="group" aria-label="Chapters"></ul><p class="dlg-note">Click to tick a chapter; Shift-click ticks or clears a range.</p><div class="dlg-row"><select aria-label="Format">'+formats.map(function(f){return '<option value="'+f+'">'+esc(dlLabel(f))+'</option>'}).join("")+'</select><button class="primary" data-go>Download</button></div>');
   var list=x.querySelector(".dlg-list");
   chapters.forEach(function(c,i){var li=d.createElement("li");li.setAttribute("role","checkbox");li.tabIndex=0;li.setAttribute("aria-checked","false");li.setAttribute("data-n",String(i+1));

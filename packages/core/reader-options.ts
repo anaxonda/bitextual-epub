@@ -77,7 +77,13 @@ function withReaderOptions(html: string, options: ReaderOptionsMarkup): string {
 		const plainBook = /<html\b[^>]*\sdata-plain[\s>=]/u.test(out);
 		const menu: ReaderDownloadMenu =
 			options.download === true
-				? { formats: READER_DOWNLOAD_FORMATS, chapters: true, anki: false }
+				? {
+						formats: READER_DOWNLOAD_FORMATS.filter(
+							(format) => !PAGE_ONLY.has(format),
+						),
+						chapters: true,
+						anki: false,
+					}
 				: options.download;
 		const wanted = READER_DOWNLOAD_FORMATS.filter((format) =>
 			menu.formats.includes(format),
@@ -86,7 +92,7 @@ function withReaderOptions(html: string, options: ReaderOptionsMarkup): string {
 			.filter((format) => !(plainBook && BILINGUAL_ONLY.has(format)))
 			.map(
 				(format) =>
-					`<button role="menuitem" data-format="${format}">${plainBook && format === "plain" ? "EPUB" : READER_DOWNLOAD_LABELS[format]}</button>`,
+					`<button role="menuitem" data-format="${format}">${downloadLabel(format, wanted, plainBook)}</button>`,
 			)
 			.join("");
 		if (items) {
@@ -112,8 +118,10 @@ const READER_DOWNLOAD_FORMATS = [
 	"inline",
 	"plain",
 	"translation",
-	"reader-html",
 	"pdf",
+	"pdf-side",
+	"pdf-translation",
+	"reader-html",
 	"original",
 ] as const;
 type ReaderDownloadFormat = (typeof READER_DOWNLOAD_FORMATS)[number];
@@ -124,6 +132,8 @@ const READER_DOWNLOAD_LABELS: Record<ReaderDownloadFormat, string> = {
 	translation: "EPUB, translation only",
 	"reader-html": "Web page (.html)",
 	pdf: "PDF",
+	"pdf-side": "PDF, side by side",
+	"pdf-translation": "PDF, translation only",
 	original: "Original file",
 };
 /** Formats a book without translations can't be made into ("plain" is then just "EPUB"). */
@@ -131,7 +141,28 @@ const BILINGUAL_ONLY = new Set<ReaderDownloadFormat>([
 	"footnote",
 	"inline",
 	"translation",
+	"pdf-side",
+	"pdf-translation",
 ]);
+/** Made by the page that shows the reader; a reader on its own can't. */
+const PAGE_ONLY = new Set<ReaderDownloadFormat>([
+	"pdf-side",
+	"pdf-translation",
+]);
+
+function downloadLabel(
+	format: ReaderDownloadFormat,
+	offered: readonly ReaderDownloadFormat[],
+	plainBook: boolean,
+): string {
+	if (plainBook && format === "plain") {
+		return "EPUB";
+	}
+	if (format === "pdf" && !plainBook && offered.includes("pdf-side")) {
+		return "PDF, translation under each paragraph";
+	}
+	return READER_DOWNLOAD_LABELS[format];
+}
 
 function escapeAttr(text: string): string {
 	return text

@@ -22,7 +22,7 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 .bar button:hover{background:var(--hover)}
 #bt-download{position:relative;flex:none}#bt-dl-toggle{white-space:nowrap}#bt-dl-toggle .dl-icon{display:none}
 #bt-dl-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:46;display:flex;flex-direction:column;min-width:15em;padding:6px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-#bt-dl-menu[hidden]{display:none}#bt-dl-menu button{border:0;border-radius:6px;padding:7px 10px;text-align:left;white-space:nowrap}
+#bt-dl-menu[hidden]{display:none}.dl-group{padding:8px 10px 2px;font-size:11px;font-weight:650;letter-spacing:.05em;color:var(--muted)}.dl-type{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.dl-style{display:inline-block}.dl-style::first-letter{text-transform:uppercase}#bt-dl-menu [data-chapters]{border-top:1px solid var(--line);border-radius:0 0 6px 6px;margin-top:4px}#bt-dl-menu button{border:0;border-radius:6px;padding:7px 10px;text-align:left;white-space:nowrap}
 @media (max-width:760px){#bt-dl-toggle .dl-label{display:none}#bt-dl-toggle .dl-icon{display:inline}}
 @media print{#bt-download{display:none}}
 .bar-title{flex:1;min-width:0;font:600 14px system-ui,sans-serif;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted)}

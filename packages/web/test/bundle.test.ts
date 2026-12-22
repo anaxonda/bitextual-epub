@@ -514,8 +514,8 @@ async function check(outcome: Outcome): Promise<void> {
 		"inline",
 		"plain",
 		"translation",
-		"reader-html",
 		"pdf",
+		"reader-html",
 		"original",
 	]);
 	assert.equal(outcome.reader.withBack.plainHasDownload, false);
@@ -747,8 +747,8 @@ test(
 			),
 			[
 				"EPUB",
-				"Web page (.html)",
 				"PDF",
+				"Web page (.html)",
 				"Original file",
 				"Only some chapters…",
 			],
