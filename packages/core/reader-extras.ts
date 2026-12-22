@@ -247,10 +247,12 @@ function paintHl(h){var box=boxFor(h.at,h.side);if(!box)return false;if(box.text
  return wrapRange(box,h.start,h.end,function(){var m=d.createElement("mark");m.className="hl"+(h.note?" has-note":"");m.setAttribute("data-hl",h.id);if(h.note)m.title=h.note;return m})}
 function unpaintHl(id){[].forEach.call(d.querySelectorAll('mark.hl[data-hl="'+id+'"]'),function(m){var p=m.parentNode;while(m.firstChild)p.insertBefore(m.firstChild,m);p.removeChild(m);p.normalize()})}
 hls.forEach(paintHl);
-function addHighlight(range,note){var box=boxOf(range.startContainer);if(!box)return null;var r=range.cloneRange();if(!box.contains(r.endContainer)){r.setEnd(box,box.childNodes.length)}
- var start=textOffset(box,r.startContainer,r.startOffset),end=textOffset(box,r.endContainer,r.endOffset),text=box.textContent.slice(start,end);if(!text.trim())return null;
- var pl=boxPlace(box),h={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:pl.at,side:pl.side,start:start,end:end,text:text,note:note||"",chapter:sectionTitle(box),t:Date.now()};
- hls.push(h);saveList("hl",hls);paintHl(h);var s=getSelection();if(s)s.removeAllRanges();pgDirty(box);refreshNotes();return h}
+// a selection over several paragraphs is a highlight in each, on the side it began on; a note goes with the first
+function addHighlight(range,note){var first=boxOf(range.startContainer);if(!first)return null;var tgt=first.classList.contains("tgt"),made=[];
+ [].filter.call(d.querySelectorAll(".src,.tgt,.solo"),function(box){return box===first||range.intersectsNode(box)&&(box.classList.contains("solo")||box.classList.contains("tgt")===tgt)}).forEach(function(box){
+  var start=box.contains(range.startContainer)?textOffset(box,range.startContainer,range.startOffset):0,end=box.contains(range.endContainer)?textOffset(box,range.endContainer,range.endOffset):box.textContent.length,text=box.textContent.slice(start,end);if(!text.trim())return;
+  var pl=boxPlace(box),h={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),at:pl.at,side:pl.side,start:start,end:end,text:text,note:made.length?"":note||"",chapter:sectionTitle(box),t:Date.now()};hls.push(h);made.push([h,box])});
+ if(!made.length)return null;saveList("hl",hls);made.forEach(function(m){paintHl(m[0]);pgDirty(m[1])});var s=getSelection();if(s)s.removeAllRanges();refreshNotes();return made[0][0]}
 function setNote(id,note){hls.forEach(function(h){if(h.id===id){h.note=note;unpaintHl(id);paintHl(h)}});saveList("hl",hls);refreshNotes()}
 function removeHighlight(id){hls=hls.filter(function(h){return h.id!==id});saveList("hl",hls);unpaintHl(id);refreshNotes()}
 // what the selection popup offers (the lookups script asks for it)

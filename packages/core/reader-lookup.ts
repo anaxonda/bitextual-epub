@@ -31,6 +31,8 @@ const LOOKUP_CSS = String.raw`
 #lk .pub{position:relative;font:italic .95em Georgia,'Noto Serif',serif;color:var(--muted);max-height:12em;overflow:auto}
 #lk .pub mark{background:var(--mark);color:inherit;font-style:normal;border-radius:2px}
 #lk .pub mark.approx{background:transparent;color:var(--text);border-bottom:2px solid var(--mark)}
+#lk .pub .para+.para{margin-top:.5em}
+#lk .pub .whole{color:var(--text)}
 #lk .muted,#lkset .muted{color:var(--muted);font-size:.85em}
 #lk .err{color:#d66}
 #lk button.link,#lkset button.link{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit}
@@ -50,6 +52,8 @@ const LOOKUP_CSS = String.raw`
 body.define-on .src,body.define-on .tgt,body.define-on .solo{cursor:help}
 @media (max-width:600px){#lk{position:fixed;left:8px!important;right:8px;bottom:8px;top:auto!important;width:auto;max-width:none;max-height:50vh;overflow:auto}}
 @media print{#lk,#lkset{display:none}}
+/* a selection stays on the side it began on (the script sets the class) */
+body.sel-src .tgt,body.sel-tgt .src{-webkit-user-select:none;user-select:none}
 /* a book without translations: one column, no layout choices */
 html[data-plain] .pair{display:block;max-width:var(--measure);margin-left:auto;margin-right:auto;padding-left:0;padding-right:0}
 html[data-plain] .pair:hover{background:transparent}
@@ -238,39 +242,63 @@ function approxMatch(srcText,start,tgtText,sel){var ss=sentences(srcText),ts=sen
  i=Math.min(i,ss.length-1);var want=stems(sel+" "+ss[i]),best=0,bestScore=-1;
  ts.forEach(function(t,j){var have=stems(t),shared=0;for(var k in want)if(have[k])shared++;var near=1-Math.abs((j+0.5)/ts.length-(i+0.5)/ss.length);var score=shared*3+near;if(score>bestScore){bestScore=score;best=j}});
  var before=ts.slice(0,best).join("");return {start:before.length,end:before.length+ts[best].length}}
+// the same for a longer selection: from its first sentence's match to its last's; all of it when all was selected
+function approxSpan(srcText,at,len,tgtText,sel){if(len>=srcText.trim().length*0.95)return null;var ss=sentences(sel);if(ss.length<2)return approxMatch(srcText,at,tgtText,sel);
+ var a=approxMatch(srcText,at,tgtText,ss[0]),z=approxMatch(srcText,at+len-2,tgtText,ss[ss.length-1]);return {start:Math.min(a.start,z.start),end:Math.max(a.end,z.end)}}
+// a range's text on one line, a line break being a space
+function lineOf(range){var c=range.cloneContents();c.querySelectorAll("br").forEach(function(x){x.replaceWith(" ")});return c.textContent.replace(/\s+/g," ").trim()}
+function sideOf(box){return box.classList.contains("tgt")?"tgt":"src"}
+// The page holds each paragraph and then its translation, so a selection over
+// several paragraphs would take in both languages: only the side it began on
+// can be selected (or found below).
+var selSide=null;
+function keepSide(side){selSide=side;b.classList.toggle("sel-src",side==="src");b.classList.toggle("sel-tgt",side==="tgt")}
+d.addEventListener("pointerdown",function(e){if(e.button||e.shiftKey||!e.target.closest||e.target.closest("#lk,.bar,#lkset"))return;var box=e.target.closest(".src,.tgt,.solo"),pair=box||e.target.closest(".pair");
+ if(!box&&pair&&b.classList.contains("layout-side")){var t=pair.querySelector(".tgt:not(.none)"),x=t&&t.getBoundingClientRect();keepSide(x&&e.clientX>=x.left?"tgt":"src");return}
+ keepSide(box?sideOf(box):null)},true);
+d.addEventListener("keydown",function(e){if((e.ctrlKey||e.metaKey)&&(e.key==="a"||e.key==="A"))keepSide(null)},true);
+// the paragraphs a selection covers, on one side, and what of each
+function selectedParts(sel){var r=sel.getRangeAt(0).cloneRange(),last=sel.getRangeAt(sel.rangeCount-1);if(sel.rangeCount>1)r.setEnd(last.endContainer,last.endOffset);
+ var side=selSide,out=[];[].forEach.call(d.querySelectorAll(".src,.tgt,.solo"),function(box){if(!r.intersectsNode(box)||box.classList.contains("none")||!box.getClientRects().length)return;
+  if(!side&&!box.classList.contains("solo"))side=sideOf(box);if(!box.classList.contains("solo")&&sideOf(box)!==side)return;
+  var p=d.createRange();p.selectNodeContents(box);if(r.compareBoundaryPoints(Range.START_TO_START,p)>0)p.setStart(r.startContainer,r.startOffset);if(r.compareBoundaryPoints(Range.END_TO_END,p)<0)p.setEnd(r.endContainer,r.endOffset);
+  var text=lineOf(p);if(!text)return;function all(node){var a=d.createRange();a.selectNodeContents(node);return lineOf(a)}
+  var before=d.createRange();before.selectNodeContents(box);before.setEnd(p.startContainer,p.startOffset);
+  var pair=box.closest(".pair"),other=pair&&pair.querySelector(box.classList.contains("tgt")?".src":".tgt:not(.none)");
+  out.push({box:box,range:p,text:text,at:lineOf(before).length,all:all(box),other:other,otherText:other?all(other):""})});return out}
 function scrollMark(box){var m=box.querySelector("mark");if(m)box.scrollTop=Math.max(0,m.offsetTop-box.offsetTop-24)}
 function markIn(box,text,start,end,cls){box.textContent="";box.appendChild(d.createTextNode(text.slice(0,start)));var m=el("mark",cls||null,text.slice(start,end));box.appendChild(m);box.appendChild(d.createTextNode(text.slice(end)))}
-function showSelection(sel){var r=sel.getRangeAt(0),text=sel.toString().replace(/\s+/g," ").trim();
- var node=r.startContainer.nodeType===3?r.startContainer.parentElement:r.startContainer,box=node&&node.closest&&node.closest(".src,.tgt,.solo");if(!box)return;
- var pair=box.closest(".pair"),isSrc=box.classList.contains("src")||box.classList.contains("solo"),rect=r.getBoundingClientRect();
+function showSelection(sel){var parts=selectedParts(sel);if(!parts.length)return;
+ var first=parts[0],box=first.box,many=parts.length>1,r=first.range.cloneRange();r.setEnd(parts[parts.length-1].range.endContainer,parts[parts.length-1].range.endOffset);
+ var text=parts.map(function(x){return x.text}).join(" "),isSrc=!box.classList.contains("tgt"),rect=r.getBoundingClientRect();
  if(!/\s/.test(text)&&cfg.define){var w={word:text,lang:box.getAttribute("lang")||"",rect:rect,box:box,range:r.cloneRange(),key:"sel:"+text,sentence:sentenceOf(box.textContent,box.textContent.indexOf(text))};showWord(w);return}
  var pop=open(rect,"sel:"+text);selPinned=true;
  if(window.bitextualReader)window.bitextualReader.selectionActions(pop,r.cloneRange(),function(){selPinned=false;hide()});
  var selW={word:text,lang:box.getAttribute("lang")||"",key:"sel:"+text,box:box,sentence:sentenceOf(box.textContent.replace(/\s+/g," "),Math.max(0,box.textContent.replace(/\s+/g," ").indexOf(text)))};
  pop.appendChild(el("div","quote","“"+(text.length>220?text.slice(0,220)+"…":text)+"”"));
- var other=pair&&pair.querySelector(isSrc?".tgt:not(.none)":".src"),otherText=other?other.textContent.replace(/\s+/g," ").trim():"",pub=null;
- if(otherText){pop.appendChild(el("div","lbl",isSrc?(pair.querySelector(".tgt.mt")?"Machine translation of the paragraph":"Published translation"):"Original"));pub=el("div","pub");pop.appendChild(pub);
-  var srcText=box.textContent.replace(/\s+/g," "),at=srcText.indexOf(text);var m=approxMatch(srcText,at<0?0:at,otherText,text);markIn(pub,otherText,m.start,m.end,"approx");scrollMark(pub)}
+ var withOther=parts.filter(function(x){return x.otherText}),otherText=withOther.map(function(x){return x.otherText}).join(" "),pub=null;
+ if(otherText){pop.appendChild(el("div","lbl",isSrc?(withOther.every(function(x){return x.other.classList.contains("mt")})?"Machine translation":"Published translation")+(many?"":" of the paragraph"):"Original"));pub=el("div","pub");pop.appendChild(pub);
+  withOther.forEach(function(x){var line=many?el("div","para"):pub;if(many)pub.appendChild(line);var m=approxSpan(x.all,x.at,x.text.length,x.otherText,x.text);if(m)markIn(line,x.otherText,m.start,m.end,"approx");else line.appendChild(el("span","whole",x.otherText))});scrollMark(pub)}
  // nothing here about a model until one is set up
  var useModel=cfg.selections&&modelReady(),ai=el("div","ai");if(useModel||!otherText)pop.appendChild(ai);
  if(!useModel&&!otherText){
   // no translation here and no model: Google's free translation, once asked for
   if(cfg.google)googleInto(ai,text,rect,selW);else{var gb=el("button","link","Translate with Google (free)");gb.onclick=function(){cfg.google=true;sset(P+"google","1");googleInto(ai,text,rect,selW)};ai.appendChild(gb)}}
  else if(useModel){ai.appendChild(el("div","lbl","Translation"));var tr=el("div",null,"…");ai.appendChild(tr);var notes=el("div","muted");ai.appendChild(notes);
-  var ctx=(isSrc?box:other||box).textContent.replace(/\s+/g," ").trim().slice(0,1600);
+  var ctx=(isSrc?parts.map(function(x){return x.all}).join(" "):otherText||first.all).slice(0,many?6000:1600);
   var k="s:"+modelName()+":"+text+":"+ctx.length,c=cached(k);
   function show(full){var t=full.match(/TRANSLATION:\s*([\s\S]*?)(?=\n\s*(PUBLISHED|NOTES):|$)/i),p=full.match(/PUBLISHED:\s*([\s\S]*?)(?=\n\s*NOTES:|$)/i),n=full.match(/NOTES:\s*([\s\S]*)$/i);
    tr.textContent=t?t[1].trim():"…";notes.textContent=n?n[1].trim():"";
-   if(p&&pub&&(n||/\n/.test(p[1]))){var q=p[1].trim().replace(/^["“«]|["”»]$/g,"");var at2=q&&q.toLowerCase()!=="none"?otherText.toLowerCase().indexOf(q.toLowerCase()):-1;if(at2>=0){markIn(pub,otherText,at2,at2+q.length);scrollMark(pub)}}place(rect)}
+   if(p&&pub&&!many&&(n||/\n/.test(p[1]))){var q=p[1].trim().replace(/^["“«]|["”»]$/g,"");var at2=q&&q.toLowerCase()!=="none"?otherText.toLowerCase().indexOf(q.toLowerCase()):-1;if(at2>=0){markIn(pub,otherText,at2,at2+q.length);scrollMark(pub)}}place(rect)}
   function keepSel(full){var t=full.match(/TRANSLATION:\s*([\s\S]*?)(?=\n\s*(PUBLISHED|NOTES):|$)/i),n=full.match(/NOTES:\s*([\s\S]*)$/i);if(t)keepWord(selW,{tr:t[1].trim(),ctx:n?n[1].trim():"",now:true})}
   if(c!==undefined){show(c);keepSel(c)}else stream([{role:"system",content:"You help someone read a "+(SRC||"foreign-language")+" book with a "+TGT+" translation beside it. Be brief and exact. Answer in "+TGT+"."},
-   {role:"user",content:(isSrc?"Passage: ":"Original passage: ")+ctx+(otherText&&isSrc?"\nPublished translation of the passage: "+otherText.slice(0,1600):"")+"\n\nSelected: "+text+
+   {role:"user",content:(isSrc?"Passage: ":"Original passage: ")+ctx+(otherText&&isSrc?"\nPublished translation of the passage: "+otherText.slice(0,many?6000:1600):"")+"\n\nSelected: "+text+
     "\n\nAnswer in exactly this form:\nTRANSLATION: a faithful translation of the selected words"+(isSrc?"":" (they are from the translation: give the original words they render)")+"\nPUBLISHED: "+(isSrc&&otherText?"the exact words of the published translation that render the selection, copied character for character, or none":"none")+"\nNOTES: one or two short sentences on meaning, idiom or register, and why the published translator worded it so, if it differs"}],
-   350,show).then(function(full){keep(k,full);show(full);keepSel(full)}).catch(function(e){tr.className="err";tr.textContent=e.message})}
+   Math.max(350,Math.round(text.length/2)+250),show).then(function(full){keep(k,full);show(full);keepSel(full)}).catch(function(e){tr.className="err";tr.textContent=e.message})}
  place(rect)}
 function checkSelection(){var s=getSelection();if(!s||s.isCollapsed||!s.rangeCount){if(lk&&lk.contains(d.activeElement))return;if(selPinned){selPinned=false;hide()}return}
- var t=s.toString().trim();if(t.length<2||t.length>2000)return;var n=s.anchorNode&&(s.anchorNode.nodeType===3?s.anchorNode.parentElement:s.anchorNode);
- if(!n||!n.closest||!n.closest(".src,.tgt,.solo")||n.closest("#lk"))return;if(lk&&lkFor==="sel:"+t.replace(/\s+/g," "))return;showSelection(s)}
+ var t=s.toString().trim();if(t.length<2||t.length>5000)return;var n=s.anchorNode&&(s.anchorNode.nodeType===3?s.anchorNode.parentElement:s.anchorNode);
+ if(!n||!n.closest||!n.closest("main")||n.closest("#lk"))return;var now=selectedParts(s).map(function(x){return x.text}).join(" ");if(!now||lk&&lkFor==="sel:"+now)return;showSelection(s)}
 d.addEventListener("selectionchange",function(){clearTimeout(selTimer);selTimer=setTimeout(checkSelection,tapPointer?600:250)});
 d.addEventListener("mousedown",function(e){if(lk&&!e.target.closest("#lk")){selPinned=false;hide()}});
 d.addEventListener("keydown",function(e){if(e.key==="Escape"&&(lk||setPanel)){selPinned=false;hide();closeSettings();e.stopPropagation();return}

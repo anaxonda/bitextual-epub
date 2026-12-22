@@ -159,6 +159,9 @@ work in a downloaded file, in the website's preview and in the example:
   word (*chassé* → *chasser*: to hunt, to chase, to drive off). With a model
   set up in ⚙, the meaning in this sentence follows underneath ("was driven
   out"), about $0.0001 a word with gpt-6-luna (December 2026).
+- **A selection stays on its side:** begun in the original, it takes in only the
+  original, however many paragraphs it covers, and the same for the translation.
+  The popup shows each paragraph's counterpart, and Highlight marks each one.
 - **Select a passage:** its paragraph's published translation shows at once,
   with the likely matching sentence underlined (a free guess, from position
   and shared words). With a model, a fresh translation and a short note on

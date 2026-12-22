@@ -534,4 +534,98 @@ for (const [name, type, path] of [
 			});
 		},
 	);
+
+	test(
+		`${name}: a selection stays in its column, over several paragraphs`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				await page.setViewportSize({ width: 1200, height: 900 });
+				await page.click("#view-btn");
+				await page.click('#viewset button[data-layout="side"]');
+				await page.keyboard.press("Escape");
+				// changing the layout keeps the reader's place for a moment
+				await page.waitForTimeout(600);
+				// a chapter's heading and the paragraph below it, both translated
+				const ids = await page.evaluate(() => {
+					const pairs = [...document.querySelectorAll(".pair")];
+					const at = pairs.findIndex(
+						(pair, i) =>
+							/Ce que devint Candide/.test(
+								pair.querySelector(".src")?.textContent ?? "",
+							) && pairs[i + 1]?.querySelector(".tgt:not(.none)"),
+					);
+					return [pairs[at]?.id, pairs[at + 1]?.id];
+				});
+				const texts = (side: string) =>
+					page.evaluate(
+						([a, c, s]) =>
+							[a, c].map((id) => {
+								const box = document
+									.querySelector(`#${id} .${s}`)
+									?.cloneNode(true) as HTMLElement;
+								for (const br of box.querySelectorAll("br")) {
+									br.replaceWith(" ");
+								}
+								return (box.textContent ?? "").replace(/\s+/g, " ").trim();
+							}),
+						[ids[0], ids[1], side],
+					);
+				const src = await texts("src");
+				const tgt = await texts("tgt");
+				const drag = async (side: string) => {
+					await page.evaluate((id) => {
+						document
+							.getElementById(id ?? "")
+							?.scrollIntoView({ block: "start" });
+						scrollBy(0, -150);
+					}, ids[0]);
+					await page.waitForTimeout(500);
+					const from = await page.locator(`#${ids[0]} .${side}`).boundingBox();
+					const to = await page.locator(`#${ids[1]} .${side}`).boundingBox();
+					assert.ok(from && to);
+					await page.mouse.move(from.x + 2, from.y + 6);
+					await page.mouse.down();
+					await page.mouse.move(to.x + 60, to.y + 30, { steps: 8 });
+					await page.mouse.move(to.x + to.width - 40, to.y + 70, { steps: 8 });
+					await page.mouse.up();
+					await page.waitForSelector("#lk .pub .para");
+					return page.evaluate(() => ({
+						selected: String(getSelection()).replace(/\s+/g, " ").trim(),
+						paragraphs: [...document.querySelectorAll("#lk .pub .para")].map(
+							(p) => p.textContent,
+						),
+					}));
+				};
+				const inside = (got: string, own: string[], other: string[]) => {
+					assert.ok(got.includes((own[1] ?? "").slice(0, 30)), got);
+					assert.ok(!got.includes((other[0] ?? "").slice(0, 20)), got);
+					assert.ok(!got.includes((other[1] ?? "").slice(0, 20)), got);
+				};
+				const left = await drag("src");
+				inside(left.selected, src, tgt);
+				assert.deepEqual(left.paragraphs, tgt);
+
+				// a highlight in each paragraph, on that side only
+				await page.click('#lk [data-a="hl"]');
+				const marked = () =>
+					page.evaluate(() => [
+						...new Set(
+							[...document.querySelectorAll("mark.hl")].map(
+								(mark) =>
+									`${mark.closest(".pair")?.id} ${mark.closest(".src") ? "src" : "tgt"}`,
+							),
+						),
+					]);
+				assert.deepEqual(await marked(), [`${ids[0]} src`, `${ids[1]} src`]);
+				await page.reload();
+				await page.waitForSelector("mark.hl");
+				assert.deepEqual(await marked(), [`${ids[0]} src`, `${ids[1]} src`]);
+				const right = await drag("tgt");
+				inside(right.selected, tgt, src);
+				assert.deepEqual(right.paragraphs, src);
+			});
+		},
+	);
 }
