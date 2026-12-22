@@ -767,8 +767,9 @@ test(
 		assert.equal(await frame.isVisible("#bt-dl-menu"), false);
 		// reading on: the reader keeps its place under the id, and the library says where
 		await frame.evaluate(() => {
-			const chapter = document.querySelectorAll("section.chapter")[3];
-			chapter?.scrollIntoView();
+			// halfway: a place near the start can round to 0%
+			const chapters = document.querySelectorAll("section.chapter");
+			chapters[Math.floor(chapters.length / 2)]?.scrollIntoView();
 			window.dispatchEvent(new Event("scroll"));
 		});
 		// (a place kept on load is at the start: wait for the scrolled one)
