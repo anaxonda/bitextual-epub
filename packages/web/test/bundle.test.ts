@@ -751,6 +751,7 @@ test(
 				"Web page (.html)",
 				"Original file",
 				"Only some chapters…",
+				"Audiobook (MP3)… Needs a speech key",
 			],
 		);
 		await frame.click('#bt-dl-menu button[data-format="pdf"]');

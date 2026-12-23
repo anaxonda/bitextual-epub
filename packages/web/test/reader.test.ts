@@ -113,6 +113,67 @@ async function opened(
 	}
 }
 
+/** Silence as an MP3 of this many seconds: 64 kbit/s, 24 kHz, mono. */
+function silentMp3(seconds: number): Buffer {
+	const frames = Math.max(1, Math.round((seconds * 24_000) / 576));
+	const out = Buffer.alloc(frames * 192);
+	for (let i = 0; i < frames; i++) {
+		out.set([0xff, 0xf3, 0x84, 0xc4], i * 192);
+	}
+	return out;
+}
+
+/** A device with a French and an English voice that only note what they're given. */
+function fakeVoices() {
+	type Utterance = {
+		text: string;
+		lang: string;
+		onstart?: () => void;
+		onend?: () => void;
+	};
+	const w = window as unknown as Record<string, unknown>;
+	const said: { text: string; lang: string }[] = [];
+	let now: Utterance | null = null;
+	class Said {
+		text: string;
+		lang = "";
+		constructor(text: string) {
+			this.text = text;
+		}
+	}
+	const voice = (lang: string) => ({
+		name: `Test ${lang.slice(0, 2)}`,
+		voiceURI: `Test ${lang.slice(0, 2)}`,
+		lang,
+		localService: true,
+		default: lang === "en-US",
+	});
+	const synth = {
+		get speaking() {
+			return now != null;
+		},
+		pending: false,
+		getVoices: () => [voice("fr-FR"), voice("en-US")],
+		speak(u: Utterance) {
+			now = u;
+			said.push({ text: u.text, lang: u.lang });
+			u.onstart?.();
+		},
+		cancel() {
+			now = null;
+		},
+		addEventListener() {},
+	};
+	Object.defineProperty(window, "speechSynthesis", { value: synth });
+	Object.defineProperty(window, "SpeechSynthesisUtterance", { value: Said });
+	w["said"] = said;
+	w["finish"] = () => {
+		const u = now;
+		now = null;
+		u?.onend?.();
+	};
+}
+
 async function download(page: Page, click: () => Promise<void>) {
 	const [file] = await Promise.all([page.waitForEvent("download"), click()]);
 	const path = await file.path();
@@ -132,6 +193,213 @@ for (const [name, type, path] of [
 ] as const) {
 	const skip = !path && `no ${name}`;
 
+	test(`${name}: read aloud with the device's voices`, { skip }, async () => {
+		await opened(type, path, async (open) => {
+			const page = await open(candide);
+			await page.addInitScript(fakeVoices);
+			await page.reload();
+			await page.waitForSelector("#bt-listen");
+			const said = () =>
+				page.evaluate(
+					() =>
+						(window as unknown as { said: { text: string; lang: string }[] })
+							.said,
+				);
+			const finish = () =>
+				page.evaluate(() =>
+					(window as unknown as { finish: () => void }).finish(),
+				);
+			// far-off blocks take their height as they come near: twice, to land on it
+			for (let i = 0; i < 3; i++) {
+				await page.evaluate(() => {
+					document.getElementById("p62")?.scrollIntoView();
+					scrollBy(0, -70);
+				});
+				await page.waitForTimeout(250);
+			}
+			// the key: the toolbar with the button is hidden after scrolling down
+			assert.equal(
+				await page.getAttribute("#bt-listen", "aria-label"),
+				"Read aloud",
+			);
+			await page.keyboard.press("l");
+			let list = await said();
+			assert.equal(list.length, 1);
+			assert.equal(list[0]?.lang, "fr-FR");
+			assert.match(list[0]?.text ?? "", /^Candide, plus ému encore/);
+			await finish();
+			list = await said();
+			assert.match(list[1]?.text ?? "", /^Le fantôme le regarda/);
+			// pause says nothing more; play says the sentence again
+			await page.keyboard.press("l");
+			await finish();
+			assert.equal((await said()).length, 2);
+			await page.keyboard.press("l");
+			list = await said();
+			assert.equal(list[2]?.text, list[1]?.text);
+			// the translation, from the same paragraph, in its own language
+			await page.click('[data-spk="set"]');
+			await page.selectOption("[data-spk-read]", "both");
+			for (let i = 0; i < 40 && (await said()).at(-1)?.lang !== "en-US"; i++) {
+				await finish();
+				await page.waitForTimeout(5);
+			}
+			assert.equal((await said()).at(-1)?.lang, "en-US");
+			assert.deepEqual(
+				await page.$$eval(".spk-voices select", (x) =>
+					x.map((s) => (s as HTMLSelectElement).value),
+				),
+				["Test fr", "Test en"],
+			);
+			// in pages, the page follows the voice
+			await page.selectOption("[data-spk-read]", "src");
+			await page.keyboard.press("Escape");
+			await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+			await page.keyboard.press("g");
+			await page.waitForTimeout(300);
+			const before = await page.textContent("#pgstat span");
+			for (let i = 0; i < 60; i++) {
+				await finish();
+				await page.waitForTimeout(100);
+				if ((await page.textContent("#pgstat span")) !== before) {
+					break;
+				}
+			}
+			assert.notEqual(await page.textContent("#pgstat span"), before);
+			await page.click('[data-spk="close"]');
+			assert.equal(await page.isVisible("#bt-player"), false);
+		});
+	});
+
+	test(
+		`${name}: a speech service reads a chapter and makes an audiobook`,
+		{
+			skip,
+			timeout: 90_000,
+		},
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				page.setDefaultTimeout(8000);
+				const asked: { text: string; language: string; voice_id: string }[] =
+					[];
+				const cors = {
+					"access-control-allow-origin": "*",
+					"access-control-allow-headers": "*",
+				};
+				let refuse = 0;
+				await page.route("https://api.x.ai/**", async (route) => {
+					const request = route.request();
+					if (request.method() === "OPTIONS") {
+						await route.fulfill({ status: 204, headers: cors });
+					} else if (request.url().endsWith("/tts/voices")) {
+						await route.fulfill({
+							headers: cors,
+							json: { voices: [{ voice_id: "ara", name: "Ara" }] },
+						});
+					} else if (refuse-- > 0) {
+						await route.fulfill({ status: 429, headers: cors, body: "{}" });
+					} else {
+						const body = request.postDataJSON();
+						asked.push(body);
+						await route.fulfill({
+							headers: { ...cors, "content-type": "audio/mpeg" },
+							body: silentMp3(body.text.length / 14),
+						});
+					}
+				});
+				// greyed out without a key, and says where to put one
+				await page.click("#bt-dl-toggle");
+				assert.equal(
+					await page.getAttribute("[data-audiobook]", "aria-disabled"),
+					"true",
+				);
+				await page.click("[data-audiobook]", { force: true });
+				assert.match(
+					(await page.textContent(".spk-msg")) ?? "",
+					/need a speech key/,
+				);
+				await page.fill(".spk-key input", "test-key");
+				await page.press(".spk-key input", "Tab");
+				await page.waitForFunction(() =>
+					/^This chapter: /.test(
+						document.querySelector(".spk-est")?.textContent ?? "",
+					),
+				);
+				assert.equal(asked.length, 0, "nothing is bought before play");
+				await page.click('[data-spk="close"]');
+				// a chapter: made as one sound, a busy service asked again
+				await page.click("#toc-toggle");
+				await page.click('#toc a[href="#c10"]');
+				await page.waitForTimeout(600);
+				await page.keyboard.press("l");
+				await page.waitForFunction(() =>
+					/^This chapter: about \$0\.\d\d \(/.test(
+						document.querySelector(".spk-est")?.textContent ?? "",
+					),
+				);
+				assert.equal(asked.length, 0);
+				refuse = 1;
+				await page.click('[data-spk="play"]');
+				await page.waitForFunction(
+					() =>
+						document
+							.querySelector('[data-spk="play"]')
+							?.getAttribute("aria-label") === "Pause" &&
+						(document.querySelector(".spk-msg") as HTMLElement).hidden,
+					undefined,
+					{ timeout: 20_000 },
+				);
+				assert.ok(asked.length > 1, JSON.stringify(asked));
+				assert.ok(
+					asked.every((a) => a.language === "fr" && a.text.length <= 1200),
+				);
+				assert.match(asked.map((a) => a.text).join(" "), /Candide, plus ému/);
+				const paid = asked.length;
+				await page.click('[data-spk="play"]');
+				// heard again, or moved about in: not bought again
+				await page.click('[data-spk="next"]');
+				await page.click('[data-spk="play"]');
+				await page.waitForTimeout(500);
+				await page.click('[data-spk="play"]');
+				assert.equal(asked.length, paid);
+				await page.click('[data-spk="close"]');
+				// the audiobook: that chapter and the next
+				await page.click("#bt-dl-toggle");
+				await page.click("[data-audiobook]");
+				await page.click('#bt-audio [data-all="0"]');
+				await page.click('#bt-audio li[data-n="9"]');
+				await page.waitForFunction(() =>
+					/^Already made/.test(
+						document.querySelector("#bt-audio .total")?.textContent ?? "",
+					),
+				);
+				await page.click('#bt-audio li[data-n="10"]');
+				await page.waitForFunction(() =>
+					/^Cost: .*the rest is already made/.test(
+						document.querySelector("#bt-audio .total")?.textContent ?? "",
+					),
+				);
+				const file = await download(page, () =>
+					page.click("#bt-audio [data-go]"),
+				);
+				assert.match(file.name, /\.audiobook\.zip$/);
+				const zip = await JSZip.loadAsync(file.bytes);
+				const names = Object.keys(zip.files);
+				assert.equal(names.length, 2);
+				assert.match(names[0] ?? "", /^10 - CHAPITRE IV.*\.mp3$/);
+				const mp3 = await zip.file(names[0] ?? "")?.async("uint8array");
+				assert.equal(new TextDecoder().decode(mp3?.slice(0, 3)), "ID3");
+				assert.ok((mp3?.length ?? 0) > 100_000);
+				assert.equal(
+					new Set(asked.map((a) => a.text)).size,
+					asked.length,
+					"no text is bought twice",
+				);
+			});
+		},
+	);
+
 	test(
 		`${name}: a reader on its own makes every EPUB itself`,
 		{ skip, timeout: 300_000 },
@@ -148,6 +416,7 @@ for (const [name, type, path] of [
 					"EPUB, translation only",
 					"PDF (print)",
 					"Only some chapters…",
+					"Audiobook (MP3)… Needs a speech key",
 				]);
 				const made: Record<string, Uint8Array> = {};
 				for (const format of ["footnote", "inline", "plain", "translation"]) {
@@ -229,7 +498,12 @@ for (const [name, type, path] of [
 					await solo.$$eval("#bt-dl-menu button", (buttons) =>
 						buttons.map((b) => b.textContent),
 					),
-					["EPUB", "PDF (print)", "Only some chapters…"],
+					[
+						"EPUB",
+						"PDF (print)",
+						"Only some chapters…",
+						"Audiobook (MP3)… Needs a speech key",
+					],
 				);
 				await solo.click("#bt-dl-toggle");
 				const plainFile = await download(solo, () =>

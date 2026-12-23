@@ -154,6 +154,22 @@ reader's ¶ setting), EPUB of the original only, EPUB of the translation only, o
 PDF (print). **Only some chapters…** picks chapters from a list (Shift-click
 for a range). A book without translations offers just "EPUB".
 
+**Read aloud and audiobooks.** The headphones button (or L) reads from the top of
+the screen, or from selected text, and marks the sentence it is on. It reads the
+original, the translation, or both in turn.
+
+- **This device's voices** are free. They stop when a phone's screen locks, so the
+  screen is kept on while they read.
+- **xAI, ElevenLabs or OpenRouter**, with your own key. The cost of the chapter and
+  of the whole book is shown before anything is made. Audio is made a chapter at a
+  time by default, as one MP3 that plays on with the screen locked; by paragraph
+  or sentence starts sooner. The text goes straight from the page to the service.
+- **Audiobook (MP3)…** in the Download menu makes chosen chapters or the whole book,
+  one MP3 each, with the cost as you choose. It needs one of those keys.
+
+Audio already made is kept in the browser: hearing it again, or finishing a
+stopped audiobook, isn't paid for twice.
+
 **Definitions and translations in the reader.** Both are off until used, and
 work in a downloaded file, in the website's preview and in the example:
 

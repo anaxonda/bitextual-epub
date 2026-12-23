@@ -406,6 +406,7 @@ test(
 				"translation",
 				"reader-html",
 				"original",
+				null,
 				null, // Only some chapters…
 			],
 		);
