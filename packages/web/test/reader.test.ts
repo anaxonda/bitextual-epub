@@ -910,6 +910,119 @@ for (const [name, type, path] of [
 		},
 	);
 
+	test(
+		`${name}: reveal by the marker, with the translation where it was asked for`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				await page.setViewportSize({ width: 1300, height: 900 });
+				const choose = async (selector: string) => {
+					await page.click("#view-btn");
+					await page.click(`#viewset ${selector}`);
+					await page.keyboard.press("Escape");
+				};
+				await choose('.seg button[data-layout="reveal"]');
+				const id = await page.evaluate(() => {
+					const pair = [...document.querySelectorAll(".pair")].find((p) =>
+						/Il y avait en Vestphalie/.test(p.textContent ?? ""),
+					);
+					pair?.scrollIntoView({ block: "center" });
+					return pair?.id;
+				});
+				await page.waitForTimeout(400);
+				const pair = page.locator(`#${id}`);
+				const marker = pair.locator(".rvm");
+				const target = pair.locator(".tgt");
+				const place = async () => {
+					const a = await pair.locator(".src").boundingBox();
+					const z = await target.boundingBox();
+					return !a || !z
+						? "none"
+						: z.x > a.x + a.width - 1
+							? "beside"
+							: z.y >= a.y + a.height - 1
+								? "below"
+								: "over";
+				};
+				// auto, on a wide screen: beside, and the text stays where it was
+				const at = await pair.locator(".src").boundingBox();
+				assert.equal(await place(), "none");
+				await marker.click();
+				assert.equal(await place(), "beside");
+				const now = await pair.locator(".src").boundingBox();
+				assert.deepEqual([now?.x, now?.width], [at?.x, at?.width]);
+				assert.equal(await marker.getAttribute("aria-expanded"), "true");
+				await marker.click();
+				assert.equal(await place(), "none");
+				// anywhere in the paragraph does it too, but not while words open definitions
+				await pair.locator(".src").click({ position: { x: 60, y: 12 } });
+				assert.equal(await place(), "beside");
+				await marker.click();
+				await page.route("https://*.wiktionary.org/**", (route) =>
+					route.fulfill({ status: 404, body: "" }),
+				);
+				await page.keyboard.press("d");
+				await pair.locator(".src").click({ position: { x: 60, y: 12 } });
+				assert.equal(await place(), "none");
+				await marker.click();
+				assert.equal(await place(), "beside");
+				await marker.click();
+				await page.keyboard.press("d");
+				await page.mouse.move(2, 400);
+				// below, by choice, and on a narrow screen
+				await choose('button[data-rvat="below"]');
+				await marker.click();
+				assert.equal(await place(), "below");
+				await choose('button[data-rvat="beside"]');
+				assert.equal(await place(), "beside");
+				await page.setViewportSize({ width: 390, height: 700 });
+				await page.waitForTimeout(250);
+				assert.equal(await place(), "below");
+				await marker.click();
+				// a popup: nothing moves; the marker, × or a tap away closes it
+				await choose('button[data-rvat="popup"]');
+				await marker.scrollIntoViewIfNeeded();
+				const popup = page.locator("#fnpop.rvp");
+				const height = await page.evaluate(
+					() => document.documentElement.scrollHeight,
+				);
+				await marker.click();
+				assert.match(await popup.innerText(), /In a castle of Westphalia/);
+				assert.equal(await place(), "none");
+				assert.equal(
+					await page.evaluate(() => document.documentElement.scrollHeight),
+					height,
+				);
+				await marker.click();
+				assert.equal(await popup.count(), 0);
+				await marker.click();
+				await popup.locator(".lkx").click();
+				assert.equal(await popup.count(), 0);
+				// the marker only: the paragraph itself does nothing
+				await choose('button[data-rvby="marker"]');
+				await pair.locator(".src").click({ position: { x: 60, y: 12 } });
+				assert.equal(await popup.count(), 0);
+				// kept
+				await page.reload();
+				await page.waitForSelector("#bt-dl-toggle");
+				assert.equal(await page.locator(".rvm").first().isVisible(), true);
+				await page.click("#view-btn");
+				assert.deepEqual(
+					await page
+						.locator("#viewset [data-rvat].on, #viewset [data-rvby].on")
+						.allInnerTexts(),
+					["↔\ufe0e only", "Popup"],
+				);
+				// it isn't part of the book's text
+				assert.doesNotMatch(
+					(await page.locator("main").textContent()) ?? "",
+					/↔|Show translation/,
+				);
+			});
+		},
+	);
+
 	test(`${name}: some chapters as a PDF`, { skip }, async () => {
 		await opened(type, path, async (open) => {
 			const page = await open(candide);

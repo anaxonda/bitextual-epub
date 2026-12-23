@@ -106,6 +106,8 @@ function endpoint(){return cfg.provider==="openai"?"https://api.openai.com/v1/ch
 
 var defBtn=d.getElementById("define"),setBtn=d.getElementById("lookup-settings");
 if(defBtn&&!defBtn.querySelector("svg"))defBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.87 15.07l-2.54-2.51.03-.03c1.74-1.94 2.98-4.17 3.71-6.53H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg>';
+// drawn, not a character: phones show ⚙ as a coloured emoji
+if(setBtn)setBtn.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5A3.5 3.5 0 1 1 13 8.5a3.5 3.5 0 0 1 0 7z"/></svg>';
 function setDefine(on){cfg.define=on;sset(P+"define",on?"1":null);b.classList.toggle("define-on",on);defBtn.classList.toggle("on",on);defBtn.setAttribute("aria-pressed",on?"true":"false");
  defBtn.title=on?"Definitions on: rest the pointer on a word (D)":"Definitions: off (D)";if(!on)hide()}
 defBtn.onclick=function(){setDefine(!cfg.define)};
@@ -219,8 +221,8 @@ function googleWord(word,from,to){var k="gw:"+from+":"+to+":"+word,c=cached(k);i
   .then(function(j){var t=((j&&j[0])||[]).map(function(x){return x&&x[0]||""}).join("").trim();if(!t)throw new Error("no translation");
    var v={t:t,more:((j&&j[1])||[]).slice(0,3).map(function(x){return {pos:String(x[0]||""),words:(x[1]||[]).slice(0,5).map(String)}})};keep(k,v);return v})})}
 function googleInto(ai,text,rect,selW){ai.textContent="";ai.appendChild(el("div","lbl","Google Translate"));var tr=el("div",null,"…");ai.appendChild(tr);
- var more=el("button","link","Set a model in ⚙ to have passages explained too");more.onclick=function(){openSettings()};
- google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect);if(selW)keepWord(selW,{tr:t,now:true})}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙.";ai.appendChild(more);place(rect)})}
+ var more=el("button","link","Set a model in ⚙︎ to have passages explained too");more.onclick=function(){openSettings()};
+ google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect);if(selW)keepWord(selW,{tr:t,now:true})}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙︎.";ai.appendChild(more);place(rect)})}
 
 // ---- the popup
 var lk=null,lkFor=null,hideTimer=null;
@@ -255,7 +257,7 @@ function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
    if(r.base&&r.baseSenses.length){body.appendChild(el("div","form",r.form));body.appendChild(el("div","hw",r.base));renderSenses(body,r.baseSenses,2)}else if(r.senses.length)renderSenses(body,r.senses,3);
    else{body.appendChild(el("div","muted","Not found in the "+langName(lang)+" Wiktionary."));ways();return}
    var s=(r.base&&r.baseSenses.length?r.baseSenses:r.senses).slice(0,2).map(function(x){return x.defs.slice(0,2).join("; ")}).join(" · ");keepWord(w,{def:(r.base&&r.baseSenses.length?r.form+" ":"")+s});
-   var a=el("a","src-link",langName(lang)+" Wiktionary ↗");a.href="https://"+lang+".wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word);a.target="_blank";a.rel="noopener";body.appendChild(a);ways()})
+   var a=el("a","src-link",langName(lang)+" Wiktionary ↗︎");a.href="https://"+lang+".wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word);a.target="_blank";a.rel="noopener";body.appendChild(a);ways()})
   .catch(function(){if(!current("own"))return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));ways()})}
  function english(){
   wiktionary(w.word,lang).then(function(r){if(!current("en"))return;body.textContent="";
@@ -267,7 +269,7 @@ function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
    else if(own.length||r.senses.length){renderSenses(body,own.length?own:r.senses,3);if(r.base){body.appendChild(el("div","muted","Also: "+r.form))}}
    else body.appendChild(el("div","muted","Not in Wiktionary."));
    keepWord(w,{def:summary(r,own)});
-   var a=el("a","src-link","Wiktionary ↗");a.href="https://en.wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word)+"#"+encodeURIComponent((SRC&&lang===wikiLang(root.getAttribute("data-source-code"))?SRC:TGT).replace(/ /g,"_"));a.target="_blank";a.rel="noopener";body.appendChild(a);ways()}).catch(function(){if(!current("en"))return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));ways()})}
+   var a=el("a","src-link","Wiktionary ↗︎");a.href="https://en.wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word)+"#"+encodeURIComponent((SRC&&lang===wikiLang(root.getAttribute("data-source-code"))?SRC:TGT).replace(/ /g,"_"));a.target="_blank";a.rel="noopener";body.appendChild(a);ways()}).catch(function(){if(!current("en"))return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));ways()})}
  look(wordWay(lang));
  if(useModel){var ai=el("div","ai");ai.appendChild(el("div","lbl","In this sentence"));var t=el("div",null,"…");ai.appendChild(t);pop.appendChild(ai);
   inContext(w.word,w.sentence,w.lang,function(x){if(lkFor===w.key){t.textContent=x;place(w.rect)}}).then(function(x){if(x)keepWord(w,{ctx:String(x).trim()})}).catch(function(e){if(lkFor===w.key){t.className="err";t.textContent=e.message}})}}

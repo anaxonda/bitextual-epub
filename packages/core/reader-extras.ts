@@ -77,7 +77,7 @@ var lastY=scrollY,upBy=0,downBy=0;
 addEventListener("scroll",function(){if(pgOn)return;var y=scrollY,dy=y-lastY;lastY=y;if(y<40){showBar(true);upBy=downBy=0;return}
  if(dy>0){downBy+=dy;upBy=0;if(downBy>30)showBar(false)}else if(dy<0){upBy-=dy;downBy=0;if(upBy>50)showBar(true)}},{passive:true});
 function tapToggles(e){if(!autoHide||e.defaultPrevented||e.button)return false;var t=e.target;if(!t.closest||!(t===b||t.closest("main"))||t.closest("a,button,input,select,textarea,label,mark.hl,video,audio,.chapter-nav"))return false;
- var s=getSelection();if(s&&!s.isCollapsed&&String(s).trim())return false;if(b.classList.contains("layout-reveal")&&t.closest(".pair"))return false;
+ var s=getSelection();if(s&&!s.isCollapsed&&String(s).trim())return false;if(rvTaps()&&t.closest(".pair"))return false;
  if(b.classList.contains("define-on")&&!matchMedia("(hover:hover) and (pointer:fine)").matches)return false;var w=innerWidth;return e.clientX>w/3&&e.clientX<2*w/3}
 d.addEventListener("click",function(e){if(pgNoTurn&&pgOn)return;if(tapToggles(e))showBar(b.classList.contains("bar-off"))});
 d.addEventListener("mousemove",function(e){if(e.clientY<12&&b.classList.contains("bar-off"))showBar(true)},{passive:true});
@@ -102,7 +102,7 @@ function closeDialog(x){if(!x||x.hidden)return;x.hidden=true;if(lastFocus&&lastF
 d.addEventListener("keydown",function(e){if(e.key!=="Escape")return;var open=d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#hlpop:not([hidden])");if(open){closeDialog(open);e.stopPropagation();e.preventDefault()}},true);
 d.addEventListener("pointerdown",function(e){var open=d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#hlpop:not([hidden])");if(open&&!e.target.closest("#bt-chap,#bt-notes,#bt-keys,#hlpop,#bt-dl-menu,.bt-pop,#lkset,#toc"))closeDialog(open)},true);
 function sectionTitle(el){var s=el&&el.closest&&el.closest(".chapter");return s?(s.getAttribute("data-title")||""):""}
-function jumpTo(id){var t=d.getElementById(id);if(!t)return;var p=t.closest(".pair");if(p&&b.classList.contains("layout-reveal")&&!p.classList.contains("shown")){p.classList.add("shown");pgDirty(p)}toggleToc(false);reveal(t,{block:"center"});flash(t)}
+function jumpTo(id){var t=d.getElementById(id);if(!t)return;var p=t.closest(".pair");if(p&&b.classList.contains("layout-reveal")&&!p.classList.contains("shown")){rvShow(p,true);pgDirty(p)}toggleToc(false);reveal(t,{block:"center"});flash(t)}
 
 // ==== downloads
 var dlWrap=d.getElementById("bt-download"),dlMenuEl=null,pristine=null;
@@ -323,9 +323,9 @@ refreshNotes();
 
 // ==== tap to reveal: all of a chapter, or none; remembered
 var shownIds=(store.get("shown")||"").split(",").filter(Boolean);
-shownIds.forEach(function(id){var p=d.getElementById(id);if(p&&p.classList.contains("pair"))p.classList.add("shown")});
+shownIds.forEach(function(id){var p=d.getElementById(id);if(p&&p.classList.contains("pair"))rvShow(p,true)});
 function saveShown(){var ids=[].map.call(d.querySelectorAll(".pair.shown"),function(p){return p.id});store.set("shown",ids.join(","))}
-function revealChapter(on){var c=chapters[currentChapter()];if(on&&c){[].forEach.call(c.querySelectorAll(".pair"),function(p){p.classList.add("shown")})}else if(!on){[].forEach.call(d.querySelectorAll(".pair.shown"),function(p){p.classList.remove("shown")})}saveShown();if(pgOn){pgCache={};pgGoto(pgAnchor,pgAnchorY)}}
+function revealChapter(on){var c=chapters[currentChapter()];if(on&&c){[].forEach.call(c.querySelectorAll(".pair"),function(p){rvShow(p,true)})}else if(!on){[].forEach.call(d.querySelectorAll(".pair.shown"),function(p){rvShow(p,false)})}saveShown();if(pgOn){pgCache={};pgGoto(pgAnchor,pgAnchorY)}}
 // More: the toolbar, full screen, the keys (highlights and words are in Contents)
 if(hdr){var mb=d.createElement("button");mb.id="more-btn";mb.textContent="⋯";mb.title="More";mb.setAttribute("aria-label","More");hdr.appendChild(mb);
  morePanel=popPanel(mb,"moreset","More",'<div class="row bar-row"><span>Toolbar</span><div class="opts"><button data-ah="1" title="Hide the toolbar while reading; scroll up, tap the middle or, in pages, Menu brings it back">Auto-hide</button><button data-ah="0" title="Keep the toolbar in view">Always</button></div></div><button class="item" data-open="keys">Keyboard shortcuts (?)</button>');

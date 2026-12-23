@@ -128,7 +128,11 @@ book, such as a contents page, work.
 The toolbar slides away while you read and comes back when you scroll up, tap
 the middle of the page or move the pointer to the top (Aa → Toolbar → Always
 keeps it); a thin progress line stays. **⛶** (or F) goes full screen where the
-browser allows it. In tap-to-reveal, Aa → **Show chapter** reveals every
+browser allows it. In tap-to-reveal, the ↔ after a paragraph shows its translation;
+a tap anywhere in the paragraph does too, unless definitions are on (or you choose
+**↔ only**). View also sets where it appears: **Below**, **Beside** (on wide screens),
+in a **Popup** that moves nothing, or **Auto** (beside on wide screens, else below).
+View → **Show chapter** reveals every
 translation of the chapter and **Hide all** hides them again; what you revealed
 is remembered.
 
