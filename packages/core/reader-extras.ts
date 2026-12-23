@@ -64,7 +64,7 @@ body:not(.layout-reveal) .reveal-row{display:none}
 #moreset .item{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px 6px;color:var(--text);cursor:pointer;font:inherit}#moreset .item:hover{background:var(--hover)}
 #toc .toc-more{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}#toc .toc-more button{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 20px;color:var(--text);cursor:pointer;font:15px/1.35 system-ui,sans-serif}#toc .toc-more button:hover{background:var(--hover)}
 #bt-toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:14px system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:calc(100vw - 32px)}
-@media print{#bt-chap,#bt-notes,#bt-keys,#hlpop,#bt-toast,#bt-fs{display:none}mark.hl{background:none;text-decoration:underline}}
+@media print{.chapter.noprint{display:none!important}#bt-chap,#bt-notes,#bt-keys,#hlpop,#bt-toast,#bt-fs{display:none}mark.hl{background:none;text-decoration:underline}}
 `;
 
 const EXTRAS_SCRIPT = String.raw`
@@ -135,7 +135,8 @@ function dlSetup(){var formats,chap=false;
 var EPUB_SUFFIX={footnote:"",inline:".inline",plain:".original",translation:".translation"};
 function dlRequest(format,chosen){var msg={type:"download",format:format,paragraphBreaks:breaks};if(chosen)msg.chapters=chosen;
  if(inFrame){parent.postMessage(msg,"*");return}
- if(format==="pdf"){toggleToc(false);setTimeout(function(){print()},50);return}
+ if(format==="pdf"){toggleToc(false);chapters.forEach(function(c,i){c.classList.toggle("noprint",Boolean(chosen)&&chosen.indexOf(i+1)<0)});
+  addEventListener("afterprint",function(){chapters.forEach(function(c){c.classList.remove("noprint")})},{once:true});setTimeout(function(){print()},50);return}
  if(format==="reader-html"){if(pristine)saveBlob(new Blob([pristine],{type:"text/html"}),fileBase()+".html");return}
  toast("Making the EPUB…");
  makeEpub(format,chosen,breaks).then(function(bytes){saveBlob(new Blob([bytes],{type:"application/epub+zip"}),fileBase()+(plainBook&&format==="plain"?"":EPUB_SUFFIX[format]||"")+".epub");toast("EPUB saved.")})
@@ -143,8 +144,10 @@ function dlRequest(format,chosen){var msg={type:"download",format:format,paragra
 // the chapters to download: a list to tick (Shift-click for a range)
 var chapAnchor=null;
 function openChapters(){var x=dialog("bt-chap","Download some chapters");
- if(!x.querySelector(".dlg-list")){var formats=inFrame?[].map.call(dlMenuEl.querySelectorAll("[data-format]"),function(y){return y.getAttribute("data-format")}).filter(function(f){return f!=="original"&&f.indexOf("pdf")!==0}):EPUB_FORMATS.slice();
-  x.insertAdjacentHTML("beforeend",'<div class="dlg-row"><button data-all="1">All</button><button data-all="0">None</button><span class="dlg-note" aria-live="polite"></span></div><ul class="dlg-list" role="group" aria-label="Chapters"></ul><p class="dlg-note">Click to tick a chapter; Shift-click ticks or clears a range.</p><div class="dlg-row"><select aria-label="Format">'+formats.map(function(f){return '<option value="'+f+'">'+esc(dlLabel(f))+'</option>'}).join("")+'</select><button class="primary" data-go>Download</button></div>');
+ if(!x.querySelector(".dlg-list")){var formats=inFrame?[].map.call(dlMenuEl.querySelectorAll("[data-format]"),function(y){return y.getAttribute("data-format")}).filter(function(f){return f!=="original"}):EPUB_FORMATS.concat(["pdf"]);
+  // named as in the menu, which knows every style of PDF
+  var named=function(f){var y=dlMenuEl&&dlMenuEl.querySelector('[data-format="'+f+'"]');return y&&y.textContent.trim()||dlLabel(f)};
+  x.insertAdjacentHTML("beforeend",'<div class="dlg-row"><button data-all="1">All</button><button data-all="0">None</button><span class="dlg-note" aria-live="polite"></span></div><ul class="dlg-list" role="group" aria-label="Chapters"></ul><p class="dlg-note">Click to tick a chapter; Shift-click ticks or clears a range.</p><div class="dlg-row"><select aria-label="Format">'+formats.map(function(f){return '<option value="'+f+'">'+esc(named(f))+'</option>'}).join("")+'</select><button class="primary" data-go>Download</button></div>');
   var list=x.querySelector(".dlg-list");
   chapters.forEach(function(c,i){var li=d.createElement("li");li.setAttribute("role","checkbox");li.tabIndex=0;li.setAttribute("aria-checked","false");li.setAttribute("data-n",String(i+1));
    li.innerHTML='<span class="box" aria-hidden="true"></span><span class="ct"></span><span class="cm"></span>';li.querySelector(".ct").textContent=c.getAttribute("data-title")||("Part "+(i+1));li.querySelector(".cm").textContent=c.querySelectorAll(".pair,.solo").length+" ¶";list.appendChild(li)});
@@ -264,7 +267,7 @@ function selectionActions(pop,range,onDone,copy){var row=d.createElement("div");
   else if(a==="save"){var t=row.querySelector("textarea").value.trim();if(addHighlight(range,t)){toast("Note kept.");if(onDone)onDone()}}
   else if(a==="copy"||a==="both"){copy.copy(a==="both"?copy.both():copy.own());toast(a==="both"?"Copied, with the translation.":"Copied.")}
   else if(a==="cancel"){if(onDone)onDone()}});
- pop.insertBefore(row,pop.firstChild)}
+ var cx=pop.querySelector(".lkx");pop.insertBefore(row,cx?cx.nextSibling:pop.firstChild)}
 // a highlight tapped: its note, to change or delete
 var hlPop=null;
 d.addEventListener("click",function(e){var m=e.target.closest&&e.target.closest("mark.hl");if(!m||e.defaultPrevented)return;var s=getSelection();if(s&&!s.isCollapsed)return;

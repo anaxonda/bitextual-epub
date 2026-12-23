@@ -35,8 +35,8 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 .seg button:first-child{border-radius:8px 0 0 8px}
 .seg button:last-child{border-radius:0 8px 8px 0}
 .seg button.on{background:var(--panel);color:var(--accent)}
-#toc{position:fixed;top:0;bottom:0;left:0;width:300px;max-width:85vw;z-index:40;background:var(--panel);border-right:1px solid var(--line);overflow:auto;transform:translateX(-100%);transition:transform .2s;padding:16px 0}
-body.toc-open #toc{transform:none}
+#toc{position:fixed;top:0;bottom:0;left:0;width:300px;max-width:85vw;z-index:40;background:var(--panel);border-right:1px solid var(--line);overflow:auto;visibility:hidden;transform:translateX(-100%);transition:transform .2s,visibility 0s .2s;padding:16px 0}
+body.toc-open #toc{visibility:visible;transform:none;transition:transform .2s}
 .toc-head{font:600 13px system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:0 20px 8px}
 #toc ol{list-style:none;margin:0;padding:0}
 #toc a{display:block;padding:6px 20px;color:var(--text);text-decoration:none;font:15px/1.35 system-ui,sans-serif}
@@ -137,7 +137,7 @@ footer a{color:var(--muted)}
 @media (max-width:1100px){.bar-title{visibility:hidden}}
 #define svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:currentColor}#define.on{color:var(--accent);border-color:var(--accent)}
 #text-settings{font-family:Georgia,serif;font-size:15px}.bar button[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
-.bt-pop{box-sizing:border-box;max-height:calc(100vh - 80px);overflow:auto;position:fixed;top:58px;right:12px;z-index:45;width:min(19em,calc(100vw - 24px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:12px 14px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+.bt-pop{box-sizing:border-box;max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;overscroll-behavior:contain;position:fixed;top:58px;right:12px;z-index:45;width:min(19em,calc(100vw - 24px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:12px 14px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
 .bt-pop[hidden]{display:none}.bt-pop .row{margin:6px 0 10px}.bt-pop .row>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
 .bt-pop .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .seg button{background:transparent;border:1px solid var(--line);padding:6px 4px;cursor:pointer}.bt-pop .opts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .opts button{background:transparent;border:1px solid var(--line);margin-left:-1px;padding:6px 4px;cursor:pointer;border-radius:0}.bt-pop .opts button:first-child{border-radius:8px 0 0 8px;margin-left:0}.bt-pop .opts button:last-child{border-radius:0 8px 8px 0}
 .bt-pop .opts button.on,.bt-pop .seg button.on{background:var(--bg);color:var(--accent)}.bt-pop .size{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
@@ -221,7 +221,14 @@ footer a{color:var(--muted)}
 #lk .muted,#lkset .muted{color:var(--muted);font-size:.85em}
 #lk .err{color:#d66}
 #lk button.link,#lkset button.link{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit}
-#lkset{position:fixed;right:12px;top:58px;max-width:min(24em,calc(100vw - 24px))}
+#lkset{position:fixed;right:12px;top:58px;box-sizing:border-box;width:max-content;max-width:min(24em,calc(100vw - 24px));max-height:calc(100vh - var(--top,58px) - 12px);max-height:calc(100dvh - var(--top,58px) - 12px - env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#lk{overscroll-behavior:contain}
+.lkx{position:sticky;top:0;float:right;z-index:1;width:32px;height:32px;margin:-.45em -.6em 0 .4em;padding:0;border:0;border-radius:8px;background:var(--panel);color:var(--muted);font:20px/1 system-ui,sans-serif;cursor:pointer}
+.lkx:hover{color:var(--text)}
+#lk .ways{display:flex;flex-wrap:wrap;gap:.3em 1em;margin-top:.5em;font-size:.88em}
+#lk .big{font-size:1.1em}
+/* iPhones zoom the page in on a field with smaller text */
+@media (pointer:coarse){#lkset input[type=text],#lkset input[type=password],#lkset select{font-size:16px}.lkx{width:40px;height:40px}}
 #lkset h3{margin:0 0 .5em;font-size:1em}
 #lkset label{display:block;margin:.45em 0}
 #lkset input[type=text],#lkset input[type=password],#lkset select{width:100%;box-sizing:border-box;margin-top:.2em;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px 7px;font:inherit}
@@ -295,7 +302,7 @@ body:not(.layout-reveal) .reveal-row{display:none}
 #moreset .item{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px 6px;color:var(--text);cursor:pointer;font:inherit}#moreset .item:hover{background:var(--hover)}
 #toc .toc-more{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}#toc .toc-more button{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 20px;color:var(--text);cursor:pointer;font:15px/1.35 system-ui,sans-serif}#toc .toc-more button:hover{background:var(--hover)}
 #bt-toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:999px;padding:8px 16px;font:14px system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);max-width:calc(100vw - 32px)}
-@media print{#bt-chap,#bt-notes,#bt-keys,#hlpop,#bt-toast,#bt-fs{display:none}mark.hl{background:none;text-decoration:underline}}
+@media print{.chapter.noprint{display:none!important}#bt-chap,#bt-notes,#bt-keys,#hlpop,#bt-toast,#bt-fs{display:none}mark.hl{background:none;text-decoration:underline}}
 </style>
 </head>
 <body class="layout-side">
@@ -1136,7 +1143,8 @@ function dlSetup(){var formats,chap=false;
 var EPUB_SUFFIX={footnote:"",inline:".inline",plain:".original",translation:".translation"};
 function dlRequest(format,chosen){var msg={type:"download",format:format,paragraphBreaks:breaks};if(chosen)msg.chapters=chosen;
  if(inFrame){parent.postMessage(msg,"*");return}
- if(format==="pdf"){toggleToc(false);setTimeout(function(){print()},50);return}
+ if(format==="pdf"){toggleToc(false);chapters.forEach(function(c,i){c.classList.toggle("noprint",Boolean(chosen)&&chosen.indexOf(i+1)<0)});
+  addEventListener("afterprint",function(){chapters.forEach(function(c){c.classList.remove("noprint")})},{once:true});setTimeout(function(){print()},50);return}
  if(format==="reader-html"){if(pristine)saveBlob(new Blob([pristine],{type:"text/html"}),fileBase()+".html");return}
  toast("Making the EPUB…");
  makeEpub(format,chosen,breaks).then(function(bytes){saveBlob(new Blob([bytes],{type:"application/epub+zip"}),fileBase()+(plainBook&&format==="plain"?"":EPUB_SUFFIX[format]||"")+".epub");toast("EPUB saved.")})
@@ -1144,8 +1152,10 @@ function dlRequest(format,chosen){var msg={type:"download",format:format,paragra
 // the chapters to download: a list to tick (Shift-click for a range)
 var chapAnchor=null;
 function openChapters(){var x=dialog("bt-chap","Download some chapters");
- if(!x.querySelector(".dlg-list")){var formats=inFrame?[].map.call(dlMenuEl.querySelectorAll("[data-format]"),function(y){return y.getAttribute("data-format")}).filter(function(f){return f!=="original"&&f.indexOf("pdf")!==0}):EPUB_FORMATS.slice();
-  x.insertAdjacentHTML("beforeend",'<div class="dlg-row"><button data-all="1">All</button><button data-all="0">None</button><span class="dlg-note" aria-live="polite"></span></div><ul class="dlg-list" role="group" aria-label="Chapters"></ul><p class="dlg-note">Click to tick a chapter; Shift-click ticks or clears a range.</p><div class="dlg-row"><select aria-label="Format">'+formats.map(function(f){return '<option value="'+f+'">'+esc(dlLabel(f))+'</option>'}).join("")+'</select><button class="primary" data-go>Download</button></div>');
+ if(!x.querySelector(".dlg-list")){var formats=inFrame?[].map.call(dlMenuEl.querySelectorAll("[data-format]"),function(y){return y.getAttribute("data-format")}).filter(function(f){return f!=="original"}):EPUB_FORMATS.concat(["pdf"]);
+  // named as in the menu, which knows every style of PDF
+  var named=function(f){var y=dlMenuEl&&dlMenuEl.querySelector('[data-format="'+f+'"]');return y&&y.textContent.trim()||dlLabel(f)};
+  x.insertAdjacentHTML("beforeend",'<div class="dlg-row"><button data-all="1">All</button><button data-all="0">None</button><span class="dlg-note" aria-live="polite"></span></div><ul class="dlg-list" role="group" aria-label="Chapters"></ul><p class="dlg-note">Click to tick a chapter; Shift-click ticks or clears a range.</p><div class="dlg-row"><select aria-label="Format">'+formats.map(function(f){return '<option value="'+f+'">'+esc(named(f))+'</option>'}).join("")+'</select><button class="primary" data-go>Download</button></div>');
   var list=x.querySelector(".dlg-list");
   chapters.forEach(function(c,i){var li=d.createElement("li");li.setAttribute("role","checkbox");li.tabIndex=0;li.setAttribute("aria-checked","false");li.setAttribute("data-n",String(i+1));
    li.innerHTML='<span class="box" aria-hidden="true"></span><span class="ct"></span><span class="cm"></span>';li.querySelector(".ct").textContent=c.getAttribute("data-title")||("Part "+(i+1));li.querySelector(".cm").textContent=c.querySelectorAll(".pair,.solo").length+" ¶";list.appendChild(li)});
@@ -1265,7 +1275,7 @@ function selectionActions(pop,range,onDone,copy){var row=d.createElement("div");
   else if(a==="save"){var t=row.querySelector("textarea").value.trim();if(addHighlight(range,t)){toast("Note kept.");if(onDone)onDone()}}
   else if(a==="copy"||a==="both"){copy.copy(a==="both"?copy.both():copy.own());toast(a==="both"?"Copied, with the translation.":"Copied.")}
   else if(a==="cancel"){if(onDone)onDone()}});
- pop.insertBefore(row,pop.firstChild)}
+ var cx=pop.querySelector(".lkx");pop.insertBefore(row,cx?cx.nextSibling:pop.firstChild)}
 // a highlight tapped: its note, to change or delete
 var hlPop=null;
 d.addEventListener("click",function(e){var m=e.target.closest&&e.target.closest("mark.hl");if(!m||e.defaultPrevented)return;var s=getSelection();if(s&&!s.isCollapsed)return;
@@ -1345,12 +1355,24 @@ var d=document,b=d.body,root=d.documentElement;
 function sget(k){try{return localStorage.getItem(k)}catch(e){return null}}
 function sset(k,v){try{if(v==null||v==="")localStorage.removeItem(k);else localStorage.setItem(k,v)}catch(e){}}
 var P="bitextual-reader:";
+// For screen readers and read-aloud: each side's language in the two-letter
+// form that picks its voice, and chapter titles as headings to jump between.
+function speakable(){d.querySelectorAll("[lang]").forEach(function(x){var c=WIKI[(x.getAttribute("lang")||"").toLowerCase()];if(c)x.setAttribute("lang",c)});
+ d.querySelectorAll("main .pair.heading>.src").forEach(function(x){if(x.querySelector("h1,h2,h3,h4,h5,h6"))return;var m=/\bh([1-6])\b/.exec(x.parentElement.className);x.setAttribute("role","heading");x.setAttribute("aria-level",m?m[1]:"2")})}
 var SRC=root.getAttribute("data-source-language")||"",TGT=root.getAttribute("data-target-language")||"";
 var WIKI={fra:"fr",fre:"fr",spa:"es",eng:"en",deu:"de",ger:"de",ita:"it",por:"pt",nld:"nl",dut:"nl",rus:"ru",jpn:"ja",cmn:"zh",zho:"zh",chi:"zh",tur:"tr",pol:"pl",swe:"sv",cat:"ca",lat:"la",dan:"da",nor:"no",nob:"nb",fin:"fi",ces:"cs",cze:"cs",ell:"el",gre:"el",hun:"hu",ron:"ro",rum:"ro",ukr:"uk",ara:"ar",heb:"he",kor:"ko"};
+speakable();
 function wikiLang(code){code=(code||"").toLowerCase().split("-")[0];return WIKI[code]||code.slice(0,2)}
 // The reader's language: the translation's, or for a book without one, the browser's.
 var TL=wikiLang(root.getAttribute("data-target-code")||"")||wikiLang(navigator.language||"en")||"en";
 if(!TGT){try{TGT=new Intl.DisplayNames(["en"],{type:"language"}).of(TL)||""}catch(e){}TGT=TGT||"English"}
+// What a word opens, chosen for each language: its definition in English,
+// its translation into the book's other language, or its own language's Wiktionary.
+var SL=wikiLang(root.getAttribute("data-source-code")||root.getAttribute("lang")||"");
+function langName(c){try{return new Intl.DisplayNames(["en"],{type:"language"}).of(c)||c}catch(e){return c}}
+function intoOf(lang){var to=lang!==TL?TL:SL&&SL!==lang?SL:wikiLang(navigator.language||"");return to&&to!==lang?to:""}
+function wordWays(lang){var ways=[["en","Definition in English"]];if(intoOf(lang))ways.push(["tr","Translation into "+langName(intoOf(lang))]);if(lang&&lang!=="en")ways.push(["own","Definition in "+langName(lang)]);return ways}
+function wordWay(lang){var v=sget(P+"word:"+lang);return wordWays(lang).some(function(x){return x[0]===v})?v:"en"}
 var WORDCH=/[\p{L}\p{M}'’\-]/u;
 
 // ---- settings: off by default; the key is the website's when it is remembered
@@ -1407,7 +1429,34 @@ function wiktionary(word,lang){var k="w:"+lang+":"+word,c=cached(k);if(c!==undef
      var bs=wiktParse(j3,lang).senses;res.baseSenses=bs.filter(function(x){return x.pos===r.formPos}).concat(bs.filter(function(x){return x.pos!==r.formPos}));keep(k,res);return res})}
    keep(k,res);return res})});}
 
-window.bitextualLookup={wiktionary:wiktionary};
+// The word's own language's Wiktionary (es.wiktionary.org for a Spanish word…).
+// Each edition lays its pages out its own way: numbered lists in most, "1"
+// terms in Spanish, "[1]" lines under "Bedeutungen" in German.
+function ownFetch(word,lang){return fetch("https://"+lang+".wiktionary.org/w/api.php?action=parse&prop=text&redirects=1&format=json&formatversion=2&origin=*&page="+encodeURIComponent(word)).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(function(j){return j&&j.parse&&j.parse.text||""})}
+var FORM_WORDS=/g[eé]rund|particip|partizip|plural|pluriel|pessoa|persona|personne|forma|forme|f[eé]min|infiniti|genitiv|singular|singuli|singolar|imperati|flexion|conjuga|voltooid|enkelvoud|meervoud/i;
+function ownParse(html,lang){var out={senses:[],base:null,form:""};if(!html)return out;var t=new DOMParser().parseFromString(html,"text/html"),name="";
+ try{name=(new Intl.DisplayNames([lang],{type:"language"}).of(lang)||"").toLowerCase()}catch(e){}
+ t.querySelectorAll(".mw-editsection,.toc,#toc,.references,style,script").forEach(function(x){x.remove()});
+ var all=[].slice.call(t.querySelectorAll("h1,h2,h3,h4,h5,p,ol,dl")),level=0,pos="",lead="",done=false;
+ all.forEach(function(x){if(done)return;var tag=x.tagName,txt;
+  if(/^H/.test(tag)){var n=Number(tag[1]);txt=x.textContent.replace(/\s+/g," ").trim();if(!level){if(n<3&&name&&txt.toLowerCase().indexOf(name)>=0)level=n;return}if(n<=level){done=true;return}pos=txt;lead="";return}
+  if(!level||x.parentElement.closest("li,dd,table"))return;if(tag==="P"){lead=x.textContent.trim();return}
+  var items=tag==="OL"?[].filter.call(x.children,function(y){return y.tagName==="LI"}):[].filter.call(x.children,function(y){if(y.tagName!=="DD")return false;var dt=y.previousElementSibling;return lang==="de"?/^Bedeutungen/.test(lead)&&/^\s*\[\d/.test(y.textContent):dt&&dt.tagName==="DT"&&/^\s*\d/.test(dt.textContent)});
+  if(/anagram/i.test(pos))return;
+  // Italian lists a word's senses under its headword line
+  if(lang==="it")items=[].concat.apply([],items.map(function(y){var u=[].slice.call(y.querySelectorAll(":scope>ul>li"));return u.length?u:[y]}));
+  var defs=[];items.forEach(function(y){var s=plain(y.innerHTML).replace(/^\[[\d, a-z–-]+\]\s*/,"");if(!s)return;
+   if(!out.base&&!out.senses.length&&!defs.length&&s.length<140&&FORM_WORDS.test(s)){var c=y.cloneNode(true);c.querySelectorAll("ul,ol,dl").forEach(function(z){z.remove()});var links=c.querySelectorAll("a"),a=links[links.length-1],w=a&&a.textContent.trim();
+    if(w&&/(^|\s)(de|del|di|von|van|do|da|du|des)\s*$|\sd[’']$/i.test(s.slice(0,Math.max(0,s.lastIndexOf(w))))&&s.length-s.lastIndexOf(w)-w.length<3&&s.lastIndexOf(w)>8){out.base=w;out.form=s}}
+   defs.push(s)});
+  if(!defs.length)return;var last=out.senses[out.senses.length-1];if(last&&last.pos===pos)last.defs=last.defs.concat(defs).slice(0,5);else out.senses.push({pos:pos,defs:defs.slice(0,5)})});
+ return out}
+function ownWiktionary(word,lang){var k="o:"+lang+":"+word,c=cached(k);if(c!==undefined)return Promise.resolve(c);
+ return once(k,function(){return ownFetch(word,lang).then(function(h){var r=ownParse(h,lang);if(!r.senses.length&&word!==word.toLowerCase())return ownFetch(word.toLowerCase(),lang).then(function(h2){return {r:ownParse(h2,lang),w:word.toLowerCase()}});return {r:r,w:word}})
+  .then(function(x){var res={word:x.w,senses:x.r.senses,base:x.r.base,form:x.r.form,baseSenses:[]};if(!res.base||res.base.toLowerCase()===x.w.toLowerCase()){res.base=null;keep(k,res);return res}
+   return ownFetch(res.base,lang).then(function(h){res.baseSenses=ownParse(h,lang).senses;keep(k,res);return res})})})}
+
+window.bitextualLookup={wiktionary:wiktionary,ownWiktionary:ownWiktionary};
 
 // ---- the model, streamed
 // Lookups ask for no reasoning: with gpt-6-luna that brings the first words
@@ -1443,6 +1492,12 @@ function google(text){var k="g:"+TL+":"+text,c=cached(k);if(c!==undefined)return
  return once(k,function(){return fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl="+encodeURIComponent(TL)+"&dt=t&q="+encodeURIComponent(text))
   .then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})
   .then(function(j){var t=((j&&j[0])||[]).map(function(x){return x&&x[0]||""}).join("").trim();if(!t)throw new Error("no translation");keep(k,t);return t})})}
+// one word: its translation, and others by part of speech
+function googleWord(word,from,to){var k="gw:"+from+":"+to+":"+word,c=cached(k);if(c!==undefined)return Promise.resolve(c);
+ return once(k,function(){return fetch("https://translate.googleapis.com/translate_a/single?client=gtx&sl="+encodeURIComponent(from||"auto")+"&tl="+encodeURIComponent(to)+"&dt=t&dt=bd&q="+encodeURIComponent(word))
+  .then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})
+  .then(function(j){var t=((j&&j[0])||[]).map(function(x){return x&&x[0]||""}).join("").trim();if(!t)throw new Error("no translation");
+   var v={t:t,more:((j&&j[1])||[]).slice(0,3).map(function(x){return {pos:String(x[0]||""),words:(x[1]||[]).slice(0,5).map(String)}})};keep(k,v);return v})})}
 function googleInto(ai,text,rect,selW){ai.textContent="";ai.appendChild(el("div","lbl","Google Translate"));var tr=el("div",null,"…");ai.appendChild(tr);
  var more=el("button","link","Set a model in ⚙ to have passages explained too");more.onclick=function(){openSettings()};
  google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect);if(selW)keepWord(selW,{tr:t,now:true})}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙.";ai.appendChild(more);place(rect)})}
@@ -1452,7 +1507,8 @@ var lk=null,lkFor=null,hideTimer=null;
 function hide(){clearTimeout(hideTimer);if(lk){lk.remove();lk=null;lkFor=null}}
 function place(rect){if(!lk)return;var w=lk.offsetWidth,h=lk.offsetHeight;lk.style.left=Math.max(scrollX+8,Math.min(rect.left+scrollX-12,scrollX+innerWidth-w-8))+"px";
  lk.style.top=(rect.bottom+h+12>innerHeight&&rect.top>h+70?rect.top+scrollY-h-6:rect.bottom+scrollY+6)+"px"}
-function open(rect,id){hide();lk=d.createElement("div");lk.id="lk";lk.setAttribute("role","dialog");lkFor=id;
+function open(rect,id){hide();lk=d.createElement("div");lk.id="lk";lk.setAttribute("role","dialog");lk.setAttribute("aria-label","Definition or translation");lkFor=id;
+ var cx=el("button","lkx","×");cx.type="button";cx.setAttribute("aria-label","Close");cx.onclick=function(e){e.stopPropagation();selPinned=false;hide();try{getSelection().removeAllRanges()}catch(x){}};lk.appendChild(cx);
  lk.addEventListener("mouseenter",function(){clearTimeout(hideTimer)});lk.addEventListener("mouseleave",function(){hideSoon()});b.appendChild(lk);return lk}
 function el(tag,cls,text){var e=d.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function hideSoon(){clearTimeout(hideTimer);hideTimer=setTimeout(function(){if(lk&&!lk.matches(":hover")&&!selPinned)hide()},280)}
@@ -1467,9 +1523,22 @@ function keepWord(w,fields){var R=window.bitextualReader;if(!R)return;setTimeout
 function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
  if(w.range&&window.bitextualReader)window.bitextualReader.selectionActions(pop,w.range,function(){selPinned=false;hide()},{copy:copyText,own:function(){return w.word}});
  pop.appendChild(el("div","hw",w.word));var body=el("div");body.appendChild(el("div","muted","Looking up…"));pop.appendChild(body);place(w.rect);
- var useModel=cfg.source==="model"&&modelReady();
- {
-  wiktionary(w.word,lang).then(function(r){if(lkFor!==w.key)return;body.textContent="";
+ var useModel=cfg.source==="model"&&modelReady(),shown="";
+ // the other ways to look this word up, a tap away
+ function ways(){var row=el("div","ways");wordWays(lang).forEach(function(x){if(x[0]===shown)return;var y=el("button","link",x[1]);y.type="button";y.onclick=function(e){e.stopPropagation();look(x[0])};row.appendChild(y)});if(row.firstChild)body.appendChild(row);place(w.rect)}
+ function current(way){return lkFor===w.key&&shown===way}
+ function look(way){shown=way;body.textContent="";body.appendChild(el("div","muted","Looking up…"));if(way==="tr")translated();else if(way==="own")ownDefinition();else english()}
+ function translated(){googleWord(w.word,lang,intoOf(lang)).then(function(r){if(!current("tr"))return;body.textContent="";body.appendChild(el("div","big",r.t));
+   r.more.forEach(function(m){body.appendChild(el("div","pos",m.pos));body.appendChild(el("div",null,m.words.join(", ")))});body.appendChild(el("div","src-link","Google Translate"));keepWord(w,{tr:r.t});ways()})
+  .catch(function(){if(!current("tr"))return;body.textContent="";body.appendChild(el("div","muted","Google Translate isn’t answering right now. It limits free use per network. Try again later."));ways()})}
+ function ownDefinition(){ownWiktionary(w.word,lang).then(function(r){if(!current("own"))return;body.textContent="";
+   if(r.base&&r.baseSenses.length){body.appendChild(el("div","form",r.form));body.appendChild(el("div","hw",r.base));renderSenses(body,r.baseSenses,2)}else if(r.senses.length)renderSenses(body,r.senses,3);
+   else{body.appendChild(el("div","muted","Not found in the "+langName(lang)+" Wiktionary."));ways();return}
+   var s=(r.base&&r.baseSenses.length?r.baseSenses:r.senses).slice(0,2).map(function(x){return x.defs.slice(0,2).join("; ")}).join(" · ");keepWord(w,{def:(r.base&&r.baseSenses.length?r.form+" ":"")+s});
+   var a=el("a","src-link",langName(lang)+" Wiktionary ↗");a.href="https://"+lang+".wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word);a.target="_blank";a.rel="noopener";body.appendChild(a);ways()})
+  .catch(function(){if(!current("own"))return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));ways()})}
+ function english(){
+  wiktionary(w.word,lang).then(function(r){if(!current("en"))return;body.textContent="";
    // the word's own senses, and an inflection's base word: whichever the
    // dictionary lists first comes first
    var own=r.senses.filter(function(s){return s.own}).map(function(s){return {pos:s.pos,defs:s.defs.filter(function(t){return t!==r.form})}}).filter(function(s){return s.defs.length});
@@ -1478,7 +1547,8 @@ function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
    else if(own.length||r.senses.length){renderSenses(body,own.length?own:r.senses,3);if(r.base){body.appendChild(el("div","muted","Also: "+r.form))}}
    else body.appendChild(el("div","muted","Not in Wiktionary."));
    keepWord(w,{def:summary(r,own)});
-   var a=el("a","src-link","Wiktionary ↗");a.href="https://en.wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word)+"#"+encodeURIComponent((SRC&&lang===wikiLang(root.getAttribute("data-source-code"))?SRC:TGT).replace(/ /g,"_"));a.target="_blank";a.rel="noopener";body.appendChild(a);place(w.rect)}).catch(function(){if(lkFor!==w.key)return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));place(w.rect)})}
+   var a=el("a","src-link","Wiktionary ↗");a.href="https://en.wiktionary.org/wiki/"+encodeURIComponent(r.base||r.word)+"#"+encodeURIComponent((SRC&&lang===wikiLang(root.getAttribute("data-source-code"))?SRC:TGT).replace(/ /g,"_"));a.target="_blank";a.rel="noopener";body.appendChild(a);ways()}).catch(function(){if(!current("en"))return;body.textContent="";body.appendChild(el("div","muted","Couldn’t reach Wiktionary. Try again in a moment."));ways()})}
+ look(wordWay(lang));
  if(useModel){var ai=el("div","ai");ai.appendChild(el("div","lbl","In this sentence"));var t=el("div",null,"…");ai.appendChild(t);pop.appendChild(ai);
   inContext(w.word,w.sentence,w.lang,function(x){if(lkFor===w.key){t.textContent=x;place(w.rect)}}).then(function(x){if(x)keepWord(w,{ctx:String(x).trim()})}).catch(function(e){if(lkFor===w.key){t.className="err";t.textContent=e.message}})}}
 
@@ -1500,16 +1570,22 @@ function wordAt(x,y){var c=caret(x,y);if(!c||!c.node||c.node.nodeType!==3)return
 
 // A tap is told by the pointer that made it, so touch screens on laptops
 // work too; with no pointer events, by the device.
-var tapPointer=!matchMedia("(hover:hover) and (pointer:fine)").matches,tPre=null,tShow=null,lastKey=null;
-d.addEventListener("pointerdown",function(e){tapPointer=e.pointerType==="touch"||e.pointerType==="pen"},{passive:true,capture:true});
-d.addEventListener("mousemove",function(e){if(!cfg.define||selPinned)return;if(e.target.closest&&e.target.closest("#lk"))return;
+// A tap outside an open popup only closes it; the next tap looks a word up.
+var awayTap=null,tapPointer=!matchMedia("(hover:hover) and (pointer:fine)").matches,tPre=null,tShow=null,lastKey=null;
+d.addEventListener("pointerdown",function(e){tapPointer=e.pointerType==="touch"||e.pointerType==="pen";awayTap=tapPointer&&lk&&!(e.target.closest&&e.target.closest("#lk"))?{x:e.clientX,y:e.clientY}:null},{passive:true,capture:true});
+// a touch is followed by a made-up mouse movement: only a real mouse rests on a word
+d.addEventListener("pointermove",function(e){if(e.pointerType==="mouse")tapPointer=false},{passive:true,capture:true});
+d.addEventListener("mousemove",function(e){if(!cfg.define||selPinned||tapPointer)return;if(e.target.closest&&e.target.closest("#lk"))return;
  if(e.target.closest&&e.target.closest("#lkset,.bar,#toc,#fnpop")){lastKey=null;clearTimeout(tPre);clearTimeout(tShow);if(lk)hideSoon();return}
  var w=wordAt(e.clientX,e.clientY);var k=w&&w.key;if(k===lastKey)return;lastKey=k;clearTimeout(tPre);clearTimeout(tShow);
  if(!w){if(lk)hideSoon();return}
  if(lk&&lkFor===k){clearTimeout(hideTimer);return}
- tPre=setTimeout(function(){wiktionary(w.word,wikiLang(w.lang))},80);
- tShow=setTimeout(function(){showWord(w)},300)},{passive:true});
-d.addEventListener("click",function(e){if(!tapPointer||!cfg.define)return;var s=getSelection();if(s&&!s.isCollapsed)return;
+ var way=wordWay(wikiLang(w.lang));if(way==="en")tPre=setTimeout(function(){wiktionary(w.word,wikiLang(w.lang)).catch(function(){})},80);
+ // the others are asked only for a word rested on
+ tShow=setTimeout(function(){showWord(w)},way==="en"?300:550)},{passive:true});
+// (told on lifting the finger: iPhones send no click for a tap on plain text)
+d.addEventListener("pointerup",function(e){if(awayTap&&lk&&Math.abs(e.clientX-awayTap.x)<10&&Math.abs(e.clientY-awayTap.y)<10){selPinned=false;hide()}},{passive:true,capture:true});
+d.addEventListener("click",function(e){if(!tapPointer||!cfg.define||awayTap)return;var s=getSelection();if(s&&!s.isCollapsed)return;
  if(e.target.closest("a,button,#lk,#lkset,.bar,#toc,#fnpop"))return;var w=wordAt(e.clientX,e.clientY);if(w){showWord(w)}else if(lk&&!e.target.closest("#lk"))hide()});
 
 // ---- selections: the published translation at once, the model's streamed in
@@ -1612,9 +1688,12 @@ addEventListener("scroll",function(){if(lk&&!selPinned&&!tapPointer)hide()},{pas
 // ---- settings
 var setPanel=null;
 function closeSettings(){if(setPanel){setPanel.remove();setPanel=null}}
-function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("div");setPanel.id="lkset";var barEl=d.querySelector(".bar");setPanel.style.top=Math.round((barEl?barEl.getBoundingClientRect().bottom:50)+6)+"px";setPanel.setAttribute("role","dialog");setPanel.setAttribute("aria-label","Lookup settings");
- setPanel.innerHTML='<h3>Definitions and translations</h3>'+
- '<p class="muted">Definitions come from Wiktionary (free).</p>'+
+function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("div");setPanel.id="lkset";var barEl=d.querySelector(".bar");var topAt=Math.round(Math.max(0,barEl?barEl.getBoundingClientRect().bottom:50)+6)+"px";setPanel.style.top=topAt;setPanel.style.setProperty("--top",topAt);setPanel.setAttribute("role","dialog");setPanel.setAttribute("aria-label","Lookup settings");
+ // the book's languages, the original's first
+ var langs=[SL,root.hasAttribute("data-plain")?"":TL].filter(function(x,i,a){return x&&a.indexOf(x)===i});
+ setPanel.innerHTML='<button type="button" class="lkx" aria-label="Close">×</button><h3>Definitions and translations</h3>'+
+ langs.map(function(l){return '<label>'+langName(l)+' words open<select data-lang="'+l.replace(/[^a-z-]/g,"")+'">'+wordWays(l).map(function(x){return '<option value="'+x[0]+'">'+x[1]+'</option>'}).join("")+'</select></label>'}).join("")+
+ '<p class="muted">Definitions come from Wiktionary and translations of words from Google Translate, both free.</p>'+
  '<div class="opt"><label><input type="checkbox" id="lkctx"> Add the meaning in this sentence, from a model</label><button type="button" class="info" aria-label="Cost" aria-expanded="false">i</button><div class="tip" role="note" hidden>About $0.0001 a word. An example, for GPT-6 Luna in December 2026; other models cost more or less.</div></div>'+
  '<div class="opt"><label><input type="checkbox" id="lksel"> Translate and explain selected passages with the model</label><button type="button" class="info" aria-label="Cost" aria-expanded="false">i</button><div class="tip" role="note" hidden>About $0.0001–0.001 a passage. An example, for GPT-6 Luna in December 2026; other models cost more or less.</div></div>'+
  '<p class="muted" id="lkneed">To use these two, set up a model below.</p>'+
@@ -1624,13 +1703,14 @@ function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("
  '<label id="lkbaserow">Server address<input type="text" id="lkbase" spellcheck="false"></label>'+
  '<label id="lkkeyrow">API key<input type="password" id="lkkey" autocomplete="off" spellcheck="false" placeholder="Paste a key"></label>'+
  '<label class="row" id="lkremrow"><input type="checkbox" id="lkrem"> Remember the key in this browser</label>'+
- '<p class="muted" id="lkstate"></p><p class="muted">Words and passages go only to Wiktionary, the provider you choose and, if turned on, Google Translate, straight from this page.</p>'+
+ '<p class="muted" id="lkstate"></p><p class="muted">Words and passages go only to Wiktionary, the provider you choose and, where you choose it, Google Translate, straight from this page.</p>'+
  '<p><button type="button" class="link" id="lkwords">Looked-up words…</button></p><button type="button" class="link" id="lkclose">Close</button>';
  b.appendChild(setPanel);var q=function(id){return setPanel.querySelector("#"+id)};
  var infos=setPanel.querySelectorAll(".info");
  function tips(open){infos.forEach(function(i){var on=i===open;i.setAttribute("aria-expanded",on?"true":"false");i.nextElementSibling.hidden=!on})}
  infos.forEach(function(i){i.onclick=function(){tips(i.nextElementSibling.hidden?i:null)}});
  setPanel.addEventListener("click",function(e){if(!e.target.closest(".info,.tip"))tips(null)});
+ setPanel.querySelectorAll("select[data-lang]").forEach(function(s){var l=s.getAttribute("data-lang");s.value=wordWay(l);s.onchange=function(){sset(P+"word:"+l,s.value==="en"?null:s.value)}});setPanel.querySelector(".lkx").onclick=closeSettings;
  q("lkctx").onchange=function(){cfg.source=q("lkctx").checked?"model":"wiktionary";sset(P+"source",cfg.source);refresh()};
  q("lkgoog").checked=cfg.google;q("lkgoog").onchange=function(){cfg.google=q("lkgoog").checked;sset(P+"google",cfg.google?"1":null)};
  q("lksel").onchange=function(){cfg.selections=q("lksel").checked;sset(P+"selections",cfg.selections?"1":"0")};

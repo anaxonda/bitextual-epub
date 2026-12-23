@@ -712,6 +712,226 @@ for (const [name, type, path] of [
 		},
 	);
 	test(
+		`${name}: on a phone, the lookup popup closes and its settings all fit`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				await page.setViewportSize({ width: 390, height: 560 });
+				const asked: string[] = [];
+				const cors = { "access-control-allow-origin": "*" };
+				await page.route("https://en.wiktionary.org/**", (route) => {
+					asked.push("en");
+					return route.fulfill({
+						headers: cors,
+						json: {
+							fr: [
+								{
+									partOfSpeech: "Noun",
+									definitions: [{ definition: "an English gloss" }],
+								},
+							],
+						},
+					});
+				});
+				await page.route("https://fr.wiktionary.org/**", (route) => {
+					asked.push("fr");
+					return route.fulfill({
+						headers: cors,
+						json: {
+							parse: {
+								text: '<div class="mw-heading"><h2>Français</h2></div><h3>Nom commun</h3><ol><li>Une glose française. <ul><li>un exemple</li></ul></li></ol><h2>Occitan</h2><h3>Nom</h3><ol><li>autre langue</li></ol>',
+							},
+						},
+					});
+				});
+				await page.route("https://translate.googleapis.com/**", (route) => {
+					const to = new URL(route.request().url()).searchParams.get("tl");
+					asked.push(`google ${to}`);
+					return route.fulfill({
+						headers: cors,
+						json: [[["traduit"]], [["noun", ["un", "deux"]]]],
+					});
+				});
+				// a finger's tap on the first long word in the middle of the screen
+				const tap = (side: string, nth = 0) =>
+					page.evaluate(
+						({ side, nth }) => {
+							const spots: { x: number; y: number; on: Element }[] = [];
+							for (const box of document.querySelectorAll(side)) {
+								const r = box.getBoundingClientRect();
+								if (r.bottom < 80 || r.top > 500) continue;
+								const walk = document.createTreeWalker(box, 4);
+								for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+									for (const m of (n.nodeValue ?? "").matchAll(/\p{L}{5,}/gu)) {
+										const range = document.createRange();
+										range.setStart(n, m.index);
+										range.setEnd(n, m.index + m[0].length);
+										const q = range.getBoundingClientRect();
+										if (q.top > 80 && q.bottom < 500 && q.height < 40) {
+											spots.push({
+												x: q.x + q.width / 2,
+												y: q.y + q.height / 2,
+												on: n.parentElement as Element,
+											});
+										}
+									}
+								}
+							}
+							const at = spots[nth];
+							if (!at) throw new Error(`no word to tap in ${side}`);
+							const init = {
+								bubbles: true,
+								cancelable: true,
+								clientX: at.x,
+								clientY: at.y,
+							};
+							const finger = { ...init, pointerType: "touch" };
+							at.on.dispatchEvent(new PointerEvent("pointerdown", finger));
+							at.on.dispatchEvent(new PointerEvent("pointerup", finger));
+							at.on.dispatchEvent(new MouseEvent("mousemove", init));
+							at.on.dispatchEvent(new MouseEvent("mousedown", init));
+							at.on.dispatchEvent(new MouseEvent("click", init));
+						},
+						{ side, nth },
+					);
+				await page.evaluate(() => {
+					const pair = [...document.querySelectorAll(".pair")].find(
+						(p) =>
+							(p.querySelector(".src")?.textContent ?? "").length > 300 &&
+							p.querySelector(".tgt:not(.none)"),
+					);
+					pair?.scrollIntoView({ block: "start" });
+					scrollBy(0, -100);
+				});
+				await page.keyboard.press("d");
+				const popup = page.locator("#lk");
+
+				await tap(".src");
+				await page.waitForSelector("#lk ol li");
+				assert.match(await popup.innerText(), /an English gloss/);
+				// another word tapped: closed, and nothing opened in its place
+				await tap(".src", 3);
+				await page.waitForTimeout(700);
+				assert.equal(await popup.count(), 0);
+				await tap(".src", 3);
+				await page.waitForSelector("#lk ol li");
+				await page.click("#lk .lkx");
+				assert.equal(await popup.count(), 0);
+
+				// the settings: scrolled to their end inside the screen, the page still
+				await page.evaluate(() =>
+					document.getElementById("lookup-settings")?.click(),
+				);
+				const box = await page.locator("#lkset").boundingBox();
+				assert.ok(box && box.y + box.height <= 560, JSON.stringify(box));
+				const before = await page.evaluate(() => scrollY);
+				await page.evaluate(() => {
+					const panel = document.getElementById("lkset") as HTMLElement;
+					panel.scrollTop = panel.scrollHeight;
+				});
+				const last = await page.locator("#lkclose").boundingBox();
+				assert.ok(last && last.y + last.height <= 560, JSON.stringify(last));
+				assert.equal(await page.evaluate(() => scrollY), before);
+
+				// each language's words open what was chosen for it
+				assert.deepEqual(
+					await page.locator('#lkset [data-lang="fr"] option').allInnerTexts(),
+					[
+						"Definition in English",
+						"Translation into English",
+						"Definition in French",
+					],
+				);
+				assert.deepEqual(
+					await page.locator('#lkset [data-lang="en"] option').allInnerTexts(),
+					["Definition in English", "Translation into French"],
+				);
+				await page.selectOption('#lkset [data-lang="fr"]', "own");
+				await page.selectOption('#lkset [data-lang="en"]', "tr");
+				await page.click("#lkset .lkx");
+				assert.equal(await page.locator("#lkset").count(), 0);
+				asked.length = 0;
+				await tap(".src", 5);
+				await page.waitForSelector("#lk ol li");
+				const own = await popup.innerText();
+				assert.match(own, /Nom commun\s+Une glose française\./);
+				assert.doesNotMatch(own, /exemple|autre langue/);
+				assert.deepEqual(asked, ["fr"]);
+				// the others are a tap away
+				await page.click('#lk .ways button:has-text("Translation into")');
+				await page.waitForSelector("#lk .big");
+				assert.match(await popup.innerText(), /traduit\s+noun\s+un, deux/);
+				assert.deepEqual(asked, ["fr", "google en"]);
+				await page.click("#lk .lkx");
+				await page.evaluate(() => {
+					const box = [...document.querySelectorAll(".tgt:not(.none)")].find(
+						(x) => (x.textContent ?? "").length > 300,
+					);
+					box?.scrollIntoView({ block: "start" });
+					scrollBy(0, -100);
+				});
+				await page.waitForTimeout(200);
+				await tap(".tgt:not(.none)");
+				await page.waitForSelector("#lk .big");
+				assert.equal(asked.at(-1), "google fr");
+			});
+		},
+	);
+
+	test(
+		`${name}: made for screen readers and read-aloud`,
+		{ skip },
+		async () => {
+			await opened(type, path, async (open) => {
+				const page = await open(candide);
+				const seen = await page.evaluate(() => ({
+					langs: [
+						...new Set(
+							[...document.querySelectorAll("main [lang]")].map((x) =>
+								x.getAttribute("lang"),
+							),
+						),
+					].sort(),
+					headings: document.querySelectorAll(
+						'main .pair.heading>.src[role="heading"][aria-level]',
+					).length,
+				}));
+				assert.ok(seen.langs.every((x) => (x ?? "").length === 2));
+				assert.ok(seen.langs.includes("en") && seen.langs.includes("fr"));
+				assert.ok(seen.headings > 25, String(seen.headings));
+				// a closed contents panel isn't read out; an open one is
+				const contents = page.getByRole("navigation", { name: "Contents" });
+				await page.waitForTimeout(300);
+				assert.equal(await contents.count(), 0);
+				await page.click("#toc-toggle");
+				await contents.waitFor();
+			});
+		},
+	);
+
+	test(`${name}: some chapters as a PDF`, { skip }, async () => {
+		await opened(type, path, async (open) => {
+			const page = await open(candide);
+			await page.evaluate(() => {
+				window.print = () => {
+					document.title = `printed ${document.querySelectorAll(".chapter:not(.noprint)").length}`;
+				};
+			});
+			await page.click("#bt-dl-toggle");
+			await page.click("#bt-dl-menu [data-chapters]");
+			await page.click('#bt-chap button[data-all="0"]');
+			await page.click('#bt-chap li[data-n="8"]');
+			await page.click('#bt-chap li[data-n="9"]');
+			await page.selectOption("#bt-chap select", "pdf");
+			await page.click("#bt-chap [data-go]");
+			await page.waitForFunction(() => document.title === "printed 2");
+			await page.evaluate(() => dispatchEvent(new Event("afterprint")));
+			assert.equal(await page.locator(".noprint").count(), 0);
+		});
+	});
+
+	test(
 		`${name}: "Auto" follows the site the reader is shown on`,
 		{ skip },
 		async () => {

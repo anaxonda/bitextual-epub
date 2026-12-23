@@ -35,8 +35,8 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 .seg button:first-child{border-radius:8px 0 0 8px}
 .seg button:last-child{border-radius:0 8px 8px 0}
 .seg button.on{background:var(--panel);color:var(--accent)}
-#toc{position:fixed;top:0;bottom:0;left:0;width:300px;max-width:85vw;z-index:40;background:var(--panel);border-right:1px solid var(--line);overflow:auto;transform:translateX(-100%);transition:transform .2s;padding:16px 0}
-body.toc-open #toc{transform:none}
+#toc{position:fixed;top:0;bottom:0;left:0;width:300px;max-width:85vw;z-index:40;background:var(--panel);border-right:1px solid var(--line);overflow:auto;visibility:hidden;transform:translateX(-100%);transition:transform .2s,visibility 0s .2s;padding:16px 0}
+body.toc-open #toc{visibility:visible;transform:none;transition:transform .2s}
 .toc-head{font:600 13px system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:0 20px 8px}
 #toc ol{list-style:none;margin:0;padding:0}
 #toc a{display:block;padding:6px 20px;color:var(--text);text-decoration:none;font:15px/1.35 system-ui,sans-serif}
@@ -137,7 +137,7 @@ footer a{color:var(--muted)}
 @media (max-width:1100px){.bar-title{visibility:hidden}}
 #define svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:currentColor}#define.on{color:var(--accent);border-color:var(--accent)}
 #text-settings{font-family:Georgia,serif;font-size:15px}.bar button[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
-.bt-pop{box-sizing:border-box;max-height:calc(100vh - 80px);overflow:auto;position:fixed;top:58px;right:12px;z-index:45;width:min(19em,calc(100vw - 24px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:12px 14px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+.bt-pop{box-sizing:border-box;max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;overscroll-behavior:contain;position:fixed;top:58px;right:12px;z-index:45;width:min(19em,calc(100vw - 24px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:12px 14px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
 .bt-pop[hidden]{display:none}.bt-pop .row{margin:6px 0 10px}.bt-pop .row>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
 .bt-pop .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .seg button{background:transparent;border:1px solid var(--line);padding:6px 4px;cursor:pointer}.bt-pop .opts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .opts button{background:transparent;border:1px solid var(--line);margin-left:-1px;padding:6px 4px;cursor:pointer;border-radius:0}.bt-pop .opts button:first-child{border-radius:8px 0 0 8px;margin-left:0}.bt-pop .opts button:last-child{border-radius:0 8px 8px 0}
 .bt-pop .opts button.on,.bt-pop .seg button.on{background:var(--bg);color:var(--accent)}.bt-pop .size{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}

@@ -155,7 +155,11 @@ work in a downloaded file, in the website's preview and in the example:
 
 - **Definitions (the translate icon, or D):** with it on, rest the pointer on a word (on a
   phone, tap it) and its definition shows in about half a second. It comes from
-  English Wiktionary (free, no key), and an inflected form leads to its base
+  English Wiktionary (free, no key). In ⚙ you choose what each language's words
+  open: the definition in English, a translation into the book's other language
+  (Google Translate, free), or a definition in the word's own language (from
+  the Spanish Wiktionary for Spanish, and so on); the popup links to the other
+  ways. Tapping away, or ×, closes it. An inflected form leads to its base
   word (*chassé* → *chasser*: to hunt, to chase, to drive off). With a model
   set up in ⚙, the meaning in this sentence follows underneath ("was driven
   out"), about $0.0001 a word with gpt-6-luna (December 2026).
