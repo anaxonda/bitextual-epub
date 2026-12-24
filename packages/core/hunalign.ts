@@ -68,7 +68,14 @@ function applyLadder(
 		number,
 		number,
 	];
-	out.push([[source[finalSource] as string], [target[finalTarget] as string]]);
+	// all that's left on both sides: the last rung is often before the end
+	const last: [string[], string[]] = [
+		source.slice(finalSource),
+		target.slice(finalTarget),
+	];
+	if (last[0].length + last[1].length > 0) {
+		out.push(last);
+	}
 	return out;
 }
 

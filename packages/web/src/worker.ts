@@ -43,6 +43,7 @@ type ToWorker =
 			original: ArrayBuffer;
 			translation: ArrayBuffer;
 			repair: boolean;
+			keepUnmatched?: boolean;
 			paragraphBreaks?: ParagraphBreaks;
 			/** Machine-translate what the published translation lacks. */
 			fill?: { which: GapKind; llm: LlmConfig; modelId: string };
@@ -179,6 +180,7 @@ async function align(message: Extract<ToWorker, { type: "align" }>) {
 		{
 			loadDictionary,
 			repair: message.repair,
+			keepUnmatched: message.keepUnmatched ?? false,
 			paragraphBreaks: message.paragraphBreaks ?? "lines",
 			...(message.fill
 				? { fill: await fillFor(message.fill, message.noStorage) }

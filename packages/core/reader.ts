@@ -28,6 +28,7 @@ import {
 	inlineStyles,
 	parseStyleSheets,
 	type StyleMap,
+	sceneGaps,
 	verseIndent,
 } from "./reader-styles.ts";
 
@@ -405,6 +406,9 @@ async function createReaderHtml(
 	let mark: ListMark | undefined;
 	let inFigure = false;
 
+	// a gap in the page since the last paragraph: a new scene starts after it
+	let gap = false;
+
 	const push = (block: Block) => {
 		block.anchors = pending;
 		pending = [];
@@ -433,6 +437,10 @@ async function createReaderHtml(
 			if (text.length > 0 && ORNAMENT.test(text)) {
 				cls.push("orn");
 			}
+			if (gap && !isHeading && block.tag === "p" && !block.footnote) {
+				cls.push("scn");
+			}
+			gap = false;
 			if (cls.length > 0) {
 				block.cls = cls;
 			}
@@ -837,6 +845,11 @@ async function createReaderHtml(
 				}
 				return;
 			}
+			const apart =
+				BLOCK_TAGS.has(tag) && !hasBlockChild(element)
+					? sceneGaps(element, styles)
+					: { above: false, below: false };
+			gap ||= apart.above;
 			const caption =
 				tag === "figcaption" ||
 				CAPTION.test(element.getAttribute("class") ?? "");
@@ -854,6 +867,7 @@ async function createReaderHtml(
 					footnote,
 					...(caption ? { caption } : {}),
 				});
+				gap = apart.below;
 				return;
 			}
 			if (
@@ -878,6 +892,10 @@ async function createReaderHtml(
 						footnote,
 						...(caption ? { caption } : {}),
 					});
+					gap = apart.below;
+				} else if (!hasPicture(element)) {
+					// an empty paragraph is there for the space it takes
+					gap = true;
 				}
 				return;
 			}
@@ -1076,6 +1094,20 @@ async function createReaderHtml(
 	withoutGutenbergBoilerplate(sections);
 	// Without a usable table of contents, headings make the chapters.
 	const kept = sections.filter((section) => section.blocks.length > 0);
+	// where every other paragraph stands apart, the gaps say nothing about scenes
+	const prose = kept
+		.flatMap((section) => section.blocks)
+		.filter((block) => block.kind === "text" || block.kind === "pair");
+	if (
+		prose.filter((block) => block.cls?.includes("scn")).length * 4 >
+		prose.length
+	) {
+		for (const block of prose) {
+			if (block.cls) {
+				block.cls = block.cls.filter((name) => name !== "scn");
+			}
+		}
+	}
 	for (const section of kept) {
 		if (
 			!section.title &&
@@ -1739,6 +1771,9 @@ function inlineNodesHtml(
 		if (cls.includes("bitextual-note-ref")) {
 			continue; // its translation is shown beside the text
 		}
+		if (cls.includes("bitextual-backlink")) {
+			continue; // the reader has its own
+		}
 		if (cls.includes("bitextual-paragraph-break")) {
 			out += PARAGRAPH_BREAK;
 			continue;
@@ -2207,7 +2242,7 @@ function renderHtml(book: {
 			}
 			// a marker, not a sentence such as "see page 172"
 			return footnoteIds.has(id) &&
-				/^[[(]?[\p{L}\p{N}*†‡]{1,4}[\])]?\.?$/u.test(plain(inner).trim())
+				/^[[(]?[\p{L}\p{N}*†‡✻]{1,4}[\])]?\.?$/u.test(plain(inner).trim())
 				? refLink(id, inner)
 				: `<a class="inlink${SYMBOL_LINK.test(plain(inner).trim()) ? " sym" : ""}" href="#${id}">${inner}</a>`;
 		});
@@ -2336,7 +2371,7 @@ ${book.author ? `<p class="author">${escapeHtml(book.author)}</p>` : ""}
 ${languages ? `<p class="langs">${escapeHtml(languages)}</p>` : ""}
 ${
 	mixed
-		? `<p class="mt-note">Published translation; passages it lacks are machine-translated and marked <span class="mt-tag">MT</span>.</p>`
+		? `<p class="mt-note">Published translation; passages it lacks are machine-translated<span class="mt-marked"> and marked <span class="mt-tag">MT</span></span>.</p>`
 		: book.machine
 			? `<p class="mt-note">The translation is machine-made: a reading aid, not a published translation.</p>`
 			: ""

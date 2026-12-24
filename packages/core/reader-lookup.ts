@@ -17,7 +17,7 @@ export { LOOKUP_CSS, LOOKUP_SCRIPT };
 
 const LOOKUP_CSS = String.raw`
 #lk{max-height:min(26em,60vh);overflow:auto}
-#lk,#lkset{position:absolute;z-index:45;width:max-content;max-width:min(30em,calc(100vw - 16px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:.7em .95em .65em;font:14px/1.5 system-ui,sans-serif}
+#lk{position:absolute;z-index:45;width:max-content;max-width:min(30em,calc(100vw - 16px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:.7em .95em .65em;font:14px/1.5 system-ui,sans-serif}
 #lk .hw{font:600 1.05em Georgia,'Noto Serif',serif}
 #lk .pos{font-style:italic;color:var(--muted);margin:.35em 0 .1em}
 #lk ol{margin:.1em 0 .2em;padding-left:1.3em}
@@ -36,7 +36,7 @@ const LOOKUP_CSS = String.raw`
 #lk .muted,#lkset .muted{color:var(--muted);font-size:.85em}
 #lk .err{color:#d66}
 #lk button.link,#lkset button.link{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit}
-#lkset{position:fixed;right:12px;top:58px;box-sizing:border-box;width:max-content;max-width:min(24em,calc(100vw - 24px));max-height:calc(100vh - var(--top,58px) - 12px);max-height:calc(100dvh - var(--top,58px) - 12px - env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#lkset{font-size:15px}
 #lk{overscroll-behavior:contain}
 .lkx{position:sticky;top:0;float:right;z-index:1;width:32px;height:32px;margin:-.45em -.6em 0 .4em;padding:0;border:0;border-radius:8px;background:var(--panel);color:var(--muted);font:20px/1 system-ui,sans-serif;cursor:pointer}
 .lkx:hover{color:var(--text)}
@@ -99,7 +99,7 @@ var WORDCH=/[\p{L}\p{M}'’\-]/u;
 var cfg={define:sget(P+"define")==="1",source:sget(P+"source")||"wiktionary",selections:sget(P+"selections")!=="0",google:sget(P+"google")==="1",
  provider:sget(P+"provider")||"openrouter",model:sget(P+"model")||"",base:sget(P+"base")||"http://localhost:11434/v1"};
 var memKey={};
-function keyFor(p){return memKey[p]||sget("bitextual-epub:key:"+p)||""}
+function keyFor(p){var R=window.bitextualReader;return memKey[p]||R&&R.key&&R.key(p)||sget("bitextual-epub:key:"+p)||""}
 function modelName(){return cfg.model||(cfg.provider==="openai"?"gpt-6-luna":cfg.provider==="openrouter"?"openai/gpt-6-luna":"")}
 function modelReady(){return cfg.provider==="local"?Boolean(modelName()):Boolean(keyFor(cfg.provider))}
 function endpoint(){return cfg.provider==="openai"?"https://api.openai.com/v1/chat/completions":cfg.provider==="openrouter"?"https://openrouter.ai/api/v1/chat/completions":cfg.base.replace(/\/$/,"")+"/chat/completions"}
@@ -221,7 +221,7 @@ function googleWord(word,from,to){var k="gw:"+from+":"+to+":"+word,c=cached(k);i
   .then(function(j){var t=((j&&j[0])||[]).map(function(x){return x&&x[0]||""}).join("").trim();if(!t)throw new Error("no translation");
    var v={t:t,more:((j&&j[1])||[]).slice(0,3).map(function(x){return {pos:String(x[0]||""),words:(x[1]||[]).slice(0,5).map(String)}})};keep(k,v);return v})})}
 function googleInto(ai,text,rect,selW){ai.textContent="";ai.appendChild(el("div","lbl","Google Translate"));var tr=el("div",null,"…");ai.appendChild(tr);
- var more=el("button","link","Set a model in ⚙︎ to have passages explained too");more.onclick=function(){openSettings()};
+ var more=el("button","link","Set a model in ⚙︎ to have passages explained too");more.onclick=function(e){e.stopPropagation();openSettings("words")};
  google(text).then(function(t){tr.textContent=t;ai.appendChild(more);place(rect);if(selW)keepWord(selW,{tr:t,now:true})}).catch(function(){tr.className="err";tr.textContent="Google Translate isn’t answering right now. It limits free use per network, so this can last a while. Try again later, or set a model in ⚙︎.";ai.appendChild(more);place(rect)})}
 
 // ---- the popup
@@ -232,6 +232,8 @@ function place(rect){if(!lk)return;var w=lk.offsetWidth,h=lk.offsetHeight;lk.sty
 function open(rect,id){hide();lk=d.createElement("div");lk.id="lk";lk.setAttribute("role","dialog");lk.setAttribute("aria-label","Definition or translation");lkFor=id;
  var cx=el("button","lkx","×");cx.type="button";cx.setAttribute("aria-label","Close");cx.onclick=function(e){e.stopPropagation();selPinned=false;hide();try{getSelection().removeAllRanges()}catch(x){}};lk.appendChild(cx);
  lk.addEventListener("mouseenter",function(){clearTimeout(hideTimer)});lk.addEventListener("mouseleave",function(){hideSoon()});b.appendChild(lk);return lk}
+// read aloud from here
+function listen(pop,text,lang){var R=window.bitextualReader;if(!R||!R.say||!text)return;var g=el("button","lk-go");g.type="button";g.title="Hear it";g.setAttribute("aria-label","Hear it");g.innerHTML=R.sayIcon;g.onclick=function(e){e.stopPropagation();R.say(text,lang,function(on){g.classList.toggle("wait",on)})};pop.insertBefore(g,pop.firstChild.nextSibling)}
 function el(tag,cls,text){var e=d.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
 function hideSoon(){clearTimeout(hideTimer);hideTimer=setTimeout(function(){if(lk&&!lk.matches(":hover")&&!selPinned)hide()},280)}
 
@@ -242,7 +244,7 @@ function renderSenses(box,senses,limit){senses.slice(0,limit).forEach(function(s
 function summary(r,own){var s=r.base&&(r.formFirst||!own.length)?r.baseSenses:own.length?own:r.senses;
  return ((r.base?(r.form||("form of "+r.base))+(s.length?". ":""):"")+s.slice(0,2).map(function(x){return (x.pos?x.pos.toLowerCase()+": ":"")+x.defs.slice(0,2).join("; ")}).join(" · ")).trim()}
 function keepWord(w,fields){var R=window.bitextualReader;if(!R)return;setTimeout(function(){if(!fields.now&&lkFor!==w.key)return;fields.word=w.word;fields.lang=w.lang;fields.sentence=w.sentence;fields.box=w.box;R.saveWord(fields)},fields.now?0:1000)}
-function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);
+function showWord(w){var pop=open(w.rect,w.key),lang=wikiLang(w.lang);listen(pop,w.word,w.lang);
  if(w.range&&window.bitextualReader)window.bitextualReader.selectionActions(pop,w.range,function(){selPinned=false;hide()},{copy:copyText,own:function(){return w.word}});
  pop.appendChild(el("div","hw",w.word));var body=el("div");body.appendChild(el("div","muted","Looking up…"));pop.appendChild(body);place(w.rect);
  var useModel=cfg.source==="model"&&modelReady(),shown="";
@@ -284,11 +286,11 @@ function wordAt(x,y){var c=caret(x,y);if(!c||!c.node||c.node.nodeType!==3)return
  while(s<e&&/['’\-]/.test(t[s]))s++;while(e>s&&/['’\-]/.test(t[e-1]))e--;if(e-s<1)return null;
  var r=d.createRange();r.setStart(c.node,s);r.setEnd(c.node,e);var rect=r.getBoundingClientRect();
  if(x<rect.left-2||x>rect.right+2||y<rect.top-2||y>rect.bottom+2)return null;
- var word=t.slice(s,e);if(!/\p{L}/u.test(word))return null;
+ var word=t.slice(s,e),at=s;if(!/\p{L}/u.test(word))return null;
  // French and Italian elision: d’icelui, l’homme, qu’il → icelui, homme, il
  var el2=word.match(/^\p{L}{1,2}['’](\p{L}{2,}.*)$/u);if(el2){word=el2[1]}
  var lang=box.getAttribute("lang")||root.getAttribute("lang")||"";var full=box.textContent,pos=full.indexOf(t)+s;
- return {word:word,lang:lang,rect:rect,box:box,key:lang+":"+word+":"+Math.round(rect.top+scrollY)+":"+Math.round(rect.left),sentence:sentenceOf(full,pos<0?0:pos)}}
+ return {word:word,node:c.node,at:at,lang:lang,rect:rect,box:box,key:lang+":"+word+":"+Math.round(rect.top+scrollY)+":"+Math.round(rect.left),sentence:sentenceOf(full,pos<0?0:pos)}}
 
 // A tap is told by the pointer that made it, so touch screens on laptops
 // work too; with no pointer events, by the device.
@@ -313,16 +315,9 @@ d.addEventListener("click",function(e){if(!tapPointer||!cfg.define||awayTap)retu
 // ---- selections: the published translation at once, the model's streamed in
 var selPinned=false,selTimer=null;
 function sentences(text){return text.match(/[^.!?…]+[.!?…]+["»”’)\]]*\s*|[^.!?…]+$/g)||[text]}
-// The likely matching sentence, for free: position in the paragraph, plus
-// shared names, numbers and look-alike words (cultiver, cultivate).
-function stems(text){var out={};(text.toLowerCase().normalize("NFD").replace(/\p{M}/gu,"").match(/\p{L}{4,}|\d+/gu)||[]).forEach(function(w){out[/\d/.test(w)?w:w.slice(0,5)]=1});return out}
-function approxMatch(srcText,start,tgtText,sel){var ss=sentences(srcText),ts=sentences(tgtText),pos=0,i=0;for(;i<ss.length;i++){pos+=ss[i].length;if(pos>start)break}
- i=Math.min(i,ss.length-1);var want=stems(sel+" "+ss[i]),best=0,bestScore=-1;
- ts.forEach(function(t,j){var have=stems(t),shared=0;for(var k in want)if(have[k])shared++;var near=1-Math.abs((j+0.5)/ts.length-(i+0.5)/ss.length);var score=shared*3+near;if(score>bestScore){bestScore=score;best=j}});
- var before=ts.slice(0,best).join("");return {start:before.length,end:before.length+ts[best].length}}
-// the same for a longer selection: from its first sentence's match to its last's; all of it when all was selected
-function approxSpan(srcText,at,len,tgtText,sel){if(len>=srcText.trim().length*0.95)return null;var ss=sentences(sel);if(ss.length<2)return approxMatch(srcText,at,tgtText,sel);
- var a=approxMatch(srcText,at,tgtText,ss[0]),z=approxMatch(srcText,at+len-2,tgtText,ss[ss.length-1]);return {start:Math.min(a.start,z.start),end:Math.max(a.end,z.end)}}
+// The part of the other side that matches a selection; null: all of it
+function matchedSpan(x){if(x.text.length>=x.all.trim().length*0.95)return null;var src=!x.box.classList.contains("tgt"),l=function(e){return e.getAttribute("lang")||"en"},R=window.bitextualReader,a=x.at+Math.min(2,x.text.length/3),z=x.at+x.text.length-Math.min(2,x.text.length/3);
+ return R&&R.match?src?R.match(x.all,l(x.box),x.otherText,l(x.other),a,z,true):R.match(x.otherText,l(x.other),x.all,l(x.box),a,z,false):null}
 // a range's text on one line, a line break being a space
 function lineOf(range){var c=range.cloneContents();c.querySelectorAll("br").forEach(function(x){x.replaceWith(" ")});return c.textContent.replace(/\s+/g," ").trim()}
 function sideOf(box){return box.classList.contains("tgt")?"tgt":"src"}
@@ -373,14 +368,14 @@ function showSelection(sel){var parts=selectedParts(sel);if(!parts.length)return
  var first=parts[0],box=first.box,many=parts.length>1,r=first.range.cloneRange();r.setEnd(parts[parts.length-1].range.endContainer,parts[parts.length-1].range.endOffset);
  var text=parts.map(function(x){return x.text}).join(" "),isSrc=!box.classList.contains("tgt"),rect=r.getBoundingClientRect();
  if(!/\s/.test(text)&&cfg.define){var w={word:text,lang:box.getAttribute("lang")||"",rect:rect,box:box,range:r.cloneRange(),key:"sel:"+text,sentence:sentenceOf(box.textContent,box.textContent.indexOf(text))};showWord(w);return}
- var pop=open(rect,"sel:"+text);selPinned=true;
+ var pop=open(rect,"sel:"+text);selPinned=true;listen(pop,text,box.getAttribute("lang")||"");
  if(window.bitextualReader)window.bitextualReader.selectionActions(pop,r.cloneRange(),function(){selPinned=false;hide()},{copy:copyText,own:function(){return plainText(r,sideOf(box))},
-  both:parts.some(function(x){return x.otherText})?function(){return parts.map(function(x){var own=plainText(x.range,sideOf(x.box));if(!x.otherText)return own;var m=approxSpan(x.all,x.at,x.text.length,x.otherText,x.text),o=d.createRange();o.selectNodeContents(x.other);return own+"\n\n"+(m?x.otherText.slice(m.start,m.end).trim():plainText(o,null))}).join("\n\n")}:null});
+  both:parts.some(function(x){return x.otherText})?function(){return parts.map(function(x){var own=plainText(x.range,sideOf(x.box));if(!x.otherText)return own;var m=matchedSpan(x),o=d.createRange();o.selectNodeContents(x.other);return own+"\n\n"+(m?x.otherText.slice(m.start,m.end).trim():plainText(o,null))}).join("\n\n")}:null});
  var selW={word:text,lang:box.getAttribute("lang")||"",key:"sel:"+text,box:box,sentence:sentenceOf(box.textContent.replace(/\s+/g," "),Math.max(0,box.textContent.replace(/\s+/g," ").indexOf(text)))};
  pop.appendChild(el("div","quote","“"+(text.length>220?text.slice(0,220)+"…":text)+"”"));
  var withOther=parts.filter(function(x){return x.otherText}),otherText=withOther.map(function(x){return x.otherText}).join(" "),pub=null;
  if(otherText){pop.appendChild(el("div","lbl",isSrc?(withOther.every(function(x){return x.other.classList.contains("mt")})?"Machine translation":"Published translation")+(many?"":" of the paragraph"):"Original"));pub=el("div","pub");pop.appendChild(pub);
-  withOther.forEach(function(x){var line=many?el("div","para"):pub;if(many)pub.appendChild(line);var m=approxSpan(x.all,x.at,x.text.length,x.otherText,x.text);if(m)markIn(line,x.otherText,m.start,m.end,"approx");else line.appendChild(el("span","whole",x.otherText))});scrollMark(pub)}
+  withOther.forEach(function(x){var line=many?el("div","para"):pub;if(many)pub.appendChild(line);var m=matchedSpan(x);if(m)markIn(line,x.otherText,m.start,m.end,"approx");else line.appendChild(el("span","whole",x.otherText))});scrollMark(pub)}
  // nothing here about a model until one is set up
  var useModel=cfg.selections&&modelReady(),ai=el("div","ai");if(useModel||!otherText)pop.appendChild(ai);
  if(!useModel&&!otherText){
@@ -403,19 +398,19 @@ function checkSelection(){var s=getSelection();if(!s||s.isCollapsed||!s.rangeCou
  if(!n||!n.closest||!n.closest("main")||n.closest("#lk"))return;settleSide(s);var now=selectedParts(s).map(function(x){return x.text}).join(" ");if(!now||lk&&lkFor==="sel:"+now)return;showSelection(s)}
 d.addEventListener("selectionchange",function(){clearTimeout(selTimer);selTimer=setTimeout(checkSelection,tapPointer?600:250)});
 d.addEventListener("mousedown",function(e){if(lk&&!e.target.closest("#lk")){selPinned=false;hide()}});
-d.addEventListener("keydown",function(e){if(e.key==="Escape"&&(lk||setPanel)){selPinned=false;hide();closeSettings();e.stopPropagation();return}
+d.addEventListener("keydown",function(e){if(e.key==="Escape"&&lk){selPinned=false;hide();e.stopPropagation();return}
  if((e.key==="d"||e.key==="D")&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!(e.target.closest&&e.target.closest("input,select,textarea"))){setDefine(!cfg.define)}},true);
 addEventListener("scroll",function(){if(lk&&!selPinned&&!tapPointer)hide()},{passive:true});
 
 // ---- settings
 var setPanel=null;
-function closeSettings(){if(setPanel){setPanel.remove();setPanel=null}}
-function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("div");setPanel.id="lkset";var barEl=d.querySelector(".bar");var topAt=Math.round(Math.max(0,barEl?barEl.getBoundingClientRect().bottom:50)+6)+"px";setPanel.style.top=topAt;setPanel.style.setProperty("--top",topAt);setPanel.setAttribute("role","dialog");setPanel.setAttribute("aria-label","Lookup settings");
+function openSettings(part){hide();var R=window.bitextualReader;if(R&&R.openSettings)R.openSettings(part)}
+// the section on words and translation, drawn into the settings window
+function wordSettings(into){setPanel=el("div");setPanel.id="lkset";
  // the book's languages, the original's first
  var langs=[SL,root.hasAttribute("data-plain")?"":TL].filter(function(x,i,a){return x&&a.indexOf(x)===i});
- setPanel.innerHTML='<button type="button" class="lkx" aria-label="Close">×</button><h3>Definitions and translations</h3>'+
- langs.map(function(l){return '<label>'+langName(l)+' words open<select data-lang="'+l.replace(/[^a-z-]/g,"")+'">'+wordWays(l).map(function(x){return '<option value="'+x[0]+'">'+x[1]+'</option>'}).join("")+'</select></label>'}).join("")+
- '<p class="muted">Definitions come from Wiktionary and translations of words from Google Translate, both free.</p>'+
+ setPanel.innerHTML='<p class="lkwhen">'+'Choosing a word shows'+'</p>'+langs.map(function(l,i){return '<label>'+(langs.length>1?(i?'In the translation':'In the original')+' ('+langName(l)+')':'')+'<select aria-label="'+(langs.length>1?(i?'In the translation':'In the original'):'Choosing a word shows')+'" data-lang="'+l.replace(/[^a-z-]/g,"")+'">'+wordWays(l).map(function(x){return '<option value="'+x[0]+'">'+x[1]+'</option>'}).join("")+'</select></label>'}).join("")+
+ '<p class="muted">Wiktionary and Google Translate are free.</p>'+
  '<div class="opt"><label><input type="checkbox" id="lkctx"> Add the meaning in this sentence, from a model</label><button type="button" class="info" aria-label="Cost" aria-expanded="false">i</button><div class="tip" role="note" hidden>About $0.0001 a word. An example, for GPT-6 Luna in December 2026; other models cost more or less.</div></div>'+
  '<div class="opt"><label><input type="checkbox" id="lksel"> Translate and explain selected passages with the model</label><button type="button" class="info" aria-label="Cost" aria-expanded="false">i</button><div class="tip" role="note" hidden>About $0.0001–0.001 a passage. An example, for GPT-6 Luna in December 2026; other models cost more or less.</div></div>'+
  '<p class="muted" id="lkneed">To use these two, set up a model below.</p>'+
@@ -423,28 +418,25 @@ function openSettings(){hide();if(setPanel){closeSettings();return}setPanel=el("
  '<label>Provider<select id="lkprov"><option value="openrouter">OpenRouter</option><option value="openai">OpenAI</option><option value="local">Local server</option></select></label>'+
  '<label>Model<input type="text" id="lkmodel" spellcheck="false"></label>'+
  '<label id="lkbaserow">Server address<input type="text" id="lkbase" spellcheck="false"></label>'+
- '<label id="lkkeyrow">API key<input type="password" id="lkkey" autocomplete="off" spellcheck="false" placeholder="Paste a key"></label>'+
- '<label class="row" id="lkremrow"><input type="checkbox" id="lkrem"> Remember the key in this browser</label>'+
- '<p class="muted" id="lkstate"></p><p class="muted">Words and passages go only to Wiktionary, the provider you choose and, where you choose it, Google Translate, straight from this page.</p>'+
- '<p><button type="button" class="link" id="lkwords">Looked-up words…</button></p><button type="button" class="link" id="lkclose">Close</button>';
- b.appendChild(setPanel);var q=function(id){return setPanel.querySelector("#"+id)};
+ '<p class="muted" id="lkstate"></p><button type="button" class="link" id="lkaccounts">Accounts…</button><p class="muted">Words and passages go only to Wiktionary, the provider you choose and, where you choose it, Google Translate, straight from this page.</p>'+
+ '<p><button type="button" class="link" id="lkwords">Looked-up words…</button></p>';
+ into.appendChild(setPanel);var q=function(id){return setPanel.querySelector("#"+id)};
  var infos=setPanel.querySelectorAll(".info");
  function tips(open){infos.forEach(function(i){var on=i===open;i.setAttribute("aria-expanded",on?"true":"false");i.nextElementSibling.hidden=!on})}
  infos.forEach(function(i){i.onclick=function(){tips(i.nextElementSibling.hidden?i:null)}});
  setPanel.addEventListener("click",function(e){if(!e.target.closest(".info,.tip"))tips(null)});
- setPanel.querySelectorAll("select[data-lang]").forEach(function(s){var l=s.getAttribute("data-lang");s.value=wordWay(l);s.onchange=function(){sset(P+"word:"+l,s.value==="en"?null:s.value)}});setPanel.querySelector(".lkx").onclick=closeSettings;
+ setPanel.querySelectorAll("select[data-lang]").forEach(function(s){var l=s.getAttribute("data-lang");s.value=wordWay(l);s.onchange=function(){sset(P+"word:"+l,s.value==="en"?null:s.value)}});
  q("lkctx").onchange=function(){cfg.source=q("lkctx").checked?"model":"wiktionary";sset(P+"source",cfg.source);refresh()};
  q("lkgoog").checked=cfg.google;q("lkgoog").onchange=function(){cfg.google=q("lkgoog").checked;sset(P+"google",cfg.google?"1":null)};
  q("lksel").onchange=function(){cfg.selections=q("lksel").checked;sset(P+"selections",cfg.selections?"1":"0")};
  q("lkprov").value=cfg.provider;q("lkprov").onchange=function(){cfg.provider=q("lkprov").value;sset(P+"provider",cfg.provider);q("lkmodel").value=cfg.model||"";refresh()};
  q("lkmodel").value=cfg.model;q("lkmodel").oninput=function(){cfg.model=q("lkmodel").value.trim();sset(P+"model",cfg.model);refresh()};
  q("lkbase").value=cfg.base;q("lkbase").oninput=function(){cfg.base=q("lkbase").value.trim();sset(P+"base",cfg.base)};
- q("lkkey").onchange=function(){var v=q("lkkey").value.trim();q("lkkey").value="";if(!v)return;memKey[cfg.provider]=v;if(q("lkrem").checked)sset("bitextual-epub:key:"+cfg.provider,v);refresh()};
- q("lkclose").onclick=closeSettings;q("lkwords").onclick=function(){closeSettings();if(window.bitextualReader)window.bitextualReader.openWords()};
- function refresh(){var local=cfg.provider==="local";q("lkbaserow").hidden=!local;q("lkkeyrow").hidden=local;q("lkremrow").hidden=local;q("lkmodel").placeholder=modelName()||"e.g. qwen3:8b";
+ q("lkaccounts").onclick=function(e){e.stopPropagation();openSettings("prov")};q("lkwords").onclick=function(e){e.stopPropagation();if(window.bitextualReader){window.bitextualReader.closeSettings();window.bitextualReader.openWords()}};
+ function refresh(){var local=cfg.provider==="local";q("lkbaserow").hidden=!local;q("lkaccounts").hidden=local;q("lkmodel").placeholder=modelName()||"e.g. qwen3:8b";
   var ready=modelReady();q("lkneed").hidden=ready;[["lkctx",cfg.source==="model"],["lksel",cfg.selections]].forEach(function(o){var c=q(o[0]);c.disabled=!ready;c.checked=ready&&o[1];c.parentNode.classList.toggle("off",!ready)});
-  var k=keyFor(cfg.provider);q("lkstate").textContent=local?(modelName()?"Ready: "+modelName():"Enter the model your server runs."):k?"Key ready (…"+k.slice(-4)+")"+(sget("bitextual-epub:key:"+cfg.provider)===k?", remembered in this browser":", for this visit only"):"Paste a key to use a model."}
+  var k=keyFor(cfg.provider);q("lkstate").textContent=local?(modelName()?"Ready: "+modelName():"Enter the model your server runs."):k?"Key ready (…"+k.slice(-4)+")"+(sget("bitextual-epub:key:"+cfg.provider)===k?", remembered in this browser":", for this visit only"):"No key yet. Add one in Accounts."}
  refresh()}
 setBtn.onclick=function(e){e.stopPropagation();openSettings()};
-d.addEventListener("click",function(e){if(setPanel&&!e.target.closest("#lkset,#lookup-settings"))closeSettings()});
+if(window.bitextualReader)window.bitextualReader.wordSettings=wordSettings;
 })();`;

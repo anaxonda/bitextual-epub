@@ -70,16 +70,18 @@ body:not(.layout-reveal) .reveal-row{display:none}
 const EXTRAS_SCRIPT = String.raw`
 // ==== the toolbar: hidden while reading, back on scrolling up, a tap in the middle, the pointer at the top
 var morePanel=null,hdr=d.querySelector(".bar"),autoHide=root.getAttribute("data-autohide")!=="0"&&store.get("autohide")!=="0";
-function barBusy(){var a=d.activeElement;return b.classList.contains("toc-open")||pops.some(function(p){return !p.hidden})||(dlMenuEl&&!dlMenuEl.hidden)||Boolean(d.getElementById("lkset"))||Boolean(d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden])"))||Boolean(a&&a!==b&&a.closest&&a.closest(".bar"))}
-function showBar(on){if(!autoHide||!hdr)on=true;if(!on&&barBusy())return;b.classList.toggle("bar-off",!on)}
+function barBusy(){var a=d.activeElement;return b.classList.contains("toc-open")||pops.some(function(p){return !p.hidden})||(dlMenuEl&&!dlMenuEl.hidden)||Boolean(d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#bt-voice:not([hidden]),#bt-audio:not([hidden])"))||Boolean(a&&a!==b&&a.closest&&a.closest(".bar")&&a.matches(":focus-visible"))}
+function showBar(on,voice){if(!voice)spkBar(on);if(!autoHide||!hdr)on=true;if(!on&&barBusy())return;b.classList.toggle("bar-off",!on)}
 function barAfterTurn(){showBar(false)}
 var lastY=scrollY,upBy=0,downBy=0;
-addEventListener("scroll",function(){if(pgOn)return;var y=scrollY,dy=y-lastY;lastY=y;if(y<40){showBar(true);upBy=downBy=0;return}
- if(dy>0){downBy+=dy;upBy=0;if(downBy>30)showBar(false)}else if(dy<0){upBy-=dy;downBy=0;if(upBy>50)showBar(true)}},{passive:true});
+addEventListener("scroll",function(){if(pgOn)return;var y=scrollY,dy=y-lastY;lastY=y;
+ // the voice scrolls too: that brings nothing back
+ if(dy<0&&spk.on&&spk.follow&&y>=40){upBy=downBy=0;return}if(y<40){showBar(true);upBy=downBy=0;return}
+ if(dy>0){downBy+=dy;upBy=0;if(downBy>30)showBar(false,spk.on&&spk.follow)}else if(dy<0){upBy-=dy;downBy=0;if(upBy>50)showBar(true)}},{passive:true});
 function tapToggles(e){if(!autoHide||e.defaultPrevented||e.button)return false;var t=e.target;if(!t.closest||!(t===b||t.closest("main"))||t.closest("a,button,input,select,textarea,label,mark.hl,video,audio,.chapter-nav"))return false;
  var s=getSelection();if(s&&!s.isCollapsed&&String(s).trim())return false;if(rvTaps()&&t.closest(".pair"))return false;
  if(b.classList.contains("define-on")&&!matchMedia("(hover:hover) and (pointer:fine)").matches)return false;var w=innerWidth;return e.clientX>w/3&&e.clientX<2*w/3}
-d.addEventListener("click",function(e){if(pgNoTurn&&pgOn)return;if(tapToggles(e))showBar(b.classList.contains("bar-off"))});
+d.addEventListener("click",function(e){if(pgNoTurn&&pgOn)return;if(tapToggles(e))showBar(b.classList.contains("bar-off")||b.classList.contains("play-off"))});
 d.addEventListener("mousemove",function(e){if(e.clientY<12&&b.classList.contains("bar-off"))showBar(true)},{passive:true});
 if(hdr)hdr.addEventListener("focusin",function(){showBar(true)});
 // ==== full screen, where the browser allows it (not on iPhones)
@@ -98,9 +100,9 @@ var lastFocus=null;
 function dialog(id,title){var x=d.getElementById(id);if(x)return x;x=d.createElement("div");x.id=id;x.hidden=true;x.setAttribute("role","dialog");x.setAttribute("aria-modal","true");x.setAttribute("aria-label",title);
  x.innerHTML='<div class="dlg-head"><h2></h2><button class="dlg-x" aria-label="Close" title="Close (Esc)">×</button></div>';x.querySelector("h2").textContent=title;x.querySelector(".dlg-x").onclick=function(){closeDialog(x)};b.appendChild(x);return x}
 function openDialog(x){if(x.hidden){lastFocus=d.activeElement;x.hidden=false;showBar(true);var f=x.querySelector("input,button:not(.dlg-x),li[tabindex],.dlg-x");if(f)f.focus({preventScroll:true})}}
-function closeDialog(x){if(!x||x.hidden)return;x.hidden=true;if(lastFocus&&lastFocus.focus&&d.contains(lastFocus))lastFocus.focus({preventScroll:true});lastFocus=null}
-d.addEventListener("keydown",function(e){if(e.key!=="Escape")return;var open=d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#bt-audio:not([hidden]),#hlpop:not([hidden])");if(open){closeDialog(open);e.stopPropagation();e.preventDefault()}},true);
-d.addEventListener("pointerdown",function(e){var open=d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#bt-audio:not([hidden]),#hlpop:not([hidden])");if(open&&!e.target.closest("#bt-chap,#bt-notes,#bt-keys,#bt-audio,#hlpop,#bt-dl-menu,#bt-player,.bt-pop,#lkset,#toc"))closeDialog(open)},true);
+function closeDialog(x){if(!x||x.hidden)return;x.hidden=true;if(lastFocus&&lastFocus.focus&&d.contains(lastFocus))lastFocus.focus({preventScroll:true});lastFocus=null;var on=d.activeElement;if(on&&x.contains(on))on.blur()}
+d.addEventListener("keydown",function(e){if(e.key!=="Escape")return;var open=d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#bt-audio:not([hidden]),#bt-voice:not([hidden]),#hlpop:not([hidden])");if(open){if(open.id==="bt-voice")vcClose();else closeDialog(open);e.stopPropagation();e.preventDefault()}},true);
+d.addEventListener("pointerdown",function(e){var open=d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#bt-audio:not([hidden]),#bt-voice:not([hidden]),#hlpop:not([hidden])");if(open&&!e.target.closest("#bt-chap,#bt-notes,#bt-keys,#bt-audio,#bt-voice,#hlpop,#bt-dl-menu,#bt-player,.bt-pop,#lkset,#toc,#bt-go,#bt-toast")){if(open.id==="bt-voice")vcClose();else closeDialog(open)}},true);
 function sectionTitle(el){var s=el&&el.closest&&el.closest(".chapter");return s?(s.getAttribute("data-title")||""):""}
 function jumpTo(id){var t=d.getElementById(id);if(!t)return;var p=t.closest(".pair");if(p&&b.classList.contains("layout-reveal")&&!p.classList.contains("shown")){rvShow(p,true);pgDirty(p)}toggleToc(false);reveal(t,{block:"center"});flash(t)}
 
@@ -133,13 +135,13 @@ function dlSetup(){var formats,chap=false;
  d.addEventListener("click",function(e){if(!dlMenuEl.hidden&&!e.target.closest("#bt-download"))dlShow(false)});
  d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!dlMenuEl.hidden){dlShow(false);dlBtn.focus();e.stopPropagation()}},true)}
 var EPUB_SUFFIX={footnote:"",inline:".inline",plain:".original",translation:".translation"};
-function dlRequest(format,chosen){var msg={type:"download",format:format,paragraphBreaks:breaks};if(chosen)msg.chapters=chosen;
+function dlRequest(format,chosen){var msg={type:"download",format:format,paragraphBreaks:breaks==="auto"?"lines":breaks};if(chosen)msg.chapters=chosen;
  if(inFrame){parent.postMessage(msg,"*");return}
  if(format==="pdf"){toggleToc(false);chapters.forEach(function(c,i){c.classList.toggle("noprint",Boolean(chosen)&&chosen.indexOf(i+1)<0)});
   addEventListener("afterprint",function(){chapters.forEach(function(c){c.classList.remove("noprint")})},{once:true});setTimeout(function(){print()},50);return}
  if(format==="reader-html"){if(pristine)saveBlob(new Blob([pristine],{type:"text/html"}),fileBase()+".html");return}
  toast("Making the EPUB…");
- makeEpub(format,chosen,breaks).then(function(bytes){saveBlob(new Blob([bytes],{type:"application/epub+zip"}),fileBase()+(plainBook&&format==="plain"?"":EPUB_SUFFIX[format]||"")+".epub");toast("EPUB saved.")})
+ makeEpub(format,chosen,breaks==="auto"?"lines":breaks).then(function(bytes){saveBlob(new Blob([bytes],{type:"application/epub+zip"}),fileBase()+(plainBook&&format==="plain"?"":EPUB_SUFFIX[format]||"")+".epub");toast("EPUB saved.")})
  .catch(function(err){toast("Couldn’t make the EPUB: "+(err&&err.message||err))})}
 // the chapters to download: a list to tick (Shift-click for a range)
 var chapAnchor=null;
@@ -189,7 +191,7 @@ function code3(c){c=String(c).split(/[-_]/)[0].toLowerCase();return {eng:"en",fr
   var p="images/i"+(imgs.length+1)+"."+ext;imgs.push({path:p,type:type,data:bytes});imgMap[src]=p;return p}
  function strip(e){[].slice.call(e.attributes).forEach(function(a){if(!KEEP_ATTR[a.name]&&a.name.indexOf("xmlns")!==0)e.removeAttribute(a.name)})}
  // an element's content as EPUB markup (the reader's own parts left out)
- function clean(el,cells){var c=el.cloneNode(true);
+ function clean(el,cells){var c=el.cloneNode(true);c.querySelectorAll(".spk-boxes").forEach(function(x){x.remove()});
   (function walk(n){var ch=n.firstChild;while(ch){var nx=ch.nextSibling;if(ch.nodeType===8)n.removeChild(ch);else if(ch.nodeType===1){var t=ch.tagName.toLowerCase(),cl=ch.classList;
    if(cl.contains("fnback")||cl.contains("lnum")||t==="script"||t==="style"||t==="button")n.removeChild(ch);
    else if(cl.contains("ctgt")){if(cells==="both"){var sp=d.createElement("span");sp.className="bitextual-inline-translation bitextual-inline-in";if(ch.getAttribute("lang"))sp.setAttribute("lang",ch.getAttribute("lang"));while(ch.firstChild)sp.appendChild(ch.firstChild);walk(sp);n.replaceChild(sp,ch)}else n.removeChild(ch)}

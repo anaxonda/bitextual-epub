@@ -3,8 +3,10 @@
 
 import { EXTRAS_CSS, EXTRAS_SCRIPT } from "./reader-extras.ts";
 import { LOOKUP_CSS, LOOKUP_SCRIPT } from "./reader-lookup.ts";
+import { PICKER_CSS, PICKER_SCRIPT } from "./reader-picker.ts";
 import { SPEECH_CSS, SPEECH_SCRIPT } from "./reader-speech.ts";
 import { SERVICES_CSS, SERVICES_SCRIPT } from "./reader-speech-services.ts";
+import { VOICES_CSS, VOICES_SCRIPT } from "./reader-speech-voices.ts";
 
 export { READER_CSS, READER_SCRIPT };
 
@@ -33,6 +35,10 @@ button,input{font:14px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif;color:v
 .seg{display:flex}#view-btn svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:none;stroke:currentColor;stroke-width:2}.bar button{white-space:nowrap}
 .breaks-lines .pb{display:block;height:.55em}
 .breaks-none .pb span,.breaks-lines .pb span{display:none}
+/* side by side, a translation runs on where its original does, and stands
+   upright like it, so that matching sentences stay close to level */
+body.breaks-auto.layout-side .pair:not(:has(>.src .pb))>.tgt .pb{display:inline}
+body.layout-side .tgt{font-style:normal}
 .seg button{border-radius:0;margin-left:-1px}
 .seg button:first-child{border-radius:8px 0 0 8px}
 .seg button:last-child{border-radius:0 8px 8px 0}
@@ -55,6 +61,7 @@ main{max-width:var(--main);margin:0 auto;padding:24px 24px 80px}
 .author{font-size:1.15em;margin:0;color:var(--muted)}
 .langs{font:13px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:1.4em}
 .tgt.mt::before,.mt-tag{content:"MT";display:inline-block;font:600 10px system-ui,sans-serif;letter-spacing:.06em;color:var(--accent);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-right:.5em;vertical-align:.15em;font-style:normal}
+.no-mt .tgt.mt::before,.no-mt .mt-marked{display:none}
 .mt-note{display:inline-block;font:13px system-ui,sans-serif;color:var(--accent);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
 .chapter{padding-top:8px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:40px;padding:6px 12px;margin:0 -12px;border-radius:8px}
@@ -77,8 +84,9 @@ aside.fn{display:block;max-width:48em}
 .src a.fnback,.solo a.fnback,a.fnback{color:var(--muted);text-decoration:none;border:0;margin-left:.3em}
 #fnpop{position:absolute;z-index:40;width:max-content;max-width:min(34em,calc(100vw - 16px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:.8em 1em .7em;font-size:.88em;line-height:1.5}
 #fnpop .tgt{display:block!important;margin-top:.5em;padding-left:.8em;border-left:2px solid var(--line);font-style:italic;color:var(--muted)}
+#fnpop{max-height:min(60vh,34em);overflow:auto}
 #fnpop .tgt.none{display:none!important}
-#fnpop .go{display:inline-block;margin-top:.5em;font:13px system-ui,sans-serif;color:var(--accent);text-decoration:none;border:0}
+#fnpop .go{display:inline-block;margin-top:.5em;position:sticky;bottom:-.7em;background:var(--panel);padding:.3em .8em .5em 0;font:13px system-ui,sans-serif;color:var(--accent);text-decoration:none;border:0}
 @media (max-width:600px){#fnpop{position:fixed;left:8px!important;right:8px;bottom:8px;top:auto!important;width:auto;max-width:none;max-height:45vh;overflow:auto}}
 @media print{#fnpop,a.fnback,.rvm{display:none!important}}
 .img{text-align:center;margin:1.2em 0}
@@ -145,9 +153,9 @@ footer a{color:var(--muted)}
 #define svg,#lookup-settings svg{width:1.15em;height:1.15em;vertical-align:-.22em;fill:currentColor}#define.on{color:var(--accent);border-color:var(--accent)}
 #text-settings{font-family:Georgia,serif;font-size:15px}.bar button[aria-expanded=true]{color:var(--accent);border-color:var(--accent)}
 .bt-pop{box-sizing:border-box;max-height:calc(100vh - 80px);max-height:calc(100dvh - 80px);overflow:auto;overscroll-behavior:contain;position:fixed;top:58px;right:12px;z-index:45;width:min(19em,calc(100vw - 24px));background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 32px rgba(0,0,0,.35);padding:12px 14px;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-.bt-pop[hidden]{display:none}.bt-pop .row{margin:6px 0 10px}.bt-pop .row>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
-.bt-pop .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .seg button{background:transparent;border:1px solid var(--line);padding:6px 4px;cursor:pointer}.bt-pop .opts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.bt-pop .opts button{background:transparent;border:1px solid var(--line);margin-left:-1px;padding:6px 4px;cursor:pointer;border-radius:0}.bt-pop .opts button:first-child{border-radius:8px 0 0 8px;margin-left:0}.bt-pop .opts button:last-child{border-radius:0 8px 8px 0}
-.bt-pop .opts button.on,.bt-pop .seg button.on{background:var(--bg);color:var(--accent)}.bt-pop .size{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
+.bt-pop[hidden]{display:none}.pop-body .row{margin:6px 0 10px}.pop-body .row>span{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+.pop-body .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.pop-body .seg button{background:transparent;border:1px solid var(--line);padding:6px 4px;cursor:pointer}.pop-body .opts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}.pop-body .opts button{background:transparent;border:1px solid var(--line);margin-left:-1px;padding:6px 4px;cursor:pointer;border-radius:0}.pop-body .opts button:first-child{border-radius:8px 0 0 8px;margin-left:0}.pop-body .opts button:last-child{border-radius:0 8px 8px 0}
+.pop-body .opts button.on,.pop-body .seg button.on{background:var(--bg);color:var(--accent)}.pop-body .size{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
 @media print{.bt-pop{display:none}}
 @media (max-width:760px){
  .pair{grid-template-columns:1fr;gap:0}
@@ -207,7 +215,7 @@ footer a{color:var(--muted)}
  body.layout-reveal .tgt{display:block}
  .tgt{color:#444}.pair{break-inside:avoid}
 }
-${LOOKUP_CSS}${EXTRAS_CSS}${SPEECH_CSS}${SERVICES_CSS}`;
+${LOOKUP_CSS}${PICKER_CSS}${EXTRAS_CSS}${SPEECH_CSS}${VOICES_CSS}${SERVICES_CSS}`;
 
 const READER_SCRIPT = `(function(){
 var d=document,b=d.body,root=d.documentElement,inFrame=parent!==window;
@@ -264,8 +272,8 @@ function applyText(){ts.fs=Math.max(14,Math.min(30,ts.fs));if(!TEXT.font[ts.font
 function setFs(v){keepPlace(function(){ts.fs=v;applyText()})}
 // Small panels that open from a toolbar button, one at a time
 var pops=[];
-function popPanel(btn,id,label,html){var p=d.createElement("div");p.id=id;p.className="bt-pop";p.hidden=true;p.setAttribute("role","dialog");p.setAttribute("aria-label",label);p.innerHTML=html;b.appendChild(p);btn.setAttribute("aria-haspopup","dialog");btn.setAttribute("aria-expanded","false");
- p.show=function(on){if(on){pops.forEach(function(o){if(o!==p)o.show(false)});var bar=d.querySelector(".bar");p.style.top=Math.round((bar?bar.getBoundingClientRect().bottom:50)+6)+"px"}p.hidden=!on;btn.setAttribute("aria-expanded",on?"true":"false")};
+function popPanel(btn,id,label,html){var p=d.createElement("div");p.id=id;p.className="bt-pop";p.hidden=true;p.setAttribute("role","dialog");p.setAttribute("aria-label",label);p.body=d.createElement("div");p.body.className="pop-body";p.body.innerHTML=html;p.appendChild(p.body);b.appendChild(p);btn.setAttribute("aria-haspopup","dialog");btn.setAttribute("aria-expanded","false");
+ p.show=function(on){if(on){if(p.body.parentNode!==p)p.appendChild(p.body);pops.forEach(function(o){if(o!==p)o.show(false)});var bar=d.querySelector(".bar");p.style.top=Math.round((bar?bar.getBoundingClientRect().bottom:50)+6)+"px"}p.hidden=!on;btn.setAttribute("aria-expanded",on?"true":"false")};
  btn.onclick=function(e){e.stopPropagation();p.show(p.hidden)};
  d.addEventListener("click",function(e){if(!p.hidden&&!p.contains(e.target)&&!btn.contains(e.target))p.show(false)});
  d.addEventListener("keydown",function(e){if(e.key==="Escape"&&!p.hidden){p.show(false);btn.focus({preventScroll:true})}});pops.push(p);return p}
@@ -274,17 +282,17 @@ var tbtn=d.getElementById("text-settings"),panel=null;
 if(tbtn){tbtn.textContent="Aa";tbtn.title="Text: size, font, spacing, theme";tbtn.setAttribute("aria-label","Text settings");
  function row(label,k,vals){return '<div class="row"><span>'+label+'</span><div class="opts">'+vals.map(function(v){return '<button data-k="'+k+'" data-v="'+v+'">'+NAMES[v]+'</button>'}).join("")+'</div></div>'}
  panel=popPanel(tbtn,"textset","Text settings",'<div class="row"><span>Size</span><div class="opts"><button data-fs="-1" aria-label="Smaller text">A−</button><button class="size" disabled></button><button data-fs="1" aria-label="Larger text">A+</button></div></div>'+
-  row("Font","font",["serif","classic","sans"])+row("Spacing","lh",["tight","normal","loose"])+row("Width","width",["narrow","normal","wide"])+row("Theme","theme",TEXT.theme)+
-  (d.querySelector("main [class*=ps-]")?'<div class="row"><span>Publisher styles</span><div class="opts"><button data-psv="1" title="The book’s own formatting: centred lines, small capitals, indents">On</button><button data-psv="0" title="The reader’s formatting only">Off</button></div></div>':""));
+  row("Font","font",["serif","classic","sans"])+row("Spacing","lh",["tight","normal","loose"])+row("Width","width",["narrow","normal","wide"])+row("Theme","theme",TEXT.theme)+'<div class="row"><span>Read-aloud marking</span><div class="opts"><button data-mk="bg">Highlight</button><button data-mk="line">Underline</button><button data-mk="no">None</button></div></div>'+
+  (d.querySelector("main [class*=ps-]")?'<div class="row"><span>Publisher styles</span><div class="opts"><button data-psv="1" title="The book’s own formatting: centred lines, small capitals, indents">On</button><button data-psv="0" title="The reader’s formatting only">Off</button></div></div>':"")).body;
  panel.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;e.stopPropagation();
-  if(x.dataset.psv){keepPlace(function(){setPs(x.dataset.psv==="1")})}else if(x.dataset.fs){setFs(ts.fs+Number(x.dataset.fs))}else if(x.dataset.k){var k=x.dataset.k,v=x.dataset.v;keepPlace(function(){ts[k]=v;applyText()})}});
+  if(x.dataset.mk)spkSetMark("by",x.dataset.mk);else if(x.dataset.psv){keepPlace(function(){setPs(x.dataset.psv==="1")})}else if(x.dataset.fs){setFs(ts.fs+Number(x.dataset.fs))}else if(x.dataset.k){var k=x.dataset.k,v=x.dataset.v;keepPlace(function(){ts[k]=v;applyText()})}});
 }
 applyText();
 // Publisher styles: the book's own formatting, on or off (html[data-ps])
 function setPs(on){if(on)root.setAttribute("data-ps","");else root.removeAttribute("data-ps");store.set("ps",on?"1":"0");if(panel)panel.querySelectorAll("button[data-psv]").forEach(function(x){x.classList.toggle("on",(x.dataset.psv==="1")===on)})}
 setPs(store.get("ps")!=="0");
-var breakModes=["lines","slash","none"],breakNames={lines:"new lines",slash:"shown as /",none:"hidden"},breaks=store.get("breaks");if(breakModes.indexOf(breaks)<0)breaks="lines";
-function setBreaks(m){breakModes.forEach(function(x){b.classList.toggle("breaks-"+x,x===m)});breaks=m;if(viewPanel)viewPanel.querySelectorAll("button[data-br]").forEach(function(x){x.classList.toggle("on",x.dataset.br===m)});store.set("breaks",m)}
+var breakModes=["auto","lines","slash","none"],breakNames={auto:"like the original when side by side",lines:"new lines",slash:"shown as /",none:"hidden"},breaks=store.get("pbreaks")||store.get("breaks");if(breakModes.indexOf(breaks)<0||!store.get("pbreaks")&&breaks==="lines")breaks="auto";
+function setBreaks(m){breakModes.forEach(function(x){b.classList.toggle("breaks-"+x,x===m||x==="lines"&&m==="auto")});breaks=m;if(viewPanel)viewPanel.querySelectorAll("button[data-br]").forEach(function(x){x.classList.toggle("on",x.dataset.br===m)});store.set("pbreaks",m)}
 // View: the layout, scrolling or pages, paragraph breaks, tap to reveal.
 // The layout buttons move here from the toolbar (older files had ¶ there too).
 var viewPanel=null;(function(){var old=d.getElementById("breaks"),bar=d.querySelector(".bar");if(old)old.remove();if(!bar)return;
@@ -292,14 +300,16 @@ var viewPanel=null;(function(){var old=d.getElementById("breaks"),bar=d.querySel
  bar.insertBefore(vb,seg&&seg.parentNode===bar?seg:tbtn);
  viewPanel=popPanel(vb,"viewset","View",'<div class="row row-layout"><span>Layout</span></div>'+
   '<div class="row"><span>Reading</span><div class="opts"><button data-pg="0" title="Scroll through the book (G)">Scroll</button><button data-pg="1" title="A page at a time: tap or click the sides, arrow keys, swipe (G)">Pages</button></div></div>'+
-  '<div class="row row-breaks"><span>Paragraph breaks in translations (P)</span><div class="opts"><button data-br="lines">New lines</button><button data-br="slash">Slash /</button><button data-br="none">Hidden</button></div></div>'+
+  '<div class="row row-breaks"><span>Paragraph breaks in translations (P)</span><div class="opts"><button data-br="auto">Like original</button><button data-br="lines">New lines</button><button data-br="slash">Slash /</button><button data-br="none">Hidden</button></div></div>'+
+  (d.querySelector(".tgt.mt")?'<div class="row"><span>Machine-translated passages</span><div class="opts"><button data-mtag="1">Mark MT</button><button data-mtag="0">No mark</button></div></div>':"")+
   '<div class="row reveal-row"><span>Reveal by tapping</span><div class="opts"><button data-rvby="any" title="While definitions are on, only the marker reveals">↔︎ or paragraph</button><button data-rvby="marker">↔︎ only</button></div></div>'+
   '<div class="row reveal-row"><span>Show the translation</span><div class="opts"><button data-rvat="auto" title="Beside on a wide screen, below on a narrow one">Auto</button><button data-rvat="below">Below</button><button data-rvat="beside" title="On a narrow screen, below">Beside</button><button data-rvat="popup">Popup</button></div></div>'+
-  '<div class="row reveal-row"><span>Translations</span><div class="opts"><button data-rv="1" title="Show every translation in this chapter">Show chapter</button><button data-rv="0" title="Hide every translation">Hide all</button></div></div>');
+  '<div class="row reveal-row"><span>Translations</span><div class="opts"><button data-rv="1" title="Show every translation in this chapter">Show chapter</button><button data-rv="0" title="Hide every translation">Hide all</button></div></div>').body;
  if(seg)viewPanel.querySelector(".row-layout").appendChild(seg);else viewPanel.querySelector(".row-layout").remove();
- viewPanel.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;if(x.dataset.pg){if((x.dataset.pg==="1")!==pgOn)pgToggle()}else if(x.dataset.br)keepPlace(function(){setBreaks(x.dataset.br)});else if(x.dataset.rvby){rvBy=x.dataset.rvby;store.set("rvby",rvBy);keepPlace(rvApply)}else if(x.dataset.rvat){rvAt=x.dataset.rvat;store.set("rvat",rvAt);closePop();keepPlace(rvApply)}else if(x.dataset.rv)revealChapter(x.dataset.rv==="1")})})();
+ viewPanel.addEventListener("click",function(e){var x=e.target.closest("button");if(!x)return;if(x.dataset.pg){if((x.dataset.pg==="1")!==pgOn)pgToggle()}else if(x.dataset.br)keepPlace(function(){setBreaks(x.dataset.br)});else if(x.dataset.mtag)keepPlace(function(){setMtag(x.dataset.mtag)});else if(x.dataset.rvby){rvBy=x.dataset.rvby;store.set("rvby",rvBy);keepPlace(rvApply)}else if(x.dataset.rvat){rvAt=x.dataset.rvat;store.set("rvat",rvAt);closePop();keepPlace(rvApply)}else if(x.dataset.rv)revealChapter(x.dataset.rv==="1")})})();
 setBreaks(breaks);rvApply();
-function cycleBreaks(){keepPlace(function(){setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%3])});toast("Paragraph breaks: "+breakNames[breaks])}
+function setMtag(v){b.classList.toggle("no-mt",v==="0");if(viewPanel)viewPanel.querySelectorAll("button[data-mtag]").forEach(function(x){x.classList.toggle("on",x.dataset.mtag===v)});store.set("mtag",v)}setMtag(store.get("mtag")==="0"?"0":"1");
+function cycleBreaks(){keepPlace(function(){setBreaks(breakModes[(breakModes.indexOf(breaks)+1)%4])});toast("Paragraph breaks: "+breakNames[breaks])}
 function toggleToc(force){b.classList.toggle("toc-open",force)}
 d.getElementById("toc-toggle").onclick=function(e){e.stopPropagation();toggleToc()};
 // a back button, where the page showing the reader asked for one (readerHtml's back option)
@@ -482,16 +492,16 @@ function pgToggle(){if(pgOn){pgLeave();return}var tp=d.querySelector("main>.titl
 // paragraphs reveal their translation on a tap, only a narrow strip at each edge.
 var pgNoTurn=false;
 function pgZone(e){var w=innerWidth,x=e.clientX,z=b.classList.contains("define-on")||rvTaps()?Math.max(44,w*0.12):w/3;return (x<z?-1:x>w-z?1:0)*rtlTurn}
-d.addEventListener("pointerdown",function(e){pgNoTurn=Boolean(d.getElementById("fnpop")||d.getElementById("lk")||d.getElementById("lkset")||pops.some(function(p){return !p.hidden})||b.classList.contains("toc-open")||d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#bt-audio:not([hidden]),#hlpop:not([hidden])"))},true);
+d.addEventListener("pointerdown",function(e){pgNoTurn=Boolean(d.getElementById("fnpop")||d.getElementById("lk")||d.getElementById("lkset")||pops.some(function(p){return !p.hidden})||b.classList.contains("toc-open")||d.querySelector("#bt-chap:not([hidden]),#bt-notes:not([hidden]),#bt-keys:not([hidden]),#bt-audio:not([hidden]),#bt-voice:not([hidden]),#hlpop:not([hidden])"))},true);
 d.addEventListener("click",function(e){if(!pgOn||pgNoTurn||e.defaultPrevented||e.button)return;var t=e.target;if(!t.closest||!(t===b||t.closest("main"))||t.closest("a,button,input,select,label,video,audio"))return;
  var s=getSelection();if(s&&!s.isCollapsed&&String(s).trim())return;var z=pgZone(e);if(!z)return;e.stopImmediatePropagation();pgTurn(z)});
 var tx=null;
-d.addEventListener("touchstart",function(e){tx=pgOn&&e.touches.length===1&&!(e.target.closest&&e.target.closest(".bar,#bt-player,#toc,#fnpop,#lk,#lkset,.bt-pop,#bt-chap,#bt-notes,#bt-keys,#bt-audio,#hlpop"))?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
+d.addEventListener("touchstart",function(e){tx=pgOn&&e.touches.length===1&&!(e.target.closest&&e.target.closest(".bar,#bt-player,#toc,#fnpop,#lk,#lkset,.bt-pop,#bt-chap,#bt-notes,#bt-keys,#bt-audio,#bt-voice,#hlpop"))?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
 d.addEventListener("touchend",function(e){if(!tx||!pgOn)return;var c=e.changedTouches[0],dx=c.clientX-tx.x,dy=c.clientY-tx.y,dt=Date.now()-tx.t;tx=null;var s=getSelection();if(s&&!s.isCollapsed)return;
  if(Math.abs(dx)>50&&Math.abs(dx)>1.5*Math.abs(dy)&&dt<900){pgTurn((dx<0?1:-1)*rtlTurn);if(e.cancelable)e.preventDefault()}});
 // a wheel or trackpad turns one page a gesture
 var wheelAcc=0,wheelIdle=null,wheelLock=false;
-d.addEventListener("wheel",function(e){if(!pgOn||(e.target.closest&&e.target.closest("#bt-player,#toc,#fnpop,#lk,#lkset,.bt-pop,#bt-chap,#bt-notes,#bt-keys,#bt-audio,#hlpop")))return;clearTimeout(wheelIdle);wheelIdle=setTimeout(function(){wheelLock=false;wheelAcc=0},220);if(wheelLock)return;
+d.addEventListener("wheel",function(e){if(!pgOn||(e.target.closest&&e.target.closest("#bt-player,#toc,#fnpop,#lk,#lkset,.bt-pop,#bt-chap,#bt-notes,#bt-keys,#bt-audio,#bt-voice,#hlpop")))return;clearTimeout(wheelIdle);wheelIdle=setTimeout(function(){wheelLock=false;wheelAcc=0},220);if(wheelLock)return;
  wheelAcc+=Math.abs(e.deltaY)>Math.abs(e.deltaX)?e.deltaY:e.deltaX;if(Math.abs(wheelAcc)>40){pgTurn(wheelAcc>0?1:-1);wheelLock=true;wheelAcc=0}},{passive:true});
 addEventListener("resize",function(){rvApply();if(!pgOn)return;clearTimeout(pgRz);pgRz=setTimeout(function(){setLayout(layoutPref)},120)});
 // a picture that arrives late changes its chapter's pages
@@ -507,13 +517,14 @@ function openPop(a){closePop();var t=d.getElementById(a.getAttribute("href").sli
  var c=t.cloneNode(true);c.removeAttribute("id");c.removeAttribute("class");c.querySelectorAll("[id]").forEach(function(x){x.removeAttribute("id")});c.querySelectorAll(".fnback").forEach(function(x){x.remove()});
  pop.appendChild(c);var go=d.createElement("a");go.className="go";go.href="#"+t.id;go.textContent="Go to the note";go.onclick=closePop;pop.appendChild(go);b.appendChild(pop);
  var r=a.getBoundingClientRect(),w=pop.offsetWidth;pop.style.left=Math.max(scrollX+8,Math.min(r.left+scrollX-24,scrollX+innerWidth-w-8))+"px";
- var below=r.bottom+scrollY+6,h=pop.offsetHeight;pop.style.top=(r.bottom+h+12>innerHeight&&r.top>h+70?r.top+scrollY-h-6:below)+"px";go.focus({preventScroll:true})}
+ var below=r.bottom+scrollY+6,h=pop.offsetHeight,up=r.top-76,dn=innerHeight-r.bottom-18;if(innerWidth>600&&h>up&&h>dn){pop.style.maxHeight=Math.max(160,up,dn)+"px";h=pop.offsetHeight}pop.style.top=(r.bottom+h+12>innerHeight&&r.top>h+70?r.top+scrollY-h-6:below)+"px";go.focus({preventScroll:true})}
 d.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a.fnref");
  if(a){e.preventDefault();e.stopPropagation();if(pop&&pop.getAttribute("data-for")===a.id){closePop()}else{openPop(a)}return}
  popWas=pop&&!e.target.closest("#fnpop")?pop.getAttribute("data-for"):null;if(popWas!==null)closePop()},true);
 d.addEventListener("keydown",function(e){if(e.key==="Escape"&&pop){closePop();e.stopPropagation()}},true);
-${EXTRAS_SCRIPT}${SPEECH_SCRIPT}${SERVICES_SCRIPT}
+${EXTRAS_SCRIPT}${SPEECH_SCRIPT}${VOICES_SCRIPT}${SERVICES_SCRIPT}
 if(pgWant)pgEnter(hashTarget||savedEl||null,hashTarget?0:Number(store.get("pgy"))||0);else pgSync();
 onScroll();
 })();
-${LOOKUP_SCRIPT}`;
+${LOOKUP_SCRIPT}
+${PICKER_SCRIPT}`;

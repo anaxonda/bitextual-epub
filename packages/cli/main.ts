@@ -93,13 +93,14 @@ async function go(
 		return goTranslate(allArgs.slice(1));
 	}
 	const repair = !allArgs.includes("--no-repair");
+	const keepUnmatched = allArgs.includes("--keep-unmatched");
 	// --fill-gaps and the model's settings take a value each
 	const fill: Record<string, string> = {};
 	const args: string[] = [];
 	for (let i = 0; i < allArgs.length; i++) {
 		const arg = allArgs[i] as string;
 		const name = arg.replace(/^--/, "");
-		if (arg === "--no-repair") {
+		if (arg === "--no-repair" || arg === "--keep-unmatched") {
 			continue;
 		}
 		if (arg.startsWith("--") && FILL_OPTIONS.includes(name)) {
@@ -134,20 +135,41 @@ async function go(
 		which ? fillGaps(epub, mode, which, fill, translatorOverride) : epub;
 	if (outFormat === "--html") {
 		const epub = await withGaps(
-			await goEpub(sourcePath, targetPath, "footnotes", repair, breaks),
+			await goEpub(
+				sourcePath,
+				targetPath,
+				"footnotes",
+				repair,
+				breaks,
+				keepUnmatched,
+			),
 			"footnotes",
 		);
 		return new TextEncoder().encode(await createReaderHtml(epub));
 	}
 	if (outFormat === "--epub") {
 		return withGaps(
-			await goEpub(sourcePath, targetPath, "footnotes", repair, breaks),
+			await goEpub(
+				sourcePath,
+				targetPath,
+				"footnotes",
+				repair,
+				breaks,
+				keepUnmatched,
+			),
 			"footnotes",
 		);
 	}
 	if (outFormat === "--inline-epub") {
 		return withGaps(
-			await goEpub(sourcePath, targetPath, "inline", repair, breaks),
+			await goEpub(
+				sourcePath,
+				targetPath,
+				"inline",
+				repair,
+				breaks,
+				keepUnmatched,
+			),
 			"inline",
 		);
 	}
@@ -244,6 +266,7 @@ async function goEpub(
 	mode: BilingualEpubMode,
 	repair: boolean,
 	paragraphBreaks: ParagraphBreaks = "lines",
+	keepUnmatched = false,
 ): Promise<Uint8Array> {
 	const [source, target] = await Promise.all([
 		readFile(sourcePath),
@@ -264,6 +287,7 @@ async function goEpub(
 	const { epub, repaired } = await bilingualEpubFromAlignment(books, mode, {
 		repair,
 		paragraphBreaks,
+		keepUnmatched,
 	});
 	if (repaired.length > 0) {
 		console.error(

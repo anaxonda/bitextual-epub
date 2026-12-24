@@ -5,6 +5,9 @@ on:
   push:
     branches:
       - main
+  # daily, for the voices' current prices
+  schedule:
+    - cron: '17 5 * * *'
 
 permissions:
   contents: read
@@ -30,6 +33,8 @@ jobs:
         run: npm ci
       - name: Build the website
         run: node packages/web/tools/build.ts
+      - name: Read the voices' current prices
+        run: node packages/web/tools/speech-prices.ts packages/web/dist/lib/speech-prices.json
       - uses: actions/upload-pages-artifact@v4
         with:
           path: packages/web/dist

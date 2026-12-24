@@ -18,6 +18,8 @@ import JSZip from "jszip";
 import {
 	type ParagraphBreaks,
 	placeInlineTranslation,
+	TRANSLATION_ONLY_FILE,
+	TRANSLATION_ONLY_REF,
 } from "./bilingual-epub.ts";
 import { upgradeToEpub3 } from "./epub3.ts";
 import { READER_CSS, READER_SCRIPT } from "./reader-assets.ts";
@@ -256,7 +258,14 @@ async function footnotesToInline(bytes: Uint8Array): Promise<Uint8Array> {
 }
 
 /** The note files go, from the archive and from the package. */
-async function removeNoteFiles(zip: JSZip, parser: DOMParser): Promise<void> {
+/** The pages of notes out of the book; `all` for the ✻ notes' page too. */
+async function removeNoteFiles(
+	zip: JSZip,
+	parser: DOMParser,
+	all = false,
+): Promise<void> {
+	const isNotes = (path: string) =>
+		NOTE_FILE.test(path) || (all && TRANSLATION_ONLY_FILE.test(path));
 	const opfPath = await rootPath(zip);
 	const opfText = await zip.file(opfPath)?.async("text");
 	if (opfText != null) {
@@ -264,7 +273,7 @@ async function removeNoteFiles(zip: JSZip, parser: DOMParser): Promise<void> {
 		const removed = new Set<string>();
 		for (const item of Array.from(opf.getElementsByTagName("item"))) {
 			const href = item.getAttribute("href") ?? "";
-			if (NOTE_FILE.test(decodeURIComponent(href))) {
+			if (isNotes(decodeURIComponent(href))) {
 				removed.add(item.getAttribute("id") ?? "");
 				item.parentNode?.removeChild(item);
 			}
@@ -277,7 +286,7 @@ async function removeNoteFiles(zip: JSZip, parser: DOMParser): Promise<void> {
 		zip.file(opfPath, serialize(opf, opfText));
 	}
 	for (const name of Object.keys(zip.files)) {
-		if (NOTE_FILE.test(name)) {
+		if (isNotes(name)) {
 			zip.remove(name);
 		}
 	}
@@ -295,13 +304,19 @@ async function footnotesToPlain(bytes: Uint8Array): Promise<Uint8Array> {
 			continue;
 		}
 		const html = await zip.file(name)?.async("text");
-		if (html == null || !html.includes("bitextual-")) {
+		if (
+			html == null ||
+			!(html.includes("bitextual-") || html.includes(TRANSLATION_ONLY_REF))
+		) {
 			continue;
 		}
 		const document = parser.parseFromString(html, MIME_TYPE.XML_APPLICATION);
 		for (const reference of Array.from(
 			document.getElementsByTagName("a"),
-		).filter((a) => hasClass(a, "bitextual-note-ref"))) {
+		).filter(
+			(a) =>
+				hasClass(a, "bitextual-note-ref") || hasClass(a, TRANSLATION_ONLY_REF),
+		)) {
 			removeReference(reference);
 		}
 		// notes kept in the chapter itself, and their section
@@ -320,13 +335,17 @@ async function footnotesToPlain(bytes: Uint8Array): Promise<Uint8Array> {
 			section.parentNode?.removeChild(section);
 		}
 		for (const style of Array.from(document.getElementsByTagName("style"))) {
-			if ((style.textContent ?? "").includes(".bitextual-note-ref")) {
+			if (
+				/\.(bitextual-note-ref|only-in-translation-ref)/u.test(
+					style.textContent ?? "",
+				)
+			) {
 				style.parentNode?.removeChild(style);
 			}
 		}
 		zip.file(name, serialize(document, html));
 	}
-	await removeNoteFiles(zip, parser);
+	await removeNoteFiles(zip, parser, true);
 	await upgradeToEpub3(zip, await rootPath(zip));
 	return generate(zip);
 }

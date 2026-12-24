@@ -109,7 +109,9 @@ node packages/cli/main.ts --html packages/test/bovary.french.epub packages/test/
 
 ![Madame Bovary in French and English in the web reader](docs/web-reader.png)
 
-Layouts: side by side (also on phones, in two narrower columns), alternating,
+Layouts: side by side (also on phones, in two narrower columns; there a
+translation runs on where the original does, which keeps matching sentences close
+to level), alternating,
 or tap-to-reveal. **Aa** opens the text settings: scroll or pages, size, font
 (book, classic or sans), line spacing, width and theme (auto, dark, light or
 sepia), kept per book. **Pages** (or G) shows the book a page at a time, in any
@@ -154,21 +156,82 @@ reader's ¶ setting), EPUB of the original only, EPUB of the translation only, o
 PDF (print). **Only some chapters…** picks chapters from a list (Shift-click
 for a range). A book without translations offers just "EPUB".
 
+**Settings** (⚙) is one window: Appearance, Reading, Read aloud, Words and
+translation, Accounts (API keys) and Storage. **Aa** and **View** are shortcuts to the
+first two.
+
 **Read aloud and audiobooks.** The headphones button (or L) reads from the top of
 the screen, or from selected text, and marks the sentence it is on. It reads the
 original, the translation, or both in turn.
 
-- **This device's voices** are free. They stop when a phone's screen locks, so the
-  screen is kept on while they read.
-- **xAI, ElevenLabs or OpenRouter**, with your own key. The cost of the chapter and
-  of the whole book is shown before anything is made. Audio is made a chapter at a
-  time by default, as one MP3 that plays on with the screen locked; by paragraph
-  or sentence starts sooner. The text goes straight from the page to the service.
-- **Audiobook (MP3)…** in the Download menu makes chosen chapters or the whole book,
-  one MP3 each, with the cost as you choose. It needs one of those keys.
+**Aa** or the player's ⋯ menu sets how the text is marked (highlight, underline or none), and ⋯
+what is marked: the original, the translation, or both. After scrolling away, **Back to the voice** returns to the sentence being read.
+On a phone the player hides a few seconds after the voice starts, leaving a thin progress
+line; scrolling up, a tap in the middle or the line brings it back (⋯ turns this off). The matching
+sentence is found from sentence length and shared names, numbers and look-alike words; it
+is right most of the time, not always. The pauses after sentences, paragraphs and headings
+are set under ⚙ → **Read aloud**, and what to skip (footnotes, code, reference numbers).
 
-Audio already made is kept in the browser: hearing it again, or finishing a
-stopped audiobook, isn't paid for twice.
+Each language has its own voices, saved from any source; the languages of one book can use
+different ones. **+ Find a voice** lists all of them, to search, filter by source, company or
+model, and sort by popularity, price, release date or name, either way round. ▶ beside a voice plays a sample. The small headphones beside a paragraph
+read from there; the loudspeaker in a popup says just that word or selection.
+
+- **System speech**, the device's own voices, is free. Voices known to speak many
+  languages (Edge's "Multilingual" ones, or Grok and ElevenLabs through a speech app) are
+  offered for every language. It stops when a phone's screen
+  locks, so the screen is kept on while it reads.
+- **Free voices** are downloaded once and then need no connection:
+
+  | Voices | Languages | Download |
+  |---|---|---|
+  | Pocket TTS, the most natural | English, French, German, Spanish, Italian, Portuguese, Dutch | 140 MB a language |
+  | Kitten TTS, small | English, French, German, Spanish, Italian, Portuguese, Russian, Hindi | 33 MB a language |
+  | Piper | 54 languages, 179 voices | 30 to 130 MB a voice |
+  | eSpeak NG, robotic but fast | about 100 languages | 9 MB for all |
+
+  They prepare about two minutes ahead of what you hear; ⚙ → **Read aloud** → **Prepare
+  ahead** can make it the whole chapter (and the next one near its end), which uses more
+  battery. **Processor use** there sets how many sentences are made at once: Automatic adds
+  workers only while one can't keep up, and leaves a core free. With the screen off, a phone runs slower: on a Galaxy S10e
+  (charging) Kitten, Piper and Pocket all kept up. **Your own voice file** takes
+  a Phonon, Pocket or Piper voice, from its Hugging Face address (`owner/name`) or as
+  files chosen together.
+- **Paid voices** from OpenRouter, ElevenLabs, xAI, OpenAI or Google, with your own key.
+  The voices come from the provider when the list opens. Prices are looked up too
+  (OpenRouter's own list, and a file this site refreshes daily); one that can't be found
+  says "price unknown". The cost of the chapter and of the whole book is under ⚙ → **Read
+  aloud**; pressing play starts at once. The sound
+  starts after the first block or two, and the rest is made in parts of about 15 minutes
+  that play on with the screen locked, so a very long chapter isn't bought all at once. The text goes
+  straight from the page to the provider. OpenAI and Google have not been tested with a
+  real key yet.
+- **Audiobook (MP3)…** in the Download menu makes chosen chapters or the whole book,
+  as one MP3 each or one MP3 with chapter marks, with the cost, size and time first. Long
+  chapters can be split, at scene breaks where the book has them: every 15 minutes with a
+  free voice, not at all with a paid one, unless you choose otherwise. Finished files can
+  be saved while the rest is made. Keep the page open and the screen on: leaving stops it.
+  Chapters already made in different voices are saved as separate files.
+
+15 minutes of audio took about 5 minutes to make with Piper, 7 with Kitten and 10 with
+Pocket on a 2017 laptop, and 6, 8 and 10 on a 2019 phone; eSpeak needs seconds. For a
+whole book, eSpeak or a paid voice is the practical choice.
+
+Audio isn't kept unless **Keep audio** is on: a chapter's goes once the voice has moved on
+to the next, an audiobook's when its window closes after the download. A stopped audiobook
+keeps what's made, so finishing it isn't paid for twice.
+
+The free voices: Kyutai's [Pocket TTS](https://github.com/kyutai-labs/pocket-tts)
+(CC BY 4.0, in [8-bit copies](https://huggingface.co/touwer/pocket-tts-q8)),
+[Kitten TTS 2 nano](https://huggingface.co/KittenML/kitten-tts-2-nano) (Apache-2.0),
+[Piper voices](https://huggingface.co/rhasspy/piper-voices) (each has its own licence,
+in its `MODEL_CARD`) and [eSpeak NG](https://github.com/espeak-ng/espeak-ng)
+(GPL-3.0-or-later), which also gives Kitten and Piper their pronunciation, as the
+separate file `espeak-ng.wasm` from the npm package
+[espeak-ng](https://www.npmjs.com/package/espeak-ng). They run on Gradium's
+[phonon-tts](https://www.npmjs.com/package/phonon-tts) (MIT or Apache-2.0) and
+[ONNX Runtime](https://www.npmjs.com/package/onnxruntime-web) (MIT); MP3s are encoded by
+[wasm-media-encoders](https://www.npmjs.com/package/wasm-media-encoders) (MIT).
 
 **Definitions and translations in the reader.** Both are off until used, and
 work in a downloaded file, in the website's preview and in the example:
@@ -190,8 +253,8 @@ work in a downloaded file, in the website's preview and in the example:
   or **Copy** in the popup) takes just that text, without note markers; **Copy both**
   adds its translation. Ctrl+A still takes both languages.
 - **Select a passage:** its paragraph's published translation shows at once,
-  with the likely matching sentence underlined (a free guess, from position
-  and shared words). With a model, a fresh translation and a short note on
+  with the likely matching sentence underlined (a free guess, from sentence
+  length and shared words). With a model, a fresh translation and a short note on
   meaning and idiom stream in, and the exact published words are highlighted
   ("we must cultivate our garden"), about $0.0001–0.001 a selection
   with gpt-6-luna (December 2026). Without a model set up, the reader doesn't offer either.
@@ -236,6 +299,13 @@ original's paragraphs into several, `--paragraph-breaks` sets how the EPUB shows
 it: `lines` (each on its own line; the default), `slash` (joined by " / ") or
 `none` (one continuous paragraph). The web reader has the same choice as a
 button (¶, or the P key), whatever the book was made with.
+
+**Parts only the translation has.** A foreword, a translator's note or a passage
+the original lacks has nothing to stand beside, so it is left out, and the report
+says so. `--keep-unmatched` (or the checkbox on the website) keeps such parts as
+footnotes marked ✻, long ones too, each starting "Only in the translation". They
+stand after the paragraph they follow; a foreword is at the start of the book.
+Publisher's pages, adverts, contents lists and licences are still left out.
 
 **Missing chapters are restored automatically.** When the original has lost its
 chapter headings and table of contents (common in converted EPUBs) and the

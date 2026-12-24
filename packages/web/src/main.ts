@@ -50,6 +50,7 @@ const els = {
 	machinePanel: $("machine-panel"),
 	modelPanel: $("model-panel"),
 	repair: $<HTMLInputElement>("repair"),
+	keepUnmatched: $<HTMLInputElement>("keep-unmatched"),
 	fill: $<HTMLInputElement>("fill"),
 	fillWhich: $<HTMLSelectElement>("fill-which"),
 	fillHint: $("fill-hint"),
@@ -898,6 +899,7 @@ async function run(trial: boolean) {
 						original: state.original.bytes.slice(0),
 						translation: state.translation.bytes.slice(0),
 						repair: els.repair.checked,
+						keepUnmatched: els.keepUnmatched.checked,
 						...(keepBooks() ? {} : { noStorage: true }),
 						...(els.fill.checked
 							? {

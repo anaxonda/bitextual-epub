@@ -10,6 +10,7 @@ import {
 	alignTextSectionsWithReport,
 	mergeTargetChapterRangesForSource,
 	splitSectionsAtChapterHeadings,
+	type TranslationOnly,
 	withoutGutenbergLicense,
 } from "./align.ts";
 import {
@@ -41,6 +42,8 @@ type AlignedBooks = {
 	sourceBytes: ArrayBuffer;
 	sourceSpine: EpubSpineDocument[];
 	alignedParagraphs: AlignedParagraphPair[];
+	/** Parts only the translation has (a foreword, a translator's note). */
+	translationOnly: TranslationOnly[];
 	report: AlignmentReport;
 	dictionaryFound: boolean;
 };
@@ -88,13 +91,14 @@ async function alignBooks(
 	const splitTarget = splitSectionsAtChapterHeadings(
 		withoutGutenbergLicense(targetSections),
 	);
-	const { alignedParagraphs, report } = await alignTextSectionsWithReport(
-		sourceText.text,
-		targetText.text,
-		splitSource,
-		mergeTargetChapterRangesForSource(splitSource, splitTarget),
-		alignConfig,
-	);
+	const { alignedParagraphs, report, translationOnly } =
+		await alignTextSectionsWithReport(
+			sourceText.text,
+			targetText.text,
+			splitSource,
+			mergeTargetChapterRangesForSource(splitSource, splitTarget),
+			alignConfig,
+		);
 	return {
 		title: sourceText.title,
 		sourceLang,
@@ -102,6 +106,7 @@ async function alignBooks(
 		sourceBytes,
 		sourceSpine,
 		alignedParagraphs,
+		translationOnly,
 		report,
 		dictionaryFound: dictionary != null && dictionary.length > 0,
 	};
@@ -115,7 +120,12 @@ async function alignBooks(
 async function bilingualEpubFromAlignment(
 	books: AlignedBooks,
 	mode: BilingualEpubMode,
-	options: { repair?: boolean; paragraphBreaks?: ParagraphBreaks } = {},
+	options: {
+		repair?: boolean;
+		paragraphBreaks?: ParagraphBreaks;
+		/** Parts only the translation has become ✻ footnotes. */
+		keepUnmatched?: boolean;
+	} = {},
 ): Promise<{ epub: Uint8Array; repaired: ChapterRepairSummary }> {
 	let sourceBytes = books.sourceBytes;
 	let spine = books.sourceSpine;
@@ -142,7 +152,12 @@ async function bilingualEpubFromAlignment(
 		books.alignedParagraphs,
 		spine,
 		mode,
-		{ paragraphBreaks: options.paragraphBreaks ?? "lines" },
+		{
+			paragraphBreaks: options.paragraphBreaks ?? "lines",
+			...(options.keepUnmatched
+				? { translationOnly: books.translationOnly }
+				: {}),
+		},
 	);
 	return { epub, repaired };
 }

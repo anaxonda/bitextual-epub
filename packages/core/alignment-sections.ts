@@ -80,6 +80,12 @@ function partitionAlignedParagraphsBySections<
 				sectionIndex += 1;
 			}
 		}
+		// more passages than the sections hold: the last one takes the rest
+		if (sourceCursor < sourceParas.length) {
+			rendered
+				.at(-1)
+				?.pairs.push([sourceParas.slice(sourceCursor), targetParas]);
+		}
 	}
 
 	return rendered.filter((section) => section.pairs.length > 0);

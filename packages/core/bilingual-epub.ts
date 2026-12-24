@@ -7,7 +7,7 @@ import {
 	type Node as XmlNode,
 } from "@xmldom/xmldom";
 import JSZip from "jszip";
-import type { AlignedParagraphPair } from "./align.ts";
+import type { AlignedParagraphPair, TranslationOnly } from "./align.ts";
 import { partitionAlignedParagraphsBySections } from "./alignment-sections.ts";
 import type { EpubSpineDocument } from "./epub.ts";
 import { upgradeToEpub3 } from "./epub3.ts";
@@ -18,6 +18,8 @@ export {
 	createTranslatedEpub,
 	placeInlineTranslation,
 	repairSourceEpub,
+	TRANSLATION_ONLY_FILE,
+	TRANSLATION_ONLY_REF,
 	translationUnits,
 	wrapLooseText,
 };
@@ -107,6 +109,8 @@ async function createBilingualEpub(
 	options: {
 		machineTranslation?: boolean;
 		paragraphBreaks?: ParagraphBreaks;
+		/** Parts only the translation has, to keep as ✻ footnotes. */
+		translationOnly?: TranslationOnly[];
 	} = {},
 ): Promise<Uint8Array> {
 	const zip = await JSZip.loadAsync(sourceEpubBytes);
@@ -127,6 +131,13 @@ async function createBilingualEpub(
 	const extraParts: Array<{ originalPath: string; partPath: string }> = [];
 	const noteDocuments: Array<{ sourcePath: string; notePath: string }> = [];
 
+	const extras: Extras = {
+		waiting: [...(options.translationOnly ?? [])],
+		passed: 0,
+		asides: [],
+		path: "",
+	};
+
 	for (const section of renderableSections) {
 		const parts = splitSection(section);
 		const partPairs = partitionPairsByCounts(
@@ -142,6 +153,7 @@ async function createBilingualEpub(
 				mode,
 				options.machineTranslation === true,
 				options.paragraphBreaks ?? "lines",
+				extras,
 			);
 			if (mode === "footnotes") {
 				const externalized = externalizeFootnotes(
@@ -165,6 +177,10 @@ async function createBilingualEpub(
 				});
 			}
 		}
+	}
+	if (extras.asides.length > 0) {
+		zip.file(extras.path, translationOnlyPage(extras.asides));
+		noteDocuments.push({ sourcePath: extras.path, notePath: extras.path });
 	}
 	if (extraParts.length > 0) {
 		await updatePackageForSplitParts(zip, rootPath, extraParts);
@@ -297,7 +313,10 @@ function translationUnits(
 ): TranslationUnit[] {
 	const units: TranslationUnit[] = [];
 	for (const [documentIndex, spineDocument] of sourceSpineDocuments.entries()) {
-		if (spineDocument.path.includes(".bitextual-notes.")) {
+		if (
+			spineDocument.path.includes(".bitextual-notes.") ||
+			TRANSLATION_ONLY_FILE.test(spineDocument.path)
+		) {
 			continue;
 		}
 		const document = new DOMParser().parseFromString(
@@ -1052,6 +1071,7 @@ function injectSectionFootnotes(
 	mode: BilingualEpubMode,
 	machineTranslation = false,
 	breaks: ParagraphBreaks = "lines",
+	extras?: Extras,
 ): string {
 	const parser = new DOMParser();
 	const document = parser.parseFromString(part.html, MIME_TYPE.XML_APPLICATION);
@@ -1076,72 +1096,101 @@ function injectSectionFootnotes(
 	}
 	let injectedCount = 0;
 
+	// Where each translation goes. One whose passage can't be found on its own
+	// (a later line of a paragraph with line breaks in it, say) joins the one
+	// before it, or after it at the start: no translation is ever dropped.
+	const places: {
+		element: XmlElement;
+		pairIndex: number;
+		sourceIndex: number;
+		texts: string[];
+		/** Its place among all of the original's paragraphs. */
+		at: number;
+	}[] = [];
+	let at = extras?.passed ?? 0;
+	let waiting: string[] = [];
 	for (const [pairIndex, [sourceParasRaw, targetParasRaw]] of pairs.entries()) {
 		const sourceParas = normalizeParagraphs(sourceParasRaw);
-		if (sourceParas.length === 0) {
-			continue;
-		}
 		const targetParas = normalizeParagraphs(targetParasRaw);
-		if (targetParas.length === 0) {
+		const start = at;
+		at += sourceParas.length;
+		if (sourceParas.length === 0 || targetParas.length === 0) {
 			continue;
 		}
-		const translation = targetParas.join(PARAGRAPH_JOIN);
-
+		let placed = false;
 		for (const [sourceIndex, sourcePara] of sourceParas.entries()) {
 			const candidateIndex = findCandidateIndex(
 				candidates,
 				candidateCursor,
 				sourcePara,
 			);
-			if (candidateIndex == null) {
+			const candidate =
+				candidateIndex == null ? undefined : candidates[candidateIndex];
+			if (candidateIndex == null || candidate == null) {
 				continue;
 			}
 			candidateCursor = candidateIndex + 1;
+			places.push({
+				element: candidate.element,
+				pairIndex,
+				sourceIndex,
+				texts: [...waiting, ...targetParas],
+				at: start + sourceIndex,
+			});
+			waiting = [];
+			placed = true;
+		}
+		if (!placed) {
+			(places.at(-1)?.texts ?? waiting).push(...targetParas);
+		}
+	}
 
-			const candidate = candidates[candidateIndex];
-			if (candidate == null) {
-				continue;
-			}
-
-			const noteId = `${sectionId}-p${part.partIndex}-note-${noteIndex}`;
-			const refId = `${noteId}-ref`;
-			if (mode === "footnotes") {
-				appendNoteReference(
+	for (const { element, pairIndex, sourceIndex, texts } of places) {
+		const translation = texts.join(PARAGRAPH_JOIN);
+		const noteId = `${sectionId}-p${part.partIndex}-note-${noteIndex}`;
+		const refId = `${noteId}-ref`;
+		if (mode === "footnotes") {
+			appendNoteReference(
+				document,
+				element,
+				noteId,
+				refId,
+				pairIndex + 1,
+				sourceIndex + 1,
+			);
+			footnoteSection?.appendChild(
+				buildNoteAside(
 					document,
-					candidate.element,
 					noteId,
 					refId,
-					pairIndex + 1,
-					sourceIndex + 1,
-				);
-				footnoteSection?.appendChild(
-					buildNoteAside(
-						document,
-						noteId,
-						refId,
-						targetLang,
-						translation,
-						machineTranslation,
-						breaks,
-					),
-				);
-			} else {
-				insertInlineTranslation(
-					document,
-					candidate.element,
 					targetLang,
 					translation,
 					machineTranslation,
 					breaks,
-				);
-			}
-			injectedCount += 1;
-			noteIndex += 1;
+				),
+			);
+		} else {
+			insertInlineTranslation(
+				document,
+				element,
+				targetLang,
+				translation,
+				machineTranslation,
+				breaks,
+			);
 		}
+		injectedCount += 1;
+		noteIndex += 1;
 	}
 
+	if (extras != null) {
+		extras.passed = at;
+	}
 	if (injectedCount === 0) {
 		return part.html;
+	}
+	if (extras != null) {
+		placeTranslationOnly(document, part.path, places, targetLang, extras);
 	}
 
 	if (mode === "footnotes" && footnoteSection != null) {
@@ -1154,6 +1203,94 @@ function injectSectionFootnotes(
 	}
 	ensureInjectedStyle(document, mode);
 	return serializeDocument(document, part.html);
+}
+
+/** Parts only the translation has, on their way into the book. */
+type Extras = {
+	waiting: TranslationOnly[];
+	/** How many of the original's paragraphs the chapters so far hold. */
+	passed: number;
+	/** The notes, as markup. */
+	asides: string[];
+	/** The page they are on. */
+	path: string;
+};
+
+/**
+ * Marks where the translation says more than the original: a ✻ after the
+ * paragraph before it (after the first one, for a foreword), leading to a
+ * note on a page of its own. In the markup of a book's own notes, so every
+ * reader and every other format of the book treats it as one.
+ */
+function placeTranslationOnly(
+	document: XmlDocument,
+	path: string,
+	places: { element: XmlElement; at: number }[],
+	targetLang: string,
+	extras: Extras,
+): void {
+	const first = places[0];
+	if (first == null) {
+		return;
+	}
+	let marked = false;
+	// "eng", the matcher's name for it, is "en" in a book
+	const lang = Intl.getCanonicalLocales(targetLang)[0] ?? targetLang;
+	while ((extras.waiting[0]?.at ?? Number.POSITIVE_INFINITY) <= extras.passed) {
+		const extra = extras.waiting.shift() as TranslationOnly;
+		const place = places.findLast(({ at }) => at < extra.at) ?? first;
+		extras.path ||= path.replace(/[^/]*$/u, TRANSLATION_ONLY_PAGE);
+		const n = extras.asides.length + 1;
+		place.element.appendChild(document.createTextNode(" "));
+		const reference = document.createElementNS(XHTML_NS, "a");
+		reference.setAttribute(
+			"href",
+			`${encodedRelativeHref(path, extras.path)}#only-${n}`,
+		);
+		reference.setAttribute("id", `only-${n}-ref`);
+		reference.setAttribute("epub:type", "noteref");
+		reference.setAttribute("role", "doc-noteref");
+		reference.setAttribute("class", TRANSLATION_ONLY_REF);
+		reference.setAttribute("title", "Only in the translation");
+		reference.appendChild(document.createTextNode("✻"));
+		place.element.appendChild(reference);
+		const paragraph = document.createElementNS(XHTML_NS, "p");
+		paragraph.setAttribute("lang", lang);
+		paragraph.setAttribute("xml:lang", lang);
+		const label = document.createElementNS(XHTML_NS, "b");
+		label.setAttribute("lang", "en");
+		label.setAttribute("xml:lang", "en");
+		label.appendChild(document.createTextNode("Only in the translation"));
+		paragraph.appendChild(label);
+		paragraph.appendChild(document.createElementNS(XHTML_NS, "br"));
+		appendTextWithBreaks(
+			document,
+			paragraph,
+			extra.texts.map((text) => text.trim()).join(PARAGRAPH_JOIN),
+		);
+		extras.asides.push(
+			`<aside id="only-${n}" epub:type="footnote" role="doc-footnote" class="only-in-translation" translate="no">${new XMLSerializer().serializeToString(paragraph)}<a href="${encodedRelativeHref(extras.path, path)}#only-${n}-ref" class="bitextual-backlink">Back</a></aside>`,
+		);
+		marked = true;
+	}
+	const head = firstElementByTag(document, "head");
+	if (marked && head != null) {
+		const style = document.createElementNS(XHTML_NS, "style");
+		style.appendChild(
+			document.createTextNode(
+				`.${TRANSLATION_ONLY_REF} { -cr-hint: noteref; font-size: 0.8em; vertical-align: super; text-decoration: none; }`,
+			),
+		);
+		head.appendChild(style);
+	}
+}
+
+const TRANSLATION_ONLY_PAGE = "only-in-translation.xhtml";
+const TRANSLATION_ONLY_REF = "only-in-translation-ref";
+const TRANSLATION_ONLY_FILE = /(^|\/)only-in-translation\.xhtml$/u;
+
+function translationOnlyPage(asides: string[]): string {
+	return `<?xml version="1.0" encoding="UTF-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Only in the translation</title><style>.only-in-translation { -cr-hint: footnote; margin: 0 0 1em; font-size: 0.9em; line-height: 1.3; }.only-in-translation p { margin: 0 0 0.3em; }.bitextual-backlink { text-decoration: none; }</style></head><body><section epub:type="footnotes">${asides.join("")}</section></body></html>`;
 }
 
 function trailingChapterHeadingElement(

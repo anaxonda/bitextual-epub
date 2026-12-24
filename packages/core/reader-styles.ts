@@ -12,6 +12,7 @@ export {
 	inlineStyles,
 	parseStyleSheets,
 	type StyleMap,
+	sceneGaps,
 	verseIndent,
 };
 
@@ -25,6 +26,9 @@ type Look = {
 	indent?: boolean;
 	/** a margin on the left, in em */
 	left?: number;
+	/** space above and below, in em: how some books set a scene apart */
+	above?: number;
+	below?: number;
 	size?: "small" | "large";
 	/** a drop cap: the class's ::first-letter, or a big floated letter */
 	dropCap?: boolean;
@@ -32,6 +36,9 @@ type Look = {
 };
 
 type StyleMap = Map<string, Look>;
+
+/** More space than this (in em) between two paragraphs: a new scene. */
+const SCENE_GAP = 1.4;
 
 /** Every simple ".class" or "tag.class" rule in the style sheets. */
 function parseStyleSheets(sheets: string[]): StyleMap {
@@ -207,6 +214,23 @@ function lookOf(body: string): Look {
 	if (left !== undefined && left >= 0.8) {
 		look.left = left;
 	}
+	// margin and padding: one value for all sides, or the first and third
+	const space = (side: "top" | "bottom") => {
+		const of = (name: "margin" | "padding") => {
+			const all = d.get(name) ? (d.get(name) ?? "").split(/\s+/) : [];
+			const short = side === "top" ? all[0] : (all[2] ?? all[0]);
+			return ems(d.get(`${name}-${side}`) ?? short ?? "") ?? 0;
+		};
+		return of("margin") + of("padding");
+	};
+	const above = space("top");
+	const below = space("bottom");
+	if (above >= SCENE_GAP) {
+		look.above = above;
+	}
+	if (below >= SCENE_GAP) {
+		look.below = below;
+	}
 	const size = sizeOf(body);
 	if (size !== undefined && size < 0.92) {
 		look.size = "small";
@@ -252,6 +276,15 @@ function blockStyles(element: Element, styles: StyleMap): string[] {
 	if (look.size === "large") out.push("ps-lg");
 	if (look.dropCap) out.push("ps-dc");
 	return out;
+}
+
+/** Whether a paragraph stands well apart from the one before it, or the one after. */
+function sceneGaps(
+	element: Element,
+	styles: StyleMap,
+): { above: boolean; below: boolean } {
+	const look = looksOf(element, styles);
+	return { above: Boolean(look.above), below: Boolean(look.below) };
 }
 
 /** Reader classes for a span within a paragraph. */

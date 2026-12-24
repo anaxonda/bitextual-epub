@@ -177,3 +177,55 @@ test("every paragraph layout gets its translation note", async () => {
 	);
 	assert.match(notes, /bitextual-machine-translation/);
 });
+
+test("a translation whose line has no place of its own joins its neighbour", async () => {
+	const { createBilingualEpub } = await import("./bilingual-epub.ts");
+	const html = `<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body><h2>CHAPITRE XXX.<br/>Conclusion.</h2><p>Un premier paragraphe assez long pour compter.</p><p>Le dernier paragraphe du livre.</p></body></html>`;
+	const lines = [
+		"CHAPITRE XXX.",
+		"Conclusion.",
+		"Un premier paragraphe assez long pour compter.",
+		"Le dernier paragraphe du livre.",
+	];
+	const spine: EpubSpineDocument[] = [
+		{
+			id: "chapter",
+			title: "t",
+			text: lines.join("\n"),
+			path: "chapter.xhtml",
+			html,
+		},
+	];
+	for (const mode of ["footnotes", "inline"] as const) {
+		const epub = await createBilingualEpub(
+			await sourceEpub(html),
+			"t",
+			"en",
+			[
+				[["CHAPITRE XXX."], ["XXX"]],
+				[["Conclusion."], ["THE CONCLUSION."]],
+				[["Un premier paragraphe assez long pour compter."], ["A first."]],
+				[["Quelque chose d'introuvable ici."], ["Lost line."]],
+				[["Le dernier paragraphe du livre."], ["The last."]],
+			],
+			spine,
+			mode,
+		);
+		const zip = await JSZip.loadAsync(epub);
+		const all = (
+			await Promise.all(
+				Object.values(zip.files)
+					.filter((file) => file.name.endsWith("html"))
+					.map((file) => file.async("text")),
+			)
+		).join("");
+		const at = ["THE CONCLUSION.", "A first.", "Lost line.", "The last."].map(
+			(text) => all.indexOf(text),
+		);
+		assert.ok(at[0] !== undefined && at[0] >= 0, mode);
+		assert.deepEqual(
+			at,
+			at.toSorted((a, b) => a - b),
+		);
+	}
+});

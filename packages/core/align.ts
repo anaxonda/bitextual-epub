@@ -9,6 +9,7 @@ export type {
 	AlignmentSectionReport,
 	AlignmentStrategy,
 	SectionMatchMethod,
+	TranslationOnly,
 };
 export {
 	alignParas,
@@ -65,8 +66,27 @@ type AlignmentReport = {
 	empty_target_pairs: number;
 	multi_source_pairs: number;
 	multi_target_pairs: number;
+	/** Paragraphs of the translation that match nothing in the original, such
+	 * as its own introduction, and so aren't in the book. */
+	left_out: LeftOut[];
 	sections: AlignmentSectionReport[];
 	warnings: string[];
+};
+
+/** Neighbouring paragraphs left out, by the start of the first. */
+type LeftOut = {
+	paragraphs: number;
+	characters: number;
+	starts: string;
+	/** Text of the book, not a copyright page, a contents list or an advert. */
+	worthKeeping: boolean;
+};
+
+/** Text only the translation has, and where it stands in the original. */
+type TranslationOnly = {
+	/** How many of the original's paragraphs come before it. */
+	at: number;
+	texts: string[];
 };
 
 type SectionMatch = {
@@ -125,6 +145,7 @@ async function alignTextSectionsWithReport(
 ): Promise<{
 	alignedParagraphs: AlignedParagraphPair[];
 	report: AlignmentReport;
+	translationOnly: TranslationOnly[];
 }> {
 	const plan = planSectionAlignment(sourceSections, targetSections);
 	if (plan.strategy === "global-fallback") {
@@ -141,12 +162,16 @@ async function alignTextSectionsWithReport(
 				alignedParagraphs,
 				plan.warnings,
 			),
+			translationOnly: translationOnlyOf(alignedParagraphs),
 		};
 	}
 
 	const aligned: AlignedParagraphPair[] = [];
 	const sectionReports: AlignmentSectionReport[] = [];
 	const usedTargetIndexes = new Set<number>();
+	// where each of the translation's sections ends in the original
+	const endsAt = new Map<number, number>();
+	let sourceCount = 0;
 	for (const match of plan.matches) {
 		const sourceSection = sourceSections[match.sourceIndex];
 		if (sourceSection == null) {
@@ -164,8 +189,10 @@ async function alignTextSectionsWithReport(
 					)
 				: await alignParas(sourceParagraphs, targetParagraphs, conf);
 		aligned.push(...sectionPairs);
+		sourceCount += sourceParagraphs.length;
 		if (match.targetIndex != null) {
 			usedTargetIndexes.add(match.targetIndex);
+			endsAt.set(match.targetIndex, sourceCount);
 		}
 		sectionReports.push(
 			sectionReport(
@@ -185,9 +212,26 @@ async function alignTextSectionsWithReport(
 		targetSections,
 		sectionReports,
 		usedTargetIndexes,
+		aligned,
 		plan.warnings,
 	);
-	return { alignedParagraphs: aligned, report };
+	// a section with no counterpart stands after the one before it
+	const whole: TranslationOnly[] = [];
+	let at = 0;
+	for (const [index, section] of targetSections.entries()) {
+		at = endsAt.get(index) ?? at;
+		const texts = paragraphs(section.text);
+		if (!usedTargetIndexes.has(index) && worthKeeping(texts)) {
+			whole.push({ at, texts });
+		}
+	}
+	return {
+		alignedParagraphs: aligned,
+		report,
+		translationOnly: [...translationOnlyOf(aligned), ...whole].sort(
+			(a, b) => a.at - b.at,
+		),
+	};
 }
 
 async function alignParas(
@@ -205,12 +249,190 @@ async function alignParas(
 		targetParas.length > 0 &&
 		pairs.every(([, target]) => target.length === 0);
 	if (!refused) {
-		return pairs;
+		return pairs.some(lopsided) ? realign(pairs) : pairs;
 	}
 	return (
 		alignBySentences(hunalign, conf, sourceParas, targetParas) ??
 		alignByLength(sourceParas, targetParas)
 	);
+}
+
+/** A translation of nothing, or one far too long for its paragraph. */
+function lopsided([source, target]: AlignedParagraphPair): boolean {
+	const size = (texts: string[]) =>
+		texts.reduce((sum, text) => sum + text.length, 0);
+	return (
+		target.length > 0 &&
+		(source.length === 0 || size(target) > size(source) * 3 + 400)
+	);
+}
+
+/** Beginnings of a paragraph's longer words, and its numbers: names, dates
+ * and look-alike words (cultiver, cultivate) are the same in both languages. */
+function stemsOf(text: string): Set<string> {
+	const words =
+		text
+			.toLowerCase()
+			.normalize("NFD")
+			.replace(/\p{M}/gu, "")
+			.match(/\p{L}{4,}|\d+/gu) ?? [];
+	return new Set(words.map((word) => word.slice(0, 5)));
+}
+
+/** At most this many paragraphs of one edition for a paragraph of the other. */
+const MOST_TARGETS = 150;
+const MOST_SOURCES = 4;
+
+/**
+ * Pairs a section again when hunalign matched some of the translation's
+ * paragraphs with nothing: they would be missing from the book. All of the
+ * section is weighed at once, by length, by the words both sides share, and
+ * by what hunalign did match. A paragraph is left out only where it fits
+ * nowhere (a publisher's list, a translator's foreword).
+ */
+function realign(found: AlignedParagraphPair[]): AlignedParagraphPair[] {
+	const source: string[] = [];
+	const target: string[] = [];
+	const said: [number, number, number, number][] = [];
+	for (const [from, to] of found) {
+		if (from.length > 0 && to.length > 0) {
+			said.push([
+				source.length,
+				source.length + from.length,
+				target.length,
+				target.length + to.length,
+			]);
+		}
+		source.push(...from);
+		target.push(...to);
+	}
+	const agreed = target.map(() => [-1, -1]);
+	for (const [a, b, c, d] of said) {
+		for (let t = c; t < d; t++) {
+			agreed[t] = [a, b];
+		}
+	}
+	const n = source.length;
+	const m = target.length;
+	const sums = (texts: string[]) => {
+		const out = [0];
+		for (const text of texts) {
+			out.push((out.at(-1) as number) + text.length);
+		}
+		return out;
+	};
+	const sourceTo = sums(source);
+	const targetTo = sums(target);
+	// the usual length of the translation, from the pairs that were found
+	const usual = said
+		.map(
+			([a, b, c, d]) =>
+				((targetTo[d] as number) - (targetTo[c] as number)) /
+				Math.max(1, (sourceTo[b] as number) - (sourceTo[a] as number)),
+		)
+		.sort((x, y) => x - y);
+	const ratio = Math.max(
+		0.5,
+		Math.min(2, usual[Math.floor(usual.length / 2)] ?? 1),
+	);
+	const sourceStems = source.map(stemsOf);
+	const targetStems = target.map(stemsOf);
+	const count = new Map<string, number>();
+	for (const stems of [...sourceStems, ...targetStems]) {
+		for (const stem of stems) {
+			count.set(stem, (count.get(stem) ?? 0) + 1);
+		}
+	}
+	const worth = (stem: string) =>
+		2 * Math.log((n + m) / (count.get(stem) as number));
+	const shared = (i: number, j: number) => {
+		let sum = 0;
+		const [small, large] = [
+			sourceStems[i] as Set<string>,
+			targetStems[j] as Set<string>,
+		];
+		for (const stem of small) {
+			if (large.has(stem)) {
+				sum += worth(stem);
+			}
+		}
+		const [a, b] = agreed[j] as [number, number];
+		return sum + (i >= a && i < b ? 4 : 0);
+	};
+	const same = source.map((_text, i) =>
+		target.map((_other, j) => shared(i, j)),
+	);
+	const lengths = (a: number, b: number, c: number, d: number) => {
+		const expected =
+			((sourceTo[b] as number) - (sourceTo[a] as number)) * ratio;
+		const actual = (targetTo[d] as number) - (targetTo[c] as number);
+		return Math.min(
+			400,
+			(actual - expected) ** 2 / (6.8 * Math.max(20, actual + expected)),
+		);
+	};
+	const width = m + 1;
+	const best = new Float64Array((n + 1) * width).fill(Number.POSITIVE_INFINITY);
+	const from = new Int32Array((n + 1) * width);
+	best[0] = 0;
+	const reach = (to: number, cost: number, at: number) => {
+		if (cost < (best[to] as number)) {
+			best[to] = cost;
+			from[to] = at;
+		}
+	};
+	for (let i = 0; i <= n; i++) {
+		for (let j = 0; j <= m; j++) {
+			const at = i * width + j;
+			const cost = best[at] as number;
+			if (cost === Number.POSITIVE_INFINITY) {
+				continue;
+			}
+			// leaving out is dear to begin and cheap to go on with: for a list or a
+			// foreword, not for a line in the middle
+			let left = 30;
+			for (let y = 1; y <= m - j; y++) {
+				left += 1 + 0.002 * (target[j + y - 1] as string).length;
+				reach(at + y, cost + left, at);
+			}
+			if (i < n) {
+				reach(
+					at + width,
+					cost + 5 + 0.02 * ratio * (source[i] as string).length,
+					at,
+				);
+				let gain = 0;
+				for (let y = 1; y <= MOST_TARGETS && j + y <= m; y++) {
+					gain += same[i]?.[j + y - 1] as number;
+					reach(
+						at + width + y,
+						cost + lengths(i, i + 1, j, j + y) - gain + (y - 1) * 0.2,
+						at,
+					);
+				}
+			}
+			if (j < m) {
+				let gain = i < n ? (same[i]?.[j] as number) : 0;
+				for (let x = 2; x <= MOST_SOURCES && i + x <= n; x++) {
+					gain += same[i + x - 1]?.[j] as number;
+					reach(
+						at + x * width + 1,
+						cost + lengths(i, i + x, j, j + 1) - gain + (x - 1) * 1.6,
+						at,
+					);
+				}
+			}
+		}
+	}
+	const out: AlignedParagraphPair[] = [];
+	for (let at = n * width + m; at > 0; at = from[at] as number) {
+		const before = from[at] as number;
+		out.unshift([
+			source.slice(Math.floor(before / width), Math.floor(at / width)),
+			target.slice(before % width, at % width),
+		]);
+	}
+	return out;
 }
 
 const SENTENCE_END = /(?<=[.!?…])["»”’)\]]*\s+(?=[«"“¿¡—–\-\p{Lu}\p{N}])/u;
@@ -794,6 +1016,7 @@ function buildReport(
 	targetSections: EpubSectionContent[],
 	sections: AlignmentSectionReport[],
 	usedTargetIndexes: Set<number>,
+	alignedPairs: AlignedParagraphPair[],
 	warnings: string[],
 ): AlignmentReport {
 	const totals = sections.reduce(
@@ -825,8 +1048,82 @@ function buildReport(
 		multi_source_pairs: totals.multiSourcePairs,
 		multi_target_pairs: totals.multiTargetPairs,
 		sections,
+		left_out: [
+			...leftOutOf(alignedPairs),
+			...targetSections.flatMap((section, index) =>
+				usedTargetIndexes.has(index)
+					? []
+					: leftOutOf([[[], paragraphs(section.text)]]),
+			),
+		],
 		warnings,
 	};
+}
+
+/** The parts of the translation matched with nothing, with their places. */
+function translationOnlyOf(pairs: AlignedParagraphPair[]): TranslationOnly[] {
+	const found: TranslationOnly[] = [];
+	let at = 0;
+	for (const [source, target] of pairs) {
+		if (source.length > 0) {
+			at += source.filter((text) => text.trim() !== "").length;
+			continue;
+		}
+		const texts = target.filter((text) => text.trim() !== "");
+		if (worthKeeping(texts)) {
+			const last = found.at(-1);
+			if (last?.at === at) {
+				last.texts.push(...texts);
+			} else {
+				found.push({ at, texts });
+			}
+		}
+	}
+	return found;
+}
+
+const PUBLISHER =
+	/\bISBN\b|all rights reserved|first published|library of congress|project gutenberg|tous droits réservés|todos los derechos|alle rechte vorbehalten|^\s*(copyright|©)|\bebook was (made|produced)|\bBISAC\b|\bindependent (book )?publisher\b|^\s*(advance )?praise for\b|\bcomplete list of (titles|books)|^\s*(also by|other (books|titles|works) by|typographical errors corrected|transcriber[’']s notes?)/imu;
+const NUMBER_ONLY =
+	/^\s*(chapter|chapitre|cap[ií]tulo|kapitel|part|partie|parte|teil)?\s*[\divxlcdm.]{1,12}\s*$/iu;
+
+/**
+ * A foreword, a translator's note, a passage: something with sentences in
+ * it. Not a publisher's page, a list of titles or a page or chapter number.
+ */
+function worthKeeping(texts: string[]): boolean {
+	const said = texts.filter((text) => !NUMBER_ONLY.test(text));
+	const characters = said.reduce((sum, text) => sum + text.length, 0);
+	if (characters === 0) {
+		return false;
+	}
+	// a publisher's page is short; a foreword may name its first edition
+	if (
+		(characters < 4000 && said.some((text) => PUBLISHER.test(text))) ||
+		/^\s*(advance )?praise for\b/iu.test(said[0] ?? "")
+	) {
+		return false;
+	}
+	const sentences = said.filter((text) => /[.!?…»”"’]\s*$/u.test(text.trim()));
+	return (
+		sentences.reduce((sum, text) => sum + text.length, 0) * 2 >= characters
+	);
+}
+
+function leftOutOf(pairs: AlignedParagraphPair[]): LeftOut[] {
+	return pairs.flatMap(([source, target]) => {
+		const texts = target.filter((text) => text.trim() !== "");
+		return source.length > 0 || texts.length === 0
+			? []
+			: [
+					{
+						paragraphs: texts.length,
+						characters: texts.reduce((sum, text) => sum + text.length, 0),
+						starts: (texts[0] ?? "").trim().slice(0, 80),
+						worthKeeping: worthKeeping(texts),
+					},
+				];
+	});
 }
 
 function globalFallbackReport(
@@ -863,6 +1160,7 @@ function globalFallbackReport(
 				"Global fallback was used; section-local diagnostics unavailable.",
 			],
 		})),
+		left_out: leftOutOf(pairs),
 		warnings,
 	};
 }

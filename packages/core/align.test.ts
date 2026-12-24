@@ -243,3 +243,74 @@ test("the Project Gutenberg licence is dropped before aligning", () => {
 		["Chapter text.", "Last chapter."],
 	);
 });
+
+test("a translation in more paragraphs than the original loses none of them", async () => {
+	// one long speech against a line each, between two ordinary paragraphs, in
+	// chapters long enough for hunalign to try
+	const line = (n: number, word: string) =>
+		`Name${n}x ${`${word} `.repeat(6 + (n % 5))}${n}.`;
+	const many = Array.from({ length: 14 }, (_, n) => n + 20);
+	const plain = (from: number) =>
+		Array.from({ length: 12 }, (_, n) => n + from);
+	const french = [
+		"CHAPITRE I",
+		...plain(100).map((n) => line(n, "mot")),
+		many.map((n) => line(n, "mot")).join(" "),
+		...plain(200).map((n) => line(n, "mot")),
+	].join("\n");
+	const english = [
+		"I",
+		...plain(100).map((n) => line(n, "word")),
+		...many.map((n) => line(n, "word")),
+		...plain(200).map((n) => line(n, "word")),
+	];
+	const { alignedParagraphs } = await alignTextSectionsWithReport(
+		french,
+		english.join("\n"),
+		[section("s", "", french)],
+		[section("t", "", english.join("\n"))],
+		conf,
+	);
+	const kept = alignedParagraphs.filter(([source]) => source.length > 0);
+	assert.deepEqual(
+		kept.flatMap(([, target]) => target),
+		english,
+	);
+	const long = kept.find(([source]) => source[0]?.startsWith("Name20x"));
+	assert.deepEqual(
+		long?.[1],
+		many.map((n) => line(n, "word")),
+	);
+});
+
+test("what only the translation has is kept with its place; publisher's pages aren't", async () => {
+	const sourceSections: EpubSectionContent[] = [
+		section("src-1", "I", "I\nEl primer párrafo."),
+		section("src-2", "II", "II\nEl segundo párrafo."),
+	];
+	const foreword = "A foreword.\nIt says a good deal about the book.";
+	const targetSections: EpubSectionContent[] = [
+		section("front", "Copyright", "Copyright 1999. All rights reserved."),
+		section("fore", "Foreword", foreword),
+		section("tgt-1", "1", "1\nThe first paragraph."),
+		section("tgt-2", "2", "2\nThe second paragraph."),
+		section("praise", "Praise", "Praise for the book\nIt is very good."),
+		section("after", "Afterword", "The translator explains it all."),
+	];
+	const { report, translationOnly } = await alignTextSectionsWithReport(
+		sourceSections.map((item) => item.text).join("\n"),
+		targetSections.map((item) => item.text).join("\n"),
+		sourceSections,
+		targetSections,
+		conf,
+	);
+	assert.equal(report.strategy, "section-matched");
+	assert.deepEqual(translationOnly, [
+		{ at: 0, texts: foreword.split("\n") },
+		{ at: 4, texts: ["The translator explains it all."] },
+	]);
+	assert.deepEqual(
+		report.left_out.map((item) => item.worthKeeping),
+		[false, true, false, true],
+	);
+});

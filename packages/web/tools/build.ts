@@ -28,8 +28,8 @@ const CSP = [
 	`style-src 'self' ${sha256(READER_CSS)}`,
 	"img-src 'self' data: blob:",
 	"media-src blob:",
-	"connect-src 'self' https://openrouter.ai https://api.openai.com https://api.x.ai https://api.elevenlabs.io https://*.wiktionary.org https://translate.googleapis.com http://localhost:* http://127.0.0.1:*",
-	"worker-src 'self'",
+	"connect-src 'self' blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://openrouter.ai https://api.openai.com https://api.x.ai https://api.elevenlabs.io https://storage.googleapis.com https://texttospeech.googleapis.com https://*.wiktionary.org https://translate.googleapis.com http://localhost:* http://127.0.0.1:*",
+	"worker-src 'self' blob:",
 	"manifest-src 'self'",
 	"frame-src blob:",
 	"base-uri 'none'",
@@ -89,6 +89,50 @@ await Promise.all([
 		},
 	}),
 ]);
+
+// The free voices' engine, by itself: the reader loads it when one is used.
+// phonon-tts stays as it comes (its worker finds its WebAssembly beside it);
+// left out: threads (they need headers GitHub Pages doesn't send) and WebGPU.
+await build({
+	...common,
+	entryPoints: [join(root, "speech/speech.js")],
+	outfile: join(dist, "lib/speech/speech.js"),
+	external: ["./phonon/index.js"],
+	sourcemap: false,
+});
+await build({
+	...common,
+	entryPoints: [join(root, "speech/voices-worker.js")],
+	outfile: join(dist, "lib/speech/voices-worker.js"),
+	external: ["module", "fs", "path", "crypto"],
+	sourcemap: false,
+});
+const engine = (name: string) =>
+	dirname(fileURLToPath(import.meta.resolve(name)));
+await cp(
+	join(engine("onnxruntime-web/wasm"), "ort-wasm-simd-threaded.wasm"),
+	join(dist, "lib/speech/ort.wasm"),
+);
+await cp(
+	join(engine("espeak-ng"), "espeak-ng.wasm"),
+	join(dist, "lib/speech/espeak-ng.wasm"),
+);
+await cp(
+	join(engine("espeak-ng"), "../LICENSE"),
+	join(dist, "lib/speech/espeak-ng.LICENSE.txt"),
+);
+await cp(
+	fileURLToPath(import.meta.resolve("wasm-media-encoders/wasm/mp3")),
+	join(dist, "lib/speech/mp3.wasm"),
+);
+await cp(join(root, "speech/samples"), join(dist, "lib/speech/samples"), {
+	recursive: true,
+});
+const phonon = dirname(fileURLToPath(import.meta.resolve("phonon-tts")));
+await cp(phonon, join(dist, "lib/speech/phonon"), {
+	recursive: true,
+	filter: (path) => !/wasm-threads|\.d\.ts$|README|package\.json$/.test(path),
+});
 
 const html = await readFile(join(root, "src/index.html"), "utf8");
 await writeFile(join(dist, "index.html"), html.replace("__CSP__", CSP));

@@ -3,9 +3,15 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { fixturePath } from "@bitextual/test/util.ts";
 import JSZip from "jszip";
-import { createTranslatedEpub } from "./bilingual-epub.ts";
+import { createBilingualEpub, createTranslatedEpub } from "./bilingual-epub.ts";
 import { readBookForTranslation } from "./book.ts";
-import { describeEpub, inlineToFootnotes } from "./convert.ts";
+import {
+	describeEpub,
+	footnotesToInline,
+	footnotesToPlain,
+	inlineToFootnotes,
+} from "./convert.ts";
+import { createReaderHtml } from "./reader.ts";
 import {
 	footnotesToTranslation,
 	readTranslationTitle,
@@ -168,4 +174,59 @@ test("a saved article's source, author and date stay in the translation alone", 
 		"footnotes",
 	);
 	assert.match(await allText(await footnotesToTranslation(epub)), /A\. Writer/);
+});
+
+test("what only the translation has: ✻ footnotes in every bilingual format, text in the translation alone", async () => {
+	const book = await readBookForTranslation(
+		await readFile(fixturePath("bovary.french.epub")),
+	);
+	const foreword = Array.from({ length: 40 }, (_, i) => `Foreword line ${i}.`);
+	const epub = await createBilingualEpub(
+		book.bytes.slice(0),
+		"Bovary",
+		"eng",
+		book.units.map((unit, i) => [[unit.matchText], [`T${i}.`]]),
+		book.spine,
+		"footnotes",
+		{
+			translationOnly: [
+				{ at: 0, texts: foreword },
+				{ at: 30, texts: ["A note by the translator."] },
+			],
+		},
+	);
+	const marks = (text: string) =>
+		(text.match(/class="only-in-translation-ref"/gu) ?? []).length;
+	const inline = await footnotesToInline(epub);
+	for (const bytes of [epub, inline, await inlineToFootnotes(inline)]) {
+		const text = await allText(bytes);
+		assert.equal(marks(text), 2);
+		assert.match(text, /Foreword line 39\./);
+		assert.match(await opf(bytes), /only-in-translation\.xhtml/);
+	}
+	// they are neither chapters nor passages to translate
+	const again = await readBookForTranslation(epub);
+	assert.equal(again.units.length, book.units.length);
+	assert.equal(again.chapters.length, book.chapters.length);
+
+	const html = await createReaderHtml(epub);
+	assert.equal((html.match(/<a class="fnref"[^>]*>✻<\/a>/gu) ?? []).length, 2);
+	assert.match(html, /<aside class="fn[^>]*lang="en"[^>]*><b/);
+
+	const plain = await footnotesToPlain(epub);
+	assert.doesNotMatch(await allText(plain), /Foreword line|only-in-tr/);
+	assert.doesNotMatch(await opf(plain), /only-in-translation/);
+
+	const alone = await readBookForTranslation(
+		await footnotesToTranslation(epub),
+	);
+	const texts = alone.units.map((unit) => unit.text);
+	assert.equal(texts.length, book.units.length + 41);
+	assert.deepEqual(texts.slice(1, 41), foreword);
+	assert.equal(texts[texts.indexOf("T29.") + 1], "A note by the translator.");
+
+	// with other chapters chosen, their notes go too
+	const last = book.chapters.at(-1)?.number ?? 0;
+	const some = await allText(await selectChapters(epub, [last]));
+	assert.doesNotMatch(some, /Foreword line/);
 });

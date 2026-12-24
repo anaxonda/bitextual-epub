@@ -40,3 +40,23 @@ test("applyLadder", () => {
 		[["E"], ["E"]],
 	]);
 });
+
+test("applyLadder keeps all that comes after the last rung", () => {
+	assert.deepStrictEqual(
+		applyLadder(
+			[
+				[0, 0],
+				[1, 1],
+			],
+			["A", "B", "C"],
+			["A", "B", "C", "D"],
+		),
+		[
+			[["A"], ["A"]],
+			[
+				["B", "C"],
+				["B", "C", "D"],
+			],
+		],
+	);
+});

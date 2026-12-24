@@ -15,7 +15,12 @@ import {
 	type Node as XmlNode,
 } from "@xmldom/xmldom";
 import JSZip from "jszip";
-import { collectCandidateBlocks, translationUnits } from "./bilingual-epub.ts";
+import {
+	collectCandidateBlocks,
+	TRANSLATION_ONLY_FILE,
+	TRANSLATION_ONLY_REF,
+	translationUnits,
+} from "./bilingual-epub.ts";
 import { gutenbergRange, readBookForTranslation } from "./book.ts";
 import {
 	elementById,
@@ -98,7 +103,11 @@ async function footnotesToTranslation(
 	// headings' text in the original → in the translation, for the contents
 	const headings = new Map<string, string>();
 	for (const name of Object.keys(zip.files).sort()) {
-		if (!CONTENT_FILE.test(name) || NOTE_FILE.test(name)) {
+		if (
+			!CONTENT_FILE.test(name) ||
+			NOTE_FILE.test(name) ||
+			TRANSLATION_ONLY_FILE.test(name)
+		) {
 			continue;
 		}
 		const html = await zip.file(name)?.async("text");
@@ -111,6 +120,42 @@ async function footnotesToTranslation(
 			continue;
 		}
 		const translated = new Set<XmlElement>();
+		// what only the translation has: back in its place, as text
+		const extras: XmlElement[] = [];
+		for (const reference of Array.from(
+			document.getElementsByTagName("a"),
+		).filter((a) => hasClass(a, TRANSLATION_ONLY_REF))) {
+			const [file = "", id = ""] = (reference.getAttribute("href") ?? "").split(
+				"#",
+			);
+			const notesDocument = await noteDocument(resolvePath(name, file));
+			const said = notesDocument
+				? elementById(notesDocument, id)?.getElementsByTagName("p")[0]
+				: undefined;
+			let place = reference.parentNode as XmlElement | null;
+			removeReference(reference);
+			while (
+				place?.parentNode?.nodeType === 1 &&
+				!/^(body|div|section|article|main|blockquote)$/iu.test(
+					(place.parentNode as XmlElement).tagName,
+				)
+			) {
+				place = place.parentNode as XmlElement;
+			}
+			if (said == null || place?.parentNode == null) {
+				continue;
+			}
+			const paragraph = document.importNode(said, true) as XmlElement;
+			// without its label and the line break after it
+			paragraph.removeChild(paragraph.firstChild as XmlNode);
+			paragraph.removeChild(paragraph.firstChild as XmlNode);
+			// several after one paragraph stay in their order
+			while (extras.includes(place.nextSibling as XmlElement)) {
+				place = place.nextSibling as XmlElement;
+			}
+			place.parentNode?.insertBefore(paragraph, place.nextSibling);
+			extras.push(paragraph);
+		}
 		const references = Array.from(document.getElementsByTagName("a")).filter(
 			(a) => hasClass(a, "bitextual-note-ref"),
 		);
@@ -163,6 +208,9 @@ async function footnotesToTranslation(
 			}
 			translated.add(paragraph);
 		}
+		for (const extra of extras) {
+			translated.add(extra);
+		}
 		// the notes kept in the chapter itself, and their section
 		for (const aside of Array.from(
 			document.getElementsByTagName("aside"),
@@ -180,7 +228,7 @@ async function footnotesToTranslation(
 		}
 		for (const style of Array.from(document.getElementsByTagName("style"))) {
 			if (
-				/\.bitextual-(note-ref|inline-translation)/u.test(
+				/\.(bitextual-(note-ref|inline-translation)|only-in-translation-ref)/u.test(
 					style.textContent ?? "",
 				)
 			) {
@@ -231,7 +279,7 @@ async function footnotesToTranslation(
 		}
 		zip.file(name, serializeXml(document, html));
 	}
-	await removeNoteFiles(zip, parser);
+	await removeNoteFiles(zip, parser, true);
 	await upgradeToEpub3(zip, opfPath);
 
 	// the package: the translation's language, title and an identifier of its own
@@ -518,7 +566,10 @@ async function selectChapters(
 	const status: Array<{ path: string; had: boolean; kept: boolean }> = [];
 	let index = 0;
 	for (const spineDocument of book.spine) {
-		if (spineDocument.path.includes(".bitextual-notes.")) {
+		if (
+			spineDocument.path.includes(".bitextual-notes.") ||
+			TRANSLATION_ONLY_FILE.test(spineDocument.path)
+		) {
 			continue;
 		}
 		const document = parser.parseFromString(
@@ -706,13 +757,13 @@ async function dropUnusedNotes(zip: JSZip, parser: DOMParser): Promise<void> {
 		if (!CONTENT_FILE.test(name)) {
 			continue;
 		}
-		if (NOTE_FILE.test(name)) {
+		if (NOTE_FILE.test(name) || TRANSLATION_ONLY_FILE.test(name)) {
 			noteFiles.push(name);
 			continue;
 		}
 		const text = (await zip.file(name)?.async("text")) ?? "";
 		for (const match of text.matchAll(
-			/<a\b[^>]*class="bitextual-note-ref"[^>]*>/gu,
+			/<a\b[^>]*class="(?:bitextual-note-ref|only-in-translation-ref)"[^>]*>/gu,
 		)) {
 			const href = match[0].match(/href="([^"]*)"/u)?.[1] ?? "";
 			const hash = href.indexOf("#");

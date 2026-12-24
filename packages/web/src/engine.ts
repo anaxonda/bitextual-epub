@@ -234,6 +234,7 @@ async function pairBooks(
 		loadDictionary: DictionaryLoader;
 		repair?: boolean;
 		paragraphBreaks?: ParagraphBreaks;
+		keepUnmatched?: boolean;
 		fill?: Fill;
 		onProgress?: Progress;
 		signal?: AbortSignal;
@@ -254,12 +255,14 @@ async function pairBooks(
 		{
 			repair: options.repair ?? true,
 			paragraphBreaks: options.paragraphBreaks ?? "lines",
+			keepUnmatched: options.keepUnmatched ?? false,
 		},
 	);
 	const summary = describeAlignment(
 		books.report,
 		books.dictionaryFound,
 		repaired.length,
+		options.keepUnmatched ?? false,
 	);
 	const filled = options.fill
 		? await fillGaps(epub, options.fill, summary, progress, options.signal)
@@ -637,6 +640,7 @@ function describeAlignment(
 	report: AlignmentReport,
 	dictionaryFound: boolean,
 	repaired: number,
+	keepUnmatched: boolean,
 ): string[] {
 	const lines: string[] = [];
 	const pairs = report.aligned_pairs;
@@ -652,6 +656,26 @@ function describeAlignment(
 	if (repaired > 0) {
 		lines.push(
 			`Restored ${repaired} chapter heading${repaired === 1 ? "" : "s"} the original was missing, from the translation.`,
+		);
+	}
+	const count = (items: AlignmentReport["left_out"]) =>
+		items.reduce((sum, item) => sum + item.paragraphs, 0);
+	const kept = keepUnmatched
+		? count(report.left_out.filter((item) => item.worthKeeping))
+		: 0;
+	if (kept > 0) {
+		lines.push(
+			`${kept} paragraph${kept === 1 ? "" : "s"} only the translation has ${kept === 1 ? "is" : "are"} in the book as ✻ footnotes.`,
+		);
+	}
+	const out = report.left_out.filter(
+		(item) => !(keepUnmatched && item.worthKeeping),
+	);
+	const left = count(out);
+	if (left > 0) {
+		const most = out.reduce((a, b) => (b.characters > a.characters ? b : a));
+		lines.push(
+			`${left} paragraph${left === 1 ? "" : "s"} of the translation match${left === 1 ? "es" : ""} nothing in the original and ${left === 1 ? "isn't" : "aren't"} in the book. The longest part starts “${most.starts}…”`,
 		);
 	}
 	if (!dictionaryFound) {

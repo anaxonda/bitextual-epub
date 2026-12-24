@@ -583,6 +583,45 @@ test("a drawing (SVG) is kept as a picture, without scripts or links out", async
 	);
 });
 
+test("a new scene is noted where the page leaves a gap, unless every paragraph has one", async () => {
+	const scenes = (html: string) =>
+		[
+			...html.matchAll(
+				/class="(?:solo|pair)[^"]* scn[^"]*"[^>]*>(?:<div[^>]*>)?(\w+)/g,
+			),
+		].map((m) => m[1]);
+	const lines = [
+		"One",
+		"Two",
+		"Three",
+		"Four",
+		"Five",
+		"Six",
+		"Seven",
+		"Eight",
+	];
+	const body = (cls: string, at: number[], between = "") =>
+		lines
+			.map((x, n) =>
+				at.includes(n)
+					? `<p class="${cls}">${x}.</p>${between}`
+					: `<p>${x}.</p>`,
+			)
+			.join("");
+	const css =
+		".below { padding-bottom: 2.5em } .above { margin: 32px 0 0 } .little { margin-top: .5em }";
+	const cases: Array<[string, string[]]> = [
+		[body("below", [2]), ["Four"]],
+		[body("above", [2]), ["Three"]],
+		[body("little", [2]), []],
+		[body("", [2], "<p>\u00a0</p>"), ["Four"]],
+		[body("below", [0, 1, 2, 3, 4, 5]), []],
+	];
+	for (const [text, starts] of cases) {
+		assert.deepEqual(scenes(await bookOf({ css, body: text })), starts);
+	}
+});
+
 test("publisher styles: the book's classes as the reader's own, no book CSS", async () => {
 	const html = await bookOf({
 		css: `@charset "utf-8"; /* a comment */

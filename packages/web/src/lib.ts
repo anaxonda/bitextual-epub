@@ -197,6 +197,8 @@ type PairOptions = RunOptions & {
 	/** The provider for fillGaps. */
 	translator?: TranslatorOptions;
 	paragraphBreaks?: ParagraphBreaks;
+	/** Keep parts only the translation has (a foreword, a translator's note) as ✻ footnotes (default false). */
+	keepUnmatched?: boolean;
 	/** Where hunalign.wasm's word lists are; the bundle's own folder by default. */
 	assetsUrl?: string | URL;
 };
@@ -369,6 +371,7 @@ async function pair(
 			...(options.paragraphBreaks
 				? { paragraphBreaks: options.paragraphBreaks }
 				: {}),
+			keepUnmatched: options.keepUnmatched ?? false,
 			...(fill ? { fill } : {}),
 			...progressFor(options),
 		});
@@ -1151,6 +1154,8 @@ function describe() {
 					repair: "restore chapter headings from the translation (true)",
 					fillGaps:
 						"machine-translate what the translation lacks: none, notes, passages, all",
+					keepUnmatched:
+						"keep parts only the translation has, as ✻ footnotes (false)",
 					translator: "the provider for fillGaps",
 					paragraphBreaks: "lines, slash or none",
 				},
@@ -1273,3 +1278,6 @@ async function guard<T>(run: () => Promise<T>): Promise<T> {
 		throw friendlyError(error);
 	}
 }
+
+/** Android's compact drop-down lists, for a page of its own (CSS and script text). */
+export { PICKER_CSS, PICKER_SCRIPT } from "@bitextual/core/reader-picker.ts";

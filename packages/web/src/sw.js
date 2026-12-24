@@ -1,7 +1,7 @@
 // Keeps the site working offline once visited. The site's files are one
 // version (named by their contents): a new version is fetched in the
 // background and waits until the page asks for it, so a page never mixes
-// two versions. Word lists and examples are kept once fetched. Requests to
+// two versions. Word lists, examples and the voice engine are kept once fetched. Requests to
 // other sites (translation providers, Wiktionary) are left alone.
 
 const VERSION = "__VERSION__";
@@ -56,7 +56,7 @@ self.addEventListener("fetch", (event) => {
 				const response = await fetch(request);
 				if (
 					response.ok &&
-					/\/(dictionaries|examples)\//u.test(url.pathname)
+					/\/(dictionaries|examples|speech)\//u.test(url.pathname)
 				) {
 					await extra.put(request, response.clone());
 				}
